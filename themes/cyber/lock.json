@@ -1,7 +1,7 @@
 {
   "id": "cyber",
-  "version": "0.7.0",
-  "commit": "b926ba7c2e4266d669bcc4028e067cbfa6759904",
-  "file": "cyber-0.7.0.tar.gz",
-  "sha256": "900db993f62d1f739ed7a2abbcefcd1a37fe11174fdca0ff6847d585c59ec79e"
+  "version": "0.7.1",
+  "commit": "ac7e0738d068fbdf19ed563e05baebf644a4f29d",
+  "file": "cyber-0.7.1.tar.gz",
+  "sha256": "721ffbc74318fb13a7601a3f7470056bd5d3720d2979ecdcaa59a4328ff54c38"
 }
