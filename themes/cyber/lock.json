@@ -1,8 +1,8 @@
 {
   "id": "cyber",
   "repo": "RAMRaiders/forma-theme-cyber",
-  "version": "0.18.17",
-  "commit": "baee0b3f5a61ce67bca2d6bb77d2c44d0ccb0152",
-  "file": "cyber-0.18.17.tar.gz",
-  "sha256": "b86e79ff91de703d214c5da004eb1a33031f9f3d34e67f9b90d7d8b990413dbf"
+  "version": "0.18.19",
+  "commit": "5513a5a937a83060863677d7c73091e7591f3a4a",
+  "file": "cyber-0.18.19.tar.gz",
+  "sha256": "b32b954d65a8ac79764031516d7ddf34471d391f3661cdf798940d280ef1412c"
 }
