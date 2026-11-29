@@ -61,7 +61,7 @@ impl Harness {
         let bundled = vec![theme_dir];
         let state = AppState {
             views: RwLock::new(load_views(&paths)),
-            library: Mutex::new(library),
+            library: crate::state::LibraryPool::new(library, None).unwrap(),
             themes: RwLock::new(discover(&bundled, &paths)),
             bundled_themes: bundled,
             current_theme: RwLock::new("default".into()),

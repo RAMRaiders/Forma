@@ -8,6 +8,7 @@ mod collections;
 mod computed;
 mod dumps;
 mod imports;
+mod launchbox;
 mod names;
 mod recommend;
 mod refresh;
@@ -159,6 +160,11 @@ impl Library {
 
     fn init(mut conn: Connection, path: &Path) -> Result<Self> {
         schema::configure(&conn)?;
+        // Every transaction takes the write lock as it begins, waiting its turn (the busy
+        // timeout): one that read first and wrote after failed at once with "database is
+        // locked" when another connection had written meanwhile, whatever the timeout, and a
+        // press on Select or a game removed did nothing.
+        conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
         schema::migrate(&mut conn, path)?;
         Ok(Self {
             conn,

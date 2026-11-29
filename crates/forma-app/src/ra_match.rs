@@ -5,13 +5,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use forma_core::library::RaMatch;
 use forma_core::net::achievements;
-use forma_core::{dumps, ra_match};
+use forma_core::{Library, dumps, ra_match};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -81,7 +81,40 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
             return;
         }
     };
-    while let Ok(first) = rx.recv() {
+    // Its own connection to the library, as the watcher has: its writes (thousands of hashes
+    // and checks) waiting their turn held the UI's, and Select and Start did nothing until done.
+    let mut lib = match Library::open(&state.paths.database()) {
+        Ok(lib) => lib,
+        Err(e) => {
+            eprintln!("forma: RetroAchievements matching is off: {e}");
+            return;
+        }
+    };
+    // Systems with files still coming in, and when to read them again. Meanwhile, changes the
+    // watcher reports in them wait for that: a disc copied in grows at every refresh, and each
+    // was a pass over the whole system.
+    let mut later: HashMap<String, Instant> = HashMap::new();
+    loop {
+        let first = match later.values().min() {
+            None => match rx.recv() {
+                Ok(work) => work,
+                Err(_) => return,
+            },
+            Some(&due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(work) => work,
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    let due: Vec<String> = later
+                        .iter()
+                        .filter(|(_, at)| **at <= now)
+                        .map(|(system, _)| system.clone())
+                        .collect();
+                    later.retain(|_, at| *at > now);
+                    Work::Hash(due)
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+        };
         // Merge what queued up meanwhile, and what comes while files keep changing: games
         // deleted or scraped one after another are one pass over their system, not one each
         // (each a whole system read, checked and redrawn).
@@ -96,16 +129,22 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         let mut all = false;
         let mut systems: Vec<String> = Vec::new();
         let mut hash = false;
+        let mut match_only = false;
         for work in queued {
             match work {
                 Work::Hash(s) if s.is_empty() => (all, hash) = (true, true),
                 Work::Hash(s) => {
-                    hash = true;
-                    systems.extend(s);
+                    let ready: Vec<String> =
+                        s.into_iter().filter(|s| !later.contains_key(s)).collect();
+                    hash |= !ready.is_empty();
+                    systems.extend(ready);
                 }
-                Work::Match => {}
+                Work::Match => match_only = true,
                 Work::Dumps => (all, hash) = (true, true),
             }
+        }
+        if !hash && !match_only {
+            continue;
         }
         RUNNING.store(true, Ordering::SeqCst);
         // New or changed files identified this pass, for Forma's shell: shown only when there
@@ -148,7 +187,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                 };
                 match ra_match::ra_first(&target, &mut cache, &mut on_read) {
                     Ok(found) if !found.is_empty() => {
-                        if let Err(e) = state.library().set_ra_hashes(&target.system, &found) {
+                        if let Err(e) = lib.set_ra_hashes(&target.system, &found) {
                             eprintln!("forma: {}: {e}", target.system);
                         }
                         let ids = ra_match::known_discs(
@@ -167,7 +206,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
             }
             if quick > 0 {
                 eprintln!("forma: RetroAchievements hashes of {quick} discs taken first");
-                match_now(state);
+                match_now(state, &mut lib);
             }
             for target in ra_match::targets(&state.paths) {
                 if !all && !systems.contains(&target.system) {
@@ -199,21 +238,24 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                     }
                 };
                 let skip = known.remove(&target.system).unwrap_or_default();
-                match ra_match::hash_system(&target, &mut cache, &skip, &mut on_read) {
-                    Ok((found, report)) => {
+                let settle = ra_match::STILL_WRITTEN;
+                match ra_match::hash_system(&target, &mut cache, &skip, settle, &mut on_read) {
+                    Ok((found, report, unsettled)) => {
                         read += report.hashed;
+                        // Files still coming in: read once they are done, not half-copied.
+                        if unsettled {
+                            later.insert(target.system.clone(), Instant::now() + settle);
+                        }
                         for problem in &report.skipped {
                             eprintln!("forma: not identified in {}: {problem}", target.system);
                         }
                         let stored = if ra_match::has_console(&target.system) {
-                            state
-                                .library()
-                                .set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
+                            lib.set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
                                 .map(drop)
                         } else {
                             Ok(())
                         };
-                        check_dumps(app, state, &target.system, &found);
+                        check_dumps(app, state, &mut lib, &target.system, &found);
                         if report.hashed > 0 && ra_match::has_console(&target.system) {
                             eprintln!(
                                 "forma: RetroAchievements hashes for {}: {} of {} files read, {} hashed, {} unknown, {} identified discs not read",
@@ -236,7 +278,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         if read > 0 || told_any {
             identifying(app, Pass::Whole, false, "", read, read, None);
         }
-        match_now(state);
+        match_now(state, &mut lib);
         RUNNING.store(false, Ordering::SeqCst);
     }
 }
@@ -295,11 +337,12 @@ fn identifying<R: Runtime>(
 fn check_dumps<R: Runtime>(
     app: &AppHandle<R>,
     state: &AppState,
+    lib: &mut Library,
     system: &str,
     found: &[dumps::Identified],
 ) {
     // An empty folder fetches nothing: DATs only for the systems with games.
-    if found.is_empty() || !dumps_on(state) || !dumps::has_dats(system) {
+    if found.is_empty() || !dumps_enabled(lib) || !dumps::has_dats(system) {
         return;
     }
     if let Err(e) = dumps::fetch(&*state.http, &state.paths, system) {
@@ -309,7 +352,7 @@ fn check_dumps<R: Runtime>(
         return;
     };
     let checked = dumps::check(&index, found);
-    match state.library().set_dumps(system, &checked) {
+    match lib.set_dumps(system, &checked) {
         Ok(0) => {}
         Ok(changed) => {
             let verified = checked
@@ -333,29 +376,28 @@ fn check_dumps<R: Runtime>(
 
 /// Forma's setting, on unless turned off.
 pub fn dumps_on(state: &AppState) -> bool {
-    state
-        .library()
-        .setting_text(dumps::SETTING)
+    dumps_enabled(&state.library())
+}
+
+fn dumps_enabled(lib: &Library) -> bool {
+    lib.setting_text(dumps::SETTING)
         .ok()
         .flatten()
         .is_none_or(|v| v.trim() != "false")
 }
 
-fn match_now(state: &AppState) {
-    let account = {
-        let lib = state.library();
-        achievements::account(&lib, &state.paths)
-    };
+fn match_now(state: &AppState, lib: &mut Library) {
+    let account = achievements::account(lib, &state.paths);
     // Not signed in yet: hashes wait until there is an account.
     let Ok(account) = account else { return };
     // The library stays free while RetroAchievements answers.
     let result = (|| {
-        let pending = ra_match::unmatched(&state.library())?;
+        let pending = ra_match::unmatched(lib)?;
         if pending.is_empty() {
             return Ok(0);
         }
         let matched = ra_match::look_up(&*state.http, &state.http_cache(), &account, pending)?;
-        state.library().set_ra_game_ids(&matched)?;
+        lib.set_ra_game_ids(&matched)?;
         Ok::<_, forma_core::Error>(matched.len())
     })();
     match result {

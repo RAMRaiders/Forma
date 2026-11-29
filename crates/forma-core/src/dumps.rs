@@ -6,7 +6,7 @@
 //! the copy there is. Nothing is redistributed.
 
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 pub use romdex::Identified;
 use romdex::dat::{self, Confidence, DatFile, Index};
@@ -47,15 +47,7 @@ pub fn fetch(http: &dyn Http, paths: &Paths, system: &str) -> Result<usize> {
     let mut failures = Vec::new();
     for file in dat::dats_for(system) {
         let path = dat_path(paths, &file);
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| {
-                SystemTime::now()
-                    .duration_since(at)
-                    .unwrap_or(Duration::ZERO)
-                    < MAX_AGE
-            });
-        if fresh {
+        if crate::time::changed_within(&path, MAX_AGE) {
             continue;
         }
         match http.download(&file.url(), DAT_LIMIT) {

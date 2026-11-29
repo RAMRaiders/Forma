@@ -1,6 +1,6 @@
 //! Bringing the library in line with what is on disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -10,7 +10,7 @@ use super::{Library, Source, default_name, materialise};
 
 use crate::error::{Result, Warning};
 use crate::field;
-use crate::gamelist::parse_gamelist;
+use crate::gamelist::{GAMELIST, parse_gamelist};
 use crate::paths::Paths;
 use crate::scan::{ScannedRom, scan_system};
 use crate::scraper::regions;
@@ -24,6 +24,10 @@ pub struct RefreshReport {
     /// Systems whose visible content changed: games added, gone or back, metadata re-imported,
     /// or the system itself added or removed. Empty means a UI has nothing to redraw.
     pub changed_systems: Vec<String>,
+    /// Of those, the systems whose files changed: added, gone or back, or rewritten in place
+    /// (size or time). Not a gamelist or media written: a scraper at work changes what a UI
+    /// shows, not what the files hold, so nothing needs reading again.
+    pub files_changed: Vec<String>,
     /// Games present on disk after the refresh.
     pub games: usize,
     pub added: usize,
@@ -68,17 +72,24 @@ impl Library {
 
         let tx = self.conn.transaction()?;
         report.changed_systems = sync_systems(&tx, &load.systems)?;
+        report.files_changed = report.changed_systems.clone();
         tx.commit()?;
         for system in load.systems.iter().filter(|s| include(s)) {
             report.systems += 1;
+            // Read off the disk before the write starts, the folder and a changed gamelist
+            // (thousands of games, on a USB disk): the write then holds the library only for
+            // the SQL, not the reading.
             let (roms, warnings) = scan_system(system);
             report.warnings.extend(warnings);
+            let file = system.rom_path.join(GAMELIST);
+            let gamelist =
+                gamelist_changed(&self.conn, &file)?.then(|| read_gamelist(system, &file, paths));
             let tx = self.conn.transaction()?;
-            let changed = refresh_system(&tx, system, &roms, paths, &mut report)?;
+            let (changed, files) =
+                refresh_system(&tx, system, &roms, gamelist, paths, &mut report)?;
             tx.commit()?;
-            if changed && !report.changed_systems.contains(&system.name) {
-                report.changed_systems.push(system.name.clone());
-            }
+            note(&mut report.changed_systems, &system.name, changed);
+            note(&mut report.files_changed, &system.name, files);
         }
         // After the scan: a record may describe a game added just now.
         let added = report.added > 0;
@@ -137,25 +148,48 @@ fn sync_systems(tx: &Transaction<'_>, systems: &[System]) -> Result<Vec<String>>
     Ok(changed)
 }
 
+/// Adds `name` to `list` once, if `yes`.
+fn note(list: &mut Vec<String>, name: &str, yes: bool) {
+    if yes && !list.iter().any(|n| n == name) {
+        list.push(name.to_owned());
+    }
+}
+
+/// A game the library knows: its id, whether its file was there, and the file's size and time
+/// when last seen.
+struct Known {
+    id: i64,
+    present: bool,
+    stamp: (Option<i64>, Option<i64>),
+}
+
+/// Returns whether what a UI shows of the system changed, and whether its files did.
+/// `gamelist`: its gamelist, read already when it changed since the last import.
 fn refresh_system(
     tx: &Transaction<'_>,
     system: &System,
     roms: &[ScannedRom],
+    gamelist: Option<ReadGamelist>,
     paths: &Paths,
     report: &mut RefreshReport,
-) -> Result<bool> {
-    let (mut ids, was_present): (HashMap<String, i64>, HashSet<i64>) = {
-        let mut stmt = tx.prepare_cached("SELECT path, id, present FROM game WHERE system = ?1")?;
-        let rows: Vec<(String, i64, bool)> = stmt
-            .query_map([&system.name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let present = rows.iter().filter(|r| r.2).map(|r| r.1).collect();
-        (
-            rows.into_iter().map(|(p, id, _)| (p, id)).collect(),
-            present,
-        )
-    };
-    let mut changed = false;
+) -> Result<(bool, bool)> {
+    let mut known: HashMap<String, Known> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT path, id, present, size, mtime_ns FROM game WHERE system = ?1",
+        )?;
+        let mut rows = stmt.query([&system.name])?;
+        while let Some(r) = rows.next()? {
+            let game = Known {
+                id: r.get(1)?,
+                present: r.get(2)?,
+                stamp: (r.get(3)?, r.get(4)?),
+            };
+            known.insert(r.get(0)?, game);
+        }
+    }
+    // Files added, gone, back or rewritten; what a UI shows changes with them, and more.
+    let mut files = false;
 
     // Files on disk.
     let mut added = Vec::new();
@@ -170,11 +204,15 @@ fn refresh_system(
         for rom in roms {
             let path = rom.path.to_string_lossy().into_owned();
             let size = i64::try_from(rom.size).unwrap_or(i64::MAX);
-            let id = match ids.get(&path) {
-                Some(&id) => {
-                    update.execute(params![id, size, rom.mtime_ns])?;
-                    changed |= !was_present.contains(&id);
-                    id
+            let id = match known.get(&path) {
+                Some(game) => {
+                    // Written only when it changed: a refresh of 2,000 games as they were
+                    // wrote every row, and held the library for it.
+                    if !game.present || game.stamp != (Some(size), Some(rom.mtime_ns)) {
+                        update.execute(params![game.id, size, rom.mtime_ns])?;
+                        files = true;
+                    }
+                    game.id
                 }
                 None => {
                     insert.execute(params![
@@ -185,8 +223,7 @@ fn refresh_system(
                         default_name(&path)
                     ])?;
                     let id = tx.last_insert_rowid();
-                    ids.insert(path.clone(), id);
-                    added.push(id);
+                    added.push((path.clone(), id));
                     id
                 }
             };
@@ -194,39 +231,52 @@ fn refresh_system(
         }
     }
     let mut mark_missing = tx.prepare_cached("UPDATE game SET present = 0 WHERE id = ?1")?;
-    for (path, &id) in &ids {
+    for (path, game) in &known {
         if !seen.contains_key(path) {
-            mark_missing.execute([id])?;
             report.missing += 1;
-            changed |= was_present.contains(&id);
+            if game.present {
+                mark_missing.execute([game.id])?;
+                files = true;
+            }
         }
     }
+    // Every game known, gone ones too (a gamelist keeps describing them), and those added.
+    let ids: HashMap<String, i64> = known
+        .iter()
+        .map(|(path, game)| (path.clone(), game.id))
+        .chain(added.iter().cloned())
+        .collect();
+    let added: Vec<i64> = added.into_iter().map(|(_, id)| id).collect();
     report.games += roms.len();
     report.added += added.len();
-    changed |= !added.is_empty();
+    files |= !added.is_empty();
+    let mut changed = files;
     let regions = playlist_regions(tx, roms, &seen)?;
     changed |= !regions.is_empty();
     changed |= playlist_discs(tx, roms, &seen)?;
 
     // The gamelist, only when it (or the set of games it can describe) changed.
-    let file = system.rom_path.join("gamelist.xml");
-    let affected = if gamelist_changed(tx, &file)? || !added.is_empty() {
-        import_gamelist(tx, system, &file, &ids, paths, report)?;
+    let file = system.rom_path.join(GAMELIST);
+    // A game added may be in it already: read now, if it was not.
+    let gamelist = match gamelist {
+        Some(read) => Some(read),
+        None if !added.is_empty() => Some(read_gamelist(system, &file, paths)),
+        None => None,
+    };
+    // Games to build again: those added, those the gamelist describes anew, new regions.
+    let mut affected: BTreeSet<i64> = added.iter().copied().collect();
+    if let Some(read) = gamelist {
+        let described = import_gamelist(tx, system, &file, read, &ids, report)?;
         report.gamelists_imported += usize::from(file.exists());
-        changed = true;
-        ids.values().copied().collect()
+        changed |= !described.is_empty();
+        affected.extend(described);
     } else {
         report.gamelists_unchanged += usize::from(file.exists());
-        added.clone()
-    };
-    let mut affected = affected;
-    for id in regions {
-        if !affected.contains(&id) {
-            affected.push(id);
-        }
     }
+    affected.extend(regions);
+    let affected: Vec<i64> = affected.into_iter().collect();
     materialise(tx, &affected, &added)?;
-    Ok(changed)
+    Ok((changed, files))
 }
 
 /// Gives each playlist whose name has no region its discs' (see [`regions::of_playlist`]), as
@@ -313,9 +363,9 @@ fn playlist_discs(
 
 /// Compares the file's size and mtime with the last import. A file that disappeared counts
 /// as changed, so its fields are dropped.
-fn gamelist_changed(tx: &Transaction<'_>, file: &Path) -> Result<bool> {
+fn gamelist_changed(conn: &rusqlite::Connection, file: &Path) -> Result<bool> {
     let key = file.to_string_lossy();
-    let previous: Option<(i64, i64)> = tx
+    let previous: Option<(i64, i64)> = conn
         .query_row(
             "SELECT size, mtime_ns FROM import_file WHERE path = ?1",
             [&key],
@@ -340,63 +390,107 @@ pub(super) fn file_stamp(file: &Path) -> Option<(i64, i64)> {
     ))
 }
 
+/// A gamelist read off the disk: its size and time, and its entries; `None` when it is gone
+/// or could not be read.
+pub(super) struct ReadGamelist(Option<((i64, i64), crate::gamelist::Gamelist)>);
+
+fn read_gamelist(system: &System, file: &Path, paths: &Paths) -> ReadGamelist {
+    let Some(stamp) = file_stamp(file) else {
+        return ReadGamelist(None);
+    };
+    match std::fs::read(file) {
+        Ok(bytes) => {
+            let xml = String::from_utf8_lossy(&bytes);
+            ReadGamelist(Some((
+                stamp,
+                parse_gamelist(&xml, file, &system.rom_path, paths),
+            )))
+        }
+        Err(e) => {
+            let mut list = crate::gamelist::Gamelist::default();
+            list.warnings
+                .push(Warning::new(file, format!("cannot read: {e}")));
+            ReadGamelist(Some(((-1, -1), list)))
+        }
+    }
+}
+
+/// Brings the system's gamelist layer in line with `read`, game by game: only a game whose
+/// entries differ is written, and returned, to be built again. A scraper rewrites the file
+/// after every game, and taking all of it again each time rewrote 2,000 games for one.
 fn import_gamelist(
     tx: &Transaction<'_>,
     system: &System,
     file: &Path,
+    read: ReadGamelist,
     ids: &HashMap<String, i64>,
-    paths: &Paths,
     report: &mut RefreshReport,
-) -> Result<()> {
-    // Replace this system's gamelist layer wholesale; other sources are untouched.
-    tx.execute(
-        "DELETE FROM game_field WHERE source = ?1
-         AND game_id IN (SELECT id FROM game WHERE system = ?2)",
-        params![Source::Gamelist as i64, system.name],
-    )?;
-    let key = file.to_string_lossy();
-
-    let Some(size_mtime) = file_stamp(file) else {
-        tx.execute("DELETE FROM import_file WHERE path = ?1", [&key])?;
-        return Ok(());
-    };
-    let bytes = match std::fs::read(file) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            report
-                .warnings
-                .push(Warning::new(file, format!("cannot read: {e}")));
-            return Ok(());
-        }
-    };
-    let list = parse_gamelist(
-        &String::from_utf8_lossy(&bytes),
-        file,
-        &system.rom_path,
-        paths,
-    );
-    report.warnings.extend(list.warnings);
-
-    let mut insert = tx.prepare_cached(
-        "INSERT OR REPLACE INTO game_field (game_id, field, source, value) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for entry in list.entries {
-        let path = entry.path.to_string_lossy();
-        let Some(&id) = ids.get(path.as_ref()) else {
-            report.warnings.push(Warning::new(
-                file,
-                format!("`{path}` is listed but not on disk; skipped"),
-            ));
-            continue;
-        };
-        for (field, value) in entry.fields {
-            insert.execute(params![id, field, Source::Gamelist as i64, value])?;
+) -> Result<Vec<i64>> {
+    let source = Source::Gamelist as i64;
+    let mut old: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT f.game_id, f.field, f.value FROM game_field f JOIN game g ON g.id = f.game_id
+             WHERE f.source = ?1 AND g.system = ?2",
+        )?;
+        let mut rows = stmt.query(params![source, system.name])?;
+        while let Some(r) = rows.next()? {
+            old.entry(r.get(0)?)
+                .or_default()
+                .insert(r.get(1)?, r.get(2)?);
         }
     }
-    tx.execute(
-        "INSERT INTO import_file (path, size, mtime_ns) VALUES (?1, ?2, ?3)
-         ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns",
-        params![key, size_mtime.0, size_mtime.1],
+    let key = file.to_string_lossy();
+    // Gone, or unreadable: its fields are dropped (and an unreadable one read again next time).
+    let mut new: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
+    match read.0 {
+        None => {
+            tx.execute("DELETE FROM import_file WHERE path = ?1", [&key])?;
+        }
+        Some((stamp, list)) => {
+            report.warnings.extend(list.warnings);
+            if stamp != (-1, -1) {
+                for entry in list.entries {
+                    let path = entry.path.to_string_lossy();
+                    let Some(&id) = ids.get(path.as_ref()) else {
+                        report.warnings.push(Warning::new(
+                            file,
+                            format!("`{path}` is listed but not on disk; skipped"),
+                        ));
+                        continue;
+                    };
+                    let fields = new.entry(id).or_default();
+                    for (field, value) in entry.fields {
+                        fields.insert(field.to_owned(), value);
+                    }
+                }
+                tx.execute(
+                    "INSERT INTO import_file (path, size, mtime_ns) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (path) DO UPDATE SET size = excluded.size,
+                     mtime_ns = excluded.mtime_ns",
+                    params![key, stamp.0, stamp.1],
+                )?;
+            }
+        }
+    }
+
+    let mut clear =
+        tx.prepare_cached("DELETE FROM game_field WHERE game_id = ?1 AND source = ?2")?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    Ok(())
+    let mut changed = Vec::new();
+    let games: HashSet<i64> = old.keys().chain(new.keys()).copied().collect();
+    for id in games {
+        let fields = new.get(&id);
+        if old.get(&id) == fields {
+            continue;
+        }
+        clear.execute(params![id, source])?;
+        for (field, value) in fields.into_iter().flatten() {
+            insert.execute(params![id, field, source, value])?;
+        }
+        changed.push(id);
+    }
+    Ok(changed)
 }

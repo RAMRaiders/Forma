@@ -1,6 +1,8 @@
 //! Games of a system that are one game under different names: `Rockman (Japan)` and `Mega Man
 //! (USA)`. LaunchBox says which game each one is, by its name and alternate names, from Forma's
-//! own copy of its data: nothing is asked of the network.
+//! own copy of its data: nothing is asked of the network. Each game's is noted when it is
+//! scraped ([`identify`]); its siblings are read from that ([`duplicates`]), never worked out
+//! again over LaunchBox's data (a minute for a system on a Pi's disk, every time).
 //!
 //! LaunchBox sometimes holds one game twice: on PlayStation `Descent Maximum`, called
 //! `Descent 2` in Europe, and a `Descent II` of its own. Two of its games are taken for one when
@@ -10,16 +12,14 @@
 //! name for `Adventures of Lolo 3`, and a library's `Adventures of Lolo 2` is from the USA).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::SystemTime;
+use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::regions;
 use super::sources::launchbox;
 use super::text::title_key;
-use crate::library::GameFile;
+use crate::library::{GameFile, Library};
 use crate::paths::Paths;
 use crate::systems::System;
 
@@ -31,18 +31,29 @@ pub struct DuplicateGroup {
     pub games: Vec<GameFile>,
 }
 
-/// The games of `system` that are another of its games under a different name; `None` without
-/// LaunchBox's data. A group whose files all have one title is left out: those are versions of
-/// one another, which Game versions lists.
+/// The games of `system` that are another of its games under a different name, by what was
+/// noted when they were scraped; `None` without LaunchBox's data. A group whose files all have
+/// one title is left out: those are versions of one another, which Game versions lists.
 pub fn duplicates(
     paths: &Paths,
-    system: &System,
-    games: &[GameFile],
+    library: &Library,
+    system: &str,
 ) -> Result<Option<Vec<DuplicateGroup>>, String> {
-    let file = paths.cache_dir().join("launchbox.db");
-    let Some(found) = identified(&file, &system.platforms, games)? else {
+    if !data(paths).exists() {
         return Ok(None);
-    };
+    }
+    let text = |e: crate::Error| e.to_string();
+    let games = library.game_files(system).map_err(text)?;
+    let found: HashMap<i64, Found> = library
+        .launchbox_said(system)
+        .map_err(text)?
+        .into_iter()
+        .filter_map(|(id, said)| Some((id, serde_json::from_str(&said?).ok()?)))
+        .collect();
+    Ok(Some(groups(&games, &found)))
+}
+
+fn groups(games: &[GameFile], found: &HashMap<i64, Found>) -> Vec<DuplicateGroup> {
     let entries: BTreeMap<i64, &Found> = found.values().map(|f| (f.id, f)).collect();
     let mut from: HashMap<i64, HashSet<&str>> = HashMap::new();
     for game in games {
@@ -100,7 +111,7 @@ pub fn duplicates(
         })
         .collect();
     out.sort_by_key(|g| g.title.to_lowercase());
-    Ok(Some(out))
+    out
 }
 
 /// For each LaunchBox game in `entries` (by its id), the one it is taken for: the first of
@@ -142,7 +153,7 @@ fn same_game(
 
 /// LaunchBox's game for one of ours: its id and name, and, as compared, its name and its
 /// regional names with their regions; the year it came out.
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Found {
     id: i64,
     title: String,
@@ -151,97 +162,60 @@ struct Found {
     year: Option<i32>,
 }
 
-/// What LaunchBox said of each game, by its id, for one copy of LaunchBox's data.
-struct Known {
-    /// The data's size and time: rebuilt, it is another copy and everything is asked again.
-    stamp: (u64, Option<SystemTime>),
-    games: HashMap<i64, Said>,
+/// Forma's copy of LaunchBox's data.
+fn data(paths: &Paths) -> std::path::PathBuf {
+    paths.cache_dir().join("launchbox.db")
 }
 
-/// LaunchBox's game for one of ours, kept while the game's name, file and system's platforms
-/// are what it was asked with.
-struct Said {
-    asked: (String, String, Vec<String>),
-    found: Option<Found>,
-}
+/// What LaunchBox said of one game, by its id, as noted: `None` when it has no such game.
+pub type Said = (i64, Option<String>);
 
-/// By the data's file. A game's siblings are asked each time Select opens on it: matching a
-/// whole system again (2,000 games on the Pi: 200 ms) only for the games it has not seen.
-static KNOWN: Mutex<BTreeMap<PathBuf, Known>> = Mutex::new(BTreeMap::new());
-
-/// [`launchbox::identify`] for `games`, with each LaunchBox game's names, asking LaunchBox's
-/// data only of those it has not been asked about as they are now. `None` without the data.
-fn identified(
-    file: &Path,
-    platforms: &[String],
+/// Which LaunchBox game each of `games` (of `system`) is, for [`Library::set_launchbox`]:
+/// what to note when they are scraped. `None` without LaunchBox's data.
+pub fn identify(
+    paths: &Paths,
+    system: &System,
     games: &[GameFile],
-) -> Result<Option<HashMap<i64, Found>>, String> {
-    let Ok(meta) = std::fs::metadata(file) else {
-        return Ok(None);
-    };
-    let stamp = (meta.len(), meta.modified().ok());
-    let mut all = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    let known = all.entry(file.to_path_buf()).or_insert_with(|| Known {
-        stamp,
-        games: HashMap::new(),
-    });
-    if known.stamp != stamp {
-        known.stamp = stamp;
-        known.games.clear();
-    }
-    let new: Vec<(i64, &str, &str)> = games
+) -> Result<Option<Vec<Said>>, String> {
+    let file = data(paths);
+    let asked: Vec<(i64, &str, &str)> = games
         .iter()
-        .filter(|g| {
-            known.games.get(&g.id).is_none_or(|s| {
-                let (name, path, on) = &s.asked;
-                *name != g.name || *path != g.path || on != platforms
-            })
-        })
         .map(|g| (g.id, g.name.as_str(), g.path.as_str()))
         .collect();
-    if !new.is_empty() {
-        let Some(mut found) = launchbox::identify(file, platforms, &new)? else {
-            return Ok(None);
-        };
-        let lb: Vec<i64> = found
-            .values()
-            .map(|f| f.0)
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect();
-        let names = launchbox::names(file, &lb)?;
-        let ids: HashSet<i64> = new.iter().map(|n| n.0).collect();
-        for g in games.iter().filter(|g| ids.contains(&g.id)) {
-            known.games.insert(
-                g.id,
-                Said {
-                    asked: (g.name.clone(), g.path.clone(), platforms.to_vec()),
-                    found: found.remove(&g.id).map(|(id, title)| {
-                        let named = names.get(&id);
-                        Found {
-                            id,
-                            own: title_key(named.map_or(title.as_str(), |n| n.name.as_str())),
-                            regional: named
-                                .map(|n| {
-                                    n.regional
-                                        .iter()
-                                        .map(|(name, region)| (title_key(name), region.clone()))
-                                        .filter(|(name, _)| !name.is_empty())
-                                        .collect()
-                                })
-                                .unwrap_or_default(),
-                            year: named.and_then(|n| n.year),
-                            title,
-                        }
-                    }),
-                },
-            );
-        }
-    }
+    let Some(mut found) = launchbox::identify(&file, &system.platforms, &asked)? else {
+        return Ok(None);
+    };
+    let lb: Vec<i64> = found
+        .values()
+        .map(|f| f.0)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let names = launchbox::names(&file, &lb)?;
     Ok(Some(
         games
             .iter()
-            .filter_map(|g| Some((g.id, known.games.get(&g.id)?.found.clone()?)))
+            .map(|g| {
+                let said = found.remove(&g.id).map(|(id, title)| {
+                    let named = names.get(&id);
+                    Found {
+                        id,
+                        own: title_key(named.map_or(title.as_str(), |n| n.name.as_str())),
+                        regional: named
+                            .map(|n| {
+                                n.regional
+                                    .iter()
+                                    .map(|(name, region)| (title_key(name), region.clone()))
+                                    .filter(|(name, _)| !name.is_empty())
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        year: named.and_then(|n| n.year),
+                        title,
+                    }
+                });
+                (g.id, said.and_then(|f| serde_json::to_string(&f).ok()))
+            })
             .collect(),
     ))
 }

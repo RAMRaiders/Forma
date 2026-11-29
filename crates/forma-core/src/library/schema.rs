@@ -5,9 +5,19 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 12;
+pub(crate) const SCHEMA_VERSION: i64 = 13;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
+
+/// Which LaunchBox game each game is, noted when it is scraped: its siblings (one game under
+/// other names) are read from here, never worked out again over LaunchBox's data. `found` is
+/// what LaunchBox said, as JSON; NULL: it has no such game.
+const V13: &str = r"
+CREATE TABLE launchbox_match (
+    game_id  INTEGER PRIMARY KEY REFERENCES game (id) ON DELETE CASCADE,
+    found    TEXT
+);
+";
 
 /// Users (#301): the library's first, the admin, owns the pool; each user has their own
 /// favourites, play history, list (games taken off it) and accounts. What was the user's own
@@ -223,6 +233,10 @@ pub(crate) fn configure(conn: &Connection) -> Result<()> {
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // A write waits this long for another to finish rather than failing: a safety net, as a
+    // refresh holds the library only to write what changed. On the share disk one held it past
+    // SQLite's 5 s, and a game removed, or a menu opened, meanwhile failed.
+    conn.busy_timeout(std::time::Duration::from_secs(30))?;
     Ok(())
 }
 

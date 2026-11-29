@@ -275,7 +275,7 @@ fn a_library_from_before_the_new_tags_reads_its_gamelists_again_once() {
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
         "ALTER TABLE game DROP COLUMN age_rating; DROP TABLE game_dump; DROP TABLE game_disc;
-         DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;",
+         DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 8).unwrap();
@@ -360,6 +360,46 @@ fn reports_which_systems_changed() {
     assert!(lib.refresh(&paths).unwrap().changed_systems.is_empty());
     std::fs::write(&rom, b"").unwrap();
     assert_eq!(lib.refresh(&paths).unwrap().changed_systems, ["megadrive"]);
+}
+
+#[test]
+fn a_gamelist_written_is_no_change_of_files() {
+    let (_dir, paths) = fixture_copy();
+    let mut lib = Library::open_in_memory().unwrap();
+    assert_eq!(lib.refresh(&paths).unwrap().files_changed.len(), 5);
+
+    // A scraper at work: the gamelist rewritten, the files as they were.
+    let gamelist = paths.roms().join("nes/gamelist.xml");
+    let text = std::fs::read_to_string(&gamelist).unwrap();
+    std::fs::write(
+        &gamelist,
+        text.replace("<name>The Legend of Zelda</name>", "<name>Zelda</name>"),
+    )
+    .unwrap();
+    let report = lib.refresh(&paths).unwrap();
+    assert_eq!(report.changed_systems, ["nes"]);
+    assert!(report.files_changed.is_empty());
+    assert!(
+        lib.search("zelda", 5)
+            .unwrap()
+            .iter()
+            .any(|g| g.name == "Zelda")
+    );
+
+    // Written again with nothing new in it: nothing to show again.
+    let text = std::fs::read_to_string(&gamelist).unwrap();
+    std::fs::write(
+        &gamelist,
+        text.replace("</gameList>", "<!-- again --></gameList>"),
+    )
+    .unwrap();
+    assert!(lib.refresh(&paths).unwrap().changed_systems.is_empty());
+
+    // A file rewritten in place (a copy over it, still growing) is.
+    let rom = paths.roms().join("megadrive/Streets of Rage 2 (USA).md");
+    std::fs::write(&rom, b"a longer file than before").unwrap();
+    assert_eq!(lib.refresh(&paths).unwrap().files_changed, ["megadrive"]);
+    assert!(lib.refresh(&paths).unwrap().files_changed.is_empty());
 }
 
 #[test]
@@ -978,7 +1018,7 @@ fn the_users_own_values_from_before_users_become_the_admins() {
     }
     // As a library from before users kept a favourite: as the user's own field.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;")
+    conn.execute_batch("DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;")
         .unwrap();
     conn.execute(
         "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, 'favorite', 3, '1')",
@@ -998,4 +1038,30 @@ fn the_users_own_values_from_before_users_become_the_admins() {
     let ann = lib.add_user("Ann").unwrap();
     lib.enter(ann.id).unwrap();
     assert!(!lib.game(zelda).unwrap().unwrap().favorite);
+}
+
+#[test]
+fn a_write_after_a_read_waits_for_another_connection_rather_than_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.db");
+    let mut refresh = Library::open(&file).unwrap();
+    let mut menu = Library::open(&file).unwrap();
+    // A refresh reads, then writes: another connection writing in between made it fail.
+    let tx = refresh.conn.transaction().unwrap();
+    let _: i64 = tx
+        .query_row("SELECT COUNT(*) FROM setting", [], |r| r.get(0))
+        .unwrap();
+    let other = std::thread::spawn(move || menu.set_setting("theme", Some("cyber")));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tx.execute(
+        "INSERT INTO setting (key, value) VALUES ('order', 'year')",
+        [],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    other.join().unwrap().unwrap();
+    assert_eq!(
+        refresh.setting_text("theme").unwrap().as_deref(),
+        Some("cyber")
+    );
 }
