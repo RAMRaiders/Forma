@@ -8,6 +8,7 @@ mod collections;
 mod computed;
 mod dumps;
 mod imports;
+mod launchbox;
 mod names;
 mod recommend;
 mod refresh;

@@ -664,47 +664,65 @@ fn launchbox_fetches_its_data_once_and_answers_from_it() {
 
 #[test]
 fn launchbox_finds_one_game_under_different_names_in_a_library() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = crate::paths::Paths {
-        userdata: dir.path().to_path_buf(),
-        systems_cfg: std::path::PathBuf::new(),
-    };
+    use super::super::duplicates::{duplicates, identify};
+    let (_dir, paths) = crate::test_support::fixture_copy();
     let file = paths.cache_dir().join("launchbox.db");
-    let mut system = crate::scraper::tests::system(dir.path());
-    system.platforms = vec!["megadrive".to_owned()];
-    let game = |id, name: &str, path: &str| crate::library::GameFile {
-        id,
-        name: name.to_owned(),
-        path: path.to_owned(),
-    };
-    let games = [
-        game(1, "Bare Knuckle II", "Bare Knuckle II (Japan).md"),
-        game(2, "Streets of Rage 2", "Streets of Rage 2 (USA).md"),
-        game(3, "Streets of Rage 2", "Streets of Rage 2 (Europe).md"),
-        game(
-            4,
-            "Zelda",
-            "Legend of Zelda, The - A Link to the Past (USA).md",
-        ),
-        game(
-            5,
-            "Zelda",
-            "Legend of Zelda, The - A Link to the Past (Rev 1).md",
-        ),
+    std::fs::write(
+        paths.systems_overlay_dir().join("es_systems_lbtest.cfg"),
+        "<systemList><system><name>lbtest</name><path>/userdata/roms/lbtest</path>\
+         <extension>.md</extension></system></systemList>",
+    )
+    .unwrap();
+    let roms = paths.roms().join("lbtest");
+    std::fs::create_dir_all(&roms).unwrap();
+    let add = |name: &str| std::fs::write(roms.join(format!("{name}.md")), b"").unwrap();
+    for name in [
+        "Bare Knuckle II (Japan)",
+        "Streets of Rage 2 (USA)",
+        "Streets of Rage 2 (Europe)",
+        "Legend of Zelda, The - A Link to the Past (USA)",
+        "Legend of Zelda, The - A Link to the Past (Rev 1)",
         // LaunchBox's one game twice: `Descent Maximum` (also `Descent 2`) and `Descent II`.
-        game(6, "Descent Maximum", "Descent Maximum (USA).md"),
-        game(7, "Descent II", "Descent II (Europe).md"),
+        "Descent Maximum (USA)",
+        "Descent II (Europe)",
         // Not taken for one game: a name with no region,
-        game(8, "Descent", "Descent (USA).md"),
+        "Descent (USA)",
         // Japan's name for Lolo 3, where the library's Lolo 2 is from the USA,
-        game(9, "Adventures of Lolo 2", "Adventures of Lolo 2 (USA).md"),
-        game(10, "Adventures of Lolo 3", "Adventures of Lolo 3 (USA).md"),
+        "Adventures of Lolo 2 (USA)",
+        "Adventures of Lolo 3 (USA)",
         // and a name in Europe for a game three years apart.
-        game(11, "Strikers 1945", "Strikers 1945 (USA).md"),
-        game(12, "Strikers 1945 II", "Strikers 1945 II (Europe).md"),
-    ];
-    let find = || super::super::duplicates::duplicates(&paths, &system, &games).unwrap();
-    assert_eq!(find(), None, "nothing without LaunchBox's data");
+        "Strikers 1945 (USA)",
+        "Strikers 1945 II (Europe)",
+    ] {
+        add(name);
+    }
+    let mut library = crate::library::Library::open_in_memory().unwrap();
+    library.refresh(&paths).unwrap();
+    let mut system = crate::scraper::tests::system(&roms);
+    system.name = "lbtest".to_owned();
+    system.platforms = vec!["megadrive".to_owned()];
+    let games = library.game_files("lbtest").unwrap();
+    assert_eq!(games.len(), 12);
+    let note = |library: &mut crate::library::Library, games: &[crate::library::GameFile]| {
+        let said = identify(&paths, &system, games).unwrap().unwrap();
+        library.set_launchbox(&said).unwrap();
+    };
+    let named = |groups: &[super::super::duplicates::DuplicateGroup]| {
+        groups
+            .iter()
+            .map(|g| {
+                let mut files: Vec<String> = g.games.iter().map(|f| f.path.clone()).collect();
+                files.sort();
+                (g.title.clone(), files)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(identify(&paths, &system, &games).unwrap(), None);
+    assert_eq!(
+        duplicates(&paths, &library, "lbtest").unwrap(),
+        None,
+        "no data"
+    );
 
     let api = Api {
         answers: vec![("https://gamesdb.launchbox-app.com/", Ok(launchbox_zip()))],
@@ -714,26 +732,56 @@ fn launchbox_finds_one_game_under_different_names_in_a_library() {
     let on = vec!["megadrive".to_owned()];
     let q = launchbox_query("x", "x", &on);
     source.lookup(&api, &Credentials::default(), &q).unwrap();
+    assert_eq!(
+        duplicates(&paths, &library, "lbtest").unwrap(),
+        Some(Vec::new()),
+        "none noted yet: siblings come from scraping"
+    );
 
-    let groups = find().unwrap();
+    note(&mut library, &games);
+    let groups = duplicates(&paths, &library, "lbtest").unwrap().unwrap();
     // Versions of one title alone are not duplicates: Game versions has them.
-    assert_eq!(groups.len(), 2);
-    assert_eq!(groups[0].title, "Descent Maximum");
-    let ids: Vec<i64> = groups[0].games.iter().map(|g| g.id).collect();
-    assert_eq!(ids, [6, 7]);
-    assert_eq!(groups[1].title, "Streets of Rage 2");
-    let ids: Vec<i64> = groups[1].games.iter().map(|g| g.id).collect();
-    assert_eq!(ids, [1, 2, 3]);
-    assert_eq!(find().unwrap(), groups, "asked again: the same answer");
+    assert_eq!(
+        named(&groups),
+        [
+            (
+                "Descent Maximum".to_owned(),
+                vec![
+                    "Descent II (Europe).md".to_owned(),
+                    "Descent Maximum (USA).md".to_owned()
+                ]
+            ),
+            (
+                "Streets of Rage 2".to_owned(),
+                vec![
+                    "Bare Knuckle II (Japan).md".to_owned(),
+                    "Streets of Rage 2 (Europe).md".to_owned(),
+                    "Streets of Rage 2 (USA).md".to_owned()
+                ]
+            ),
+        ]
+    );
 
-    // A game renamed (its file too) is asked about again; the others are as they were.
-    let mut renamed = games.clone();
-    renamed[0] = game(1, "Columns", "Columns (Japan).md");
-    let groups = super::super::duplicates::duplicates(&paths, &system, &renamed)
-        .unwrap()
-        .unwrap();
+    // A file renamed is a new game, not one until it is scraped; the others are as they were.
+    std::fs::rename(
+        roms.join("Bare Knuckle II (Japan).md"),
+        roms.join("Columns (Japan).md"),
+    )
+    .unwrap();
+    library.refresh(&paths).unwrap();
+    let groups = duplicates(&paths, &library, "lbtest").unwrap().unwrap();
+    // Streets of Rage 2's two left are versions of one title: no group of them.
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert_eq!(groups[0].title, "Descent Maximum");
+    let columns: Vec<_> = library
+        .game_files("lbtest")
+        .unwrap()
+        .into_iter()
+        .filter(|g| g.path.starts_with("Columns"))
+        .collect();
+    note(&mut library, &columns);
+    let groups = duplicates(&paths, &library, "lbtest").unwrap().unwrap();
+    assert_eq!(named(&groups)[0].0, "Descent Maximum");
 }
 
 #[test]

@@ -2,7 +2,7 @@
 //! a run over a game, a system or the whole library, in the background, with progress events.
 //! The engine is `forma_core::scraper`.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -645,6 +645,7 @@ pub async fn scraper_apply<R: Runtime>(
         )
         .map_err(internal)?;
         crate::boot::refresh_now(&refresh, &system.name);
+        note_launchbox(state, &system, &[id]);
         Ok(problems)
     })
     .await?;
@@ -776,20 +777,36 @@ fn games_in(state: &AppState, scope: &Scope) -> ApiResult<(String, Vec<i64>)> {
     })
 }
 
-/// A system's games that are one game under different names, by LaunchBox's data on this
-/// machine; `null` without it.
+/// Notes which LaunchBox game each of `ids` (games of `system`, just scraped) is, for their
+/// siblings: LaunchBox's data is read without the library, which is held only to note it.
+fn note_launchbox(state: &AppState, system: &forma_core::systems::System, ids: &[i64]) {
+    let games = match state.library().game_files(&system.name) {
+        Ok(games) => games
+            .into_iter()
+            .filter(|g| ids.contains(&g.id))
+            .collect::<Vec<_>>(),
+        Err(e) => return eprintln!("forma: LaunchBox's games for {}: {e}", system.name),
+    };
+    match scraper::duplicates::identify(&state.paths, system, &games) {
+        Ok(Some(said)) => {
+            if let Err(e) = state.library().set_launchbox(&said) {
+                eprintln!("forma: LaunchBox's games for {}: {e}", system.name);
+            }
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("forma: LaunchBox's games for {}: {e}", system.name),
+    }
+}
+
+/// A system's games that are one game under different names, by what LaunchBox said of them
+/// when they were scraped; `null` without its data.
 #[tauri::command]
 pub async fn library_duplicates<R: Runtime>(
     app: AppHandle<R>,
     system: String,
 ) -> ApiResult<Option<Vec<scraper::duplicates::DuplicateGroup>>> {
     off_thread(app, move |state| {
-        let games = state.library().game_files(&system)?;
-        let Some(first) = games.first() else {
-            return Ok(Some(Vec::new()));
-        };
-        let (_, definition) = target(state, first.id)?;
-        scraper::duplicates::duplicates(&state.paths, &definition, &games).map_err(internal)
+        scraper::duplicates::duplicates(&state.paths, &state.library(), &system).map_err(internal)
     })
     .await
 }
@@ -838,8 +855,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
         }
     };
     let mut out_of_service = HashSet::new();
-    // Systems whose gamelists the run wrote, brought in line at its end.
-    let mut written = BTreeSet::new();
+    // Systems whose gamelists the run wrote, brought in line at its end, and their games.
+    let mut written: BTreeMap<String, (forma_core::systems::System, Vec<i64>)> = BTreeMap::new();
     for id in ids {
         if state.scraper.stop.load(Ordering::SeqCst) {
             state.scraper.status().stopped = true;
@@ -859,7 +876,11 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             status.current = Some(game.name.clone());
             emit(&status);
         }
-        written.insert(system.name.clone());
+        written
+            .entry(system.name.clone())
+            .or_insert_with(|| (system.clone(), Vec::new()))
+            .1
+            .push(*id);
         let outcome = scraper::scrape_game(
             &*state.http,
             &state.paths,
@@ -909,8 +930,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             break;
         }
     }
-    for system in &written {
-        crate::boot::refresh_now(app, system);
+    for (name, (system, ids)) in &written {
+        crate::boot::refresh_now(app, name);
+        note_launchbox(&state, system, ids);
     }
     let mut status = state.scraper.status();
     status.running = false;
