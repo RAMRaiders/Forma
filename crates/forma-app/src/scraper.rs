@@ -2,7 +2,7 @@
 //! a run over a game, a system or the whole library, in the background, with progress events.
 //! The engine is `forma_core::scraper`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
@@ -623,6 +623,7 @@ pub async fn scraper_apply<R: Runtime>(
     media: Vec<usize>,
 ) -> ApiResult<Vec<String>> {
     let events = app.clone();
+    let refresh = app.clone();
     let replaced = !media.is_empty();
     let problems = off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
@@ -633,7 +634,7 @@ pub async fn scraper_apply<R: Runtime>(
             .filter(|p| p.game == id)
             .ok_or_else(|| ApiError::new(ErrorCode::Invalid, "these offers are out of date"))?;
         let (game, system) = target(state, id)?;
-        pick::apply(
+        let problems = pick::apply(
             &*state.http,
             &state.paths,
             &picking,
@@ -642,7 +643,9 @@ pub async fn scraper_apply<R: Runtime>(
             &text,
             &media,
         )
-        .map_err(internal)
+        .map_err(internal)?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        Ok(problems)
     })
     .await?;
     if replaced {
@@ -661,6 +664,7 @@ pub async fn scraper_remove_media<R: Runtime>(
     kinds: Vec<MediaKind>,
 ) -> ApiResult<Vec<String>> {
     let events = app.clone();
+    let refresh = app.clone();
     let removed = !kinds.is_empty();
     let problems = off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
@@ -673,7 +677,10 @@ pub async fn scraper_remove_media<R: Runtime>(
             .filter(|g| g.id != id)
             .flat_map(|g| g.media.into_values())
             .collect();
-        pick::remove_media(&state.paths, &game, &system, &kinds, &shared).map_err(internal)
+        let problems =
+            pick::remove_media(&state.paths, &game, &system, &kinds, &shared).map_err(internal)?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        Ok(problems)
     })
     .await?;
     if removed {
@@ -709,11 +716,14 @@ pub async fn scraper_edit<R: Runtime>(
     id: i64,
     fields: BTreeMap<String, String>,
 ) -> ApiResult<()> {
+    let refresh = app.clone();
     off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
         let (game, system) = target(state, id)?;
         pick::edit(&state.paths, &game, &system, &fields)
-            .map_err(|e| ApiError::new(ErrorCode::Invalid, e))
+            .map_err(|e| ApiError::new(ErrorCode::Invalid, e))?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        Ok(())
     })
     .await
 }
@@ -828,6 +838,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
         }
     };
     let mut out_of_service = HashSet::new();
+    // Systems whose gamelists the run wrote, brought in line at its end.
+    let mut written = BTreeSet::new();
     for id in ids {
         if state.scraper.stop.load(Ordering::SeqCst) {
             state.scraper.status().stopped = true;
@@ -847,6 +859,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             status.current = Some(game.name.clone());
             emit(&status);
         }
+        written.insert(system.name.clone());
         let outcome = scraper::scrape_game(
             &*state.http,
             &state.paths,
@@ -895,6 +908,9 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             );
             break;
         }
+    }
+    for system in &written {
+        crate::boot::refresh_now(app, system);
     }
     let mut status = state.scraper.status();
     status.running = false;
