@@ -217,12 +217,19 @@ CREATE TRIGGER game_fts_delete AFTER DELETE ON game BEGIN
 END;
 ";
 
+/// How long a statement waits for the database while another connection writes.
+pub(crate) const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub(crate) fn configure(conn: &Connection) -> Result<()> {
     // WAL: readers (the UI) never wait on a refresh, and a crash cannot leave a half-written
     // database. In-memory databases ignore it.
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", "ON")?;
+    // A write waits this long for another one to finish rather than failing. A refresh of a
+    // system of 2,000 discs, on the share disk, held it past SQLite's 5 s: a game removed, a
+    // menu opened meanwhile failed with "database is locked".
+    conn.busy_timeout(BUSY_TIMEOUT)?;
     Ok(())
 }
 
