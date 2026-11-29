@@ -74,9 +74,17 @@ impl LibraryPool {
             }
         }
         let turn = self.next.fetch_add(1, Ordering::Relaxed) % self.connections.len();
-        self.connections[turn]
+        let waited = std::time::Instant::now();
+        let guard = self.connections[turn]
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner);
+        if waited.elapsed() >= std::time::Duration::from_millis(200) {
+            eprintln!(
+                "forma: every library connection busy: waited {} ms",
+                waited.elapsed().as_millis()
+            );
+        }
+        guard
     }
 }
 
