@@ -50,7 +50,12 @@ pub fn targets(paths: &Paths) -> Vec<Target> {
 
 /// Whether RetroAchievements has the system.
 pub fn has_console(system: &str) -> bool {
-    romdex::ra::console_for(system).is_some()
+    console(system).is_some()
+}
+
+/// RetroAchievements' console for the system, by its id.
+pub fn console(system: &str) -> Option<u32> {
+    romdex::ra::console_for(system).map(|c| c.0)
 }
 
 /// One system's files, identified: hashes, and RA hashes where RetroAchievements has the

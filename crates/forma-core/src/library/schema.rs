@@ -5,9 +5,22 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 13;
+pub(crate) const SCHEMA_VERSION: i64 = 14;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
+
+/// Each RetroAchievements game's achievements and how many of them an account has earned, as
+/// its console's answer said when it was last asked (matching, and after a game is played):
+/// what a list shows, read without asking RetroAchievements again.
+const V14: &str = r"
+CREATE TABLE ra_progress (
+    account     TEXT NOT NULL,
+    ra_game_id  INTEGER NOT NULL,
+    achievements INTEGER NOT NULL,
+    earned      INTEGER NOT NULL,
+    PRIMARY KEY (account, ra_game_id)
+) WITHOUT ROWID;
+";
 
 /// Which LaunchBox game each game is, noted when it is scraped: its siblings (one game under
 /// other names) are read from here, never worked out again over LaunchBox's data. `found` is

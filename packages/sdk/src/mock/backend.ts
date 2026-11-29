@@ -1706,6 +1706,10 @@ export function mockBackend(options: MockOptions = {}): Backend {
       if (!game) fail('notFound', `no RetroAchievements id is known for game ${String(id)} yet`);
       return fetched(game);
     },
+    ra_progress: ({ id }) => {
+      const game = snapshot.ra.games[String(id)];
+      return game ? { achievements: game.achievementCount, earned: game.earned } : null;
+    },
     netplay_lobby: ({ filter }) => fetched(rooms(snapshot.lobby, filter as RoomFilter | undefined)),
     // A host next door: the lobby's first room, found on the local network.
     netplay_lan: ({ filter }) =>

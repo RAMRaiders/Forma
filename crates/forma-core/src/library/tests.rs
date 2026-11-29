@@ -275,7 +275,7 @@ fn a_library_from_before_the_new_tags_reads_its_gamelists_again_once() {
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(
         "ALTER TABLE game DROP COLUMN age_rating; DROP TABLE game_dump; DROP TABLE game_disc;
-         DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;",
+         DROP TABLE ra_progress; DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;",
     )
     .unwrap();
     conn.pragma_update(None, "user_version", 8).unwrap();
@@ -1018,7 +1018,7 @@ fn the_users_own_values_from_before_users_become_the_admins() {
     }
     // As a library from before users kept a favourite: as the user's own field.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch("DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;")
+    conn.execute_batch("DROP TABLE ra_progress; DROP TABLE launchbox_match; DROP TABLE user_field; DROP TABLE user_setting; DROP TABLE user;")
         .unwrap();
     conn.execute(
         "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, 'favorite', 3, '1')",
@@ -1064,4 +1064,37 @@ fn a_write_after_a_read_waits_for_another_connection_rather_than_failing() {
         refresh.setting_text("theme").unwrap().as_deref(),
         Some("cyber")
     );
+}
+
+#[test]
+fn a_games_achievements_are_read_as_stored_for_the_account() {
+    use crate::net::achievements::Progress;
+    let (mut lib, _) = refreshed();
+    let game = lib.game_files("nes").unwrap()[0].id;
+    assert_eq!(lib.ra_progress("me", game).unwrap(), None, "not matched");
+    lib.set_ra_game_ids(&[(game, 42)]).unwrap();
+    assert_eq!(lib.ra_progress("me", game).unwrap(), None, "not asked yet");
+    let progress = |earned| {
+        std::collections::HashMap::from([(
+            42,
+            Progress {
+                achievements: 9,
+                earned,
+            },
+        )])
+    };
+    lib.set_ra_progress("me", &progress(2)).unwrap();
+    lib.set_ra_progress("you", &progress(7)).unwrap();
+    let mine = Progress {
+        achievements: 9,
+        earned: 2,
+    };
+    assert_eq!(lib.ra_progress("me", game).unwrap(), Some(mine));
+    lib.set_ra_progress("me", &progress(4)).unwrap();
+    assert_eq!(
+        lib.ra_progress("me", game).unwrap().unwrap().earned,
+        4,
+        "asked again"
+    );
+    assert_eq!(lib.ra_progress("you", game).unwrap().unwrap().earned, 7);
 }
