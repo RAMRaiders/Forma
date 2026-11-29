@@ -1039,3 +1039,29 @@ fn the_users_own_values_from_before_users_become_the_admins() {
     lib.enter(ann.id).unwrap();
     assert!(!lib.game(zelda).unwrap().unwrap().favorite);
 }
+
+#[test]
+fn a_write_after_a_read_waits_for_another_connection_rather_than_failing() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("library.db");
+    let mut refresh = Library::open(&file).unwrap();
+    let mut menu = Library::open(&file).unwrap();
+    // A refresh reads, then writes: another connection writing in between made it fail.
+    let tx = refresh.conn.transaction().unwrap();
+    let _: i64 = tx
+        .query_row("SELECT COUNT(*) FROM setting", [], |r| r.get(0))
+        .unwrap();
+    let other = std::thread::spawn(move || menu.set_setting("theme", Some("cyber")));
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    tx.execute(
+        "INSERT INTO setting (key, value) VALUES ('order', 'year')",
+        [],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    other.join().unwrap().unwrap();
+    assert_eq!(
+        refresh.setting_text("theme").unwrap().as_deref(),
+        Some("cyber")
+    );
+}
