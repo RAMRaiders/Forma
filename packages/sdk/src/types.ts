@@ -918,6 +918,12 @@ export interface RaRecent {
   lastPlayed: string | null;
 }
 
+/** A game's achievement count and how many the user has earned, as Forma last stored them. */
+export interface RaProgress {
+  achievements: number;
+  earned: number;
+}
+
 export interface RaGame {
   raGameId: number;
   title: string;

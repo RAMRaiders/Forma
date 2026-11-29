@@ -955,15 +955,20 @@ fn report_unlocks<R: Runtime>(app: &AppHandle<R>, game_id: i64, started: SystemT
     let app = app.clone();
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
-        let (ra_id, account) = {
+        let (ra_id, system, account) = {
             let lib = state.library();
-            let Some(ra_id) = lib.game(game_id).ok().flatten().and_then(|g| g.ra_game_id) else {
+            let Some((ra_id, system)) = lib
+                .game(game_id)
+                .ok()
+                .flatten()
+                .and_then(|g| Some((g.ra_game_id?, g.system)))
+            else {
                 return;
             };
             let Ok(account) = achievements::account(&lib, &state.paths) else {
                 return;
             };
-            (ra_id, account)
+            (ra_id, system, account)
         };
         for wait in [3, 20] {
             std::thread::sleep(Duration::from_secs(wait));
@@ -982,6 +987,8 @@ fn report_unlocks<R: Runtime>(app: &AppHandle<R>, game_id: i64, started: SystemT
             ) {
                 Ok(Some(session)) if !session.unlocked.is_empty() => {
                     let _ = app.emit(EVENT_RA_UNLOCKED, &session);
+                    // What lists show of the console's games is behind now: asked again.
+                    crate::ra_match::unlocked_in(system);
                     return;
                 }
                 Ok(_) => {}
@@ -1089,6 +1096,24 @@ pub async fn ra_user<R: Runtime>(app: AppHandle<R>) -> ApiResult<Fetched<achieve
             &account,
             RA_MEDIA_PREFIX,
         )?)
+    })
+    .await
+}
+
+/// A local game's achievement count and how many the user has earned, as last stored: what a
+/// list shows, read without asking RetroAchievements (see `ra_match::progress_now`). `null`
+/// when the game is not matched, nobody is signed in, or its console was not asked yet.
+#[tauri::command]
+pub async fn ra_progress<R: Runtime>(
+    app: AppHandle<R>,
+    id: i64,
+) -> ApiResult<Option<achievements::Progress>> {
+    off_thread(app, move |state| {
+        let lib = state.library();
+        let Ok(account) = achievements::account(&lib, &state.paths) else {
+            return Ok(None);
+        };
+        Ok(lib.ra_progress(&account.username, id)?)
     })
     .await
 }

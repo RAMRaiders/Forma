@@ -128,4 +128,48 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?;
         Ok(systems.iter().filter_map(|s| all.get(s).cloned()).collect())
     }
+
+    /// Stores `account`'s progress in RetroAchievements games (by RA id), as an answer gave it.
+    pub fn set_ra_progress(
+        &mut self,
+        account: &str,
+        progress: &HashMap<i64, crate::net::achievements::Progress>,
+    ) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        {
+            let mut put = tx.prepare_cached(
+                "INSERT OR REPLACE INTO ra_progress (account, ra_game_id, achievements, earned)
+                 VALUES (?1, ?2, ?3, ?4)",
+            )?;
+            for (ra, p) in progress {
+                put.execute(params![account, ra, p.achievements, p.earned])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// `account`'s progress in a game, as last stored; `None` when it is not matched to a
+    /// RetroAchievements game, or that game's console has not been asked about yet.
+    pub fn ra_progress(
+        &self,
+        account: &str,
+        game: i64,
+    ) -> Result<Option<crate::net::achievements::Progress>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT p.achievements, p.earned FROM game g
+                 JOIN ra_progress p ON p.account = ?1 AND p.ra_game_id = g.ra_game_id
+                 WHERE g.id = ?2",
+                params![account, game],
+                |r| {
+                    Ok(crate::net::achievements::Progress {
+                        achievements: r.get(0)?,
+                        earned: r.get(1)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
 }

@@ -30,6 +30,7 @@ import type {
   Page,
   Radio,
   RaGame,
+  RaProgress,
   RaUser,
   ShellContext,
   StatusBar,
@@ -387,8 +388,15 @@ export class Forma {
     this.ra = {
       /** The user's RetroAchievements profile. Read-only: unlocking happens in RetroArch. */
       user: () => invoke<Fetched<RaUser>>('ra_user'),
-      /** A local game's achievements and the user's progress in it. */
+      /** A local game's achievements and the user's progress in it. Asks RetroAchievements. */
       game: (id: number) => invoke<Fetched<RaGame>>('ra_game', { id }),
+      /**
+       * A local game's achievement count and how many the user has earned, as Forma stored them
+       * (it asks RetroAchievements once a week per console, and after something is unlocked):
+       * for a badge on every game of a list, without a request each. Since 1.46.0. `null` when the game is
+       * not matched, nobody is signed in, or its console was not asked yet.
+       */
+      progress: (id: number) => invoke<RaProgress | null>('ra_progress', { id }),
       /**
        * How much of the library is matched to RetroAchievements, per system. Forma hashes games
        * in the background as rcheevos does (never while a game runs) and matches them once a
