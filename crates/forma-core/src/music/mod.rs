@@ -21,8 +21,6 @@ pub trait Backend: Send + Sync {
     fn send(&self, command: Value) -> Result<Value>;
     /// Whether the player is running; status never starts it.
     fn running(&self) -> bool;
-    /// Ends the player; the next command starts a new one.
-    fn restart(&self) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

@@ -19,10 +19,6 @@ const FIRST_PICTURE: Duration = Duration::from_millis(2500);
 const POLL: Duration = Duration::from_millis(40);
 /// After mpv has its picture: the compositor puts its window up the frame after.
 const WINDOW_SETTLE: Duration = Duration::from_millis(80);
-/// mpv keeps a connection to the graphics card open for every window it puts up and takes
-/// down (one a video, here): on a Pi it could have 1,024 files open, so after a thousand
-/// videos none would play. A new mpv, once nothing plays, after this many.
-const RESTART_AFTER: u32 = 100;
 
 #[derive(Default)]
 struct State {
@@ -30,8 +26,6 @@ struct State {
     generation: u64,
     playing: Option<PathBuf>,
     sound: bool,
-    /// Videos played by this mpv.
-    plays: u32,
 }
 
 /// Where on the screen a video shows, as fractions of it (0–1) from its top left. The picture
@@ -88,7 +82,6 @@ impl VideoPlayer {
         // under the game.
         let mut state = self.state();
         state.generation += 1;
-        state.plays += 1;
         state.playing = Some(file.to_path_buf());
         state.sound = sound;
         let generation = state.generation;
@@ -114,7 +107,11 @@ impl VideoPlayer {
             if self.state().generation != generation {
                 return Ok(false);
             }
-            let shown = self.property("vo-configured") == Some(Value::Bool(true))
+            // Its window stays up between videos (see `crate::music::Mpv::video`): a frame
+            // counted is this video's first picture shown.
+            let shown = self
+                .property("estimated-frame-number")
+                .is_some_and(|n| n.is_number())
                 && self.property("idle-active") != Some(Value::Bool(true));
             if shown {
                 std::thread::sleep(WINDOW_SETTLE);
@@ -128,7 +125,7 @@ impl VideoPlayer {
         }
     }
 
-    /// Stops what plays; its window goes. Nothing plays: nothing is started.
+    /// Stops what plays; its window goes black. Nothing plays: nothing is started.
     pub fn stop(&self) -> Result<()> {
         let was = {
             let mut state = self.state();
@@ -137,12 +134,6 @@ impl VideoPlayer {
         };
         if was.is_some() && self.backend.running() {
             self.backend.send(json!(["stop"]))?;
-        }
-        // Under the lock: a play meanwhile waits for the new mpv, or keeps this one.
-        let mut state = self.state();
-        if state.playing.is_none() && state.plays >= RESTART_AFTER {
-            state.plays = 0;
-            self.backend.restart();
         }
         Ok(())
     }
@@ -206,11 +197,13 @@ mod tests {
                 }
                 "loadfile" => {
                     props.insert("idle-active".into(), json!(false));
-                    props.insert("vo-configured".into(), json!(!self.blind));
+                    if !self.blind {
+                        props.insert("estimated-frame-number".into(), json!(1));
+                    }
                 }
                 "stop" => {
                     props.insert("idle-active".into(), json!(true));
-                    props.insert("vo-configured".into(), json!(false));
+                    props.remove("estimated-frame-number");
                 }
                 _ => {}
             }
@@ -220,10 +213,6 @@ mod tests {
         }
         fn running(&self) -> bool {
             self.running.load(Ordering::SeqCst)
-        }
-        fn restart(&self) {
-            self.running.store(false, Ordering::SeqCst);
-            self.sent.lock().unwrap().push(json!(["restart"]));
         }
     }
 
@@ -246,21 +235,6 @@ mod tests {
             .iter()
             .map(|c| c[0].as_str().unwrap().to_owned())
             .collect()
-    }
-
-    #[test]
-    fn a_new_mpv_once_nothing_plays_after_many_videos() {
-        let (fake, player) = player(false);
-        for _ in 0..RESTART_AFTER - 1 {
-            player.play(Path::new("/v.mp4"), false, None).unwrap();
-            player.stop().unwrap();
-        }
-        assert!(!sent(fake).contains(&"restart".to_owned()));
-        player.play(Path::new("/v.mp4"), false, None).unwrap();
-        player.stop().unwrap();
-        let sent = sent(fake);
-        assert_eq!(&sent[sent.len() - 2..], ["stop", "restart"]);
-        assert_eq!(sent.iter().filter(|c| *c == "restart").count(), 1);
     }
 
     #[test]

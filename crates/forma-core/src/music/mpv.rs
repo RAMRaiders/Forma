@@ -28,8 +28,11 @@ const MUSIC_ARGS: &[&str] = &[
 ];
 
 /// Games' videos: full screen, under Forma's window (a labwc rule keeps `forma-video` at the
-/// bottom; Forma's window is see-through where the video shows). No window while nothing plays,
-/// no keys or on-screen display of its own, filling the screen as a theme's `cover` would.
+/// bottom; Forma's window is see-through where the video shows). Its window stays up, black,
+/// between videos: taken down and put up again for each, mpv kept a connection to the graphics
+/// card open every time, and with Batocera's 1,024 open files at most no video played after a
+/// thousand. No keys or on-screen display of its own, filling the screen as a theme's `cover`
+/// would.
 /// Batocera's mpv has no Lua, so no `--osc` option (it refuses to start on one it lacks).
 ///
 /// Light on the CPU, as it decodes in software (a Pi 5 has no H.264 decoder) beside a busy page:
@@ -37,7 +40,7 @@ const MUSIC_ARGS: &[&str] = &[
 /// video's size), on two threads, so it never takes every core and heats a Pi into throttling.
 const VIDEO_ARGS: &[&str] = &[
     "--idle=yes",
-    "--force-window=no",
+    "--force-window=yes",
     "--fs",
     "--wayland-app-id=forma-video",
     "--no-input-default-bindings",
@@ -115,20 +118,6 @@ impl Mpv {
         )))
     }
 
-    /// Ends the mpv this Forma started, if any: whether there was one.
-    fn kill_child(&self) -> bool {
-        let child = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        child.is_some_and(|mut c| {
-            let _ = c.kill();
-            let _ = c.wait();
-            true
-        })
-    }
-
     #[cfg(unix)]
     fn connect(&self) -> std::io::Result<std::os::unix::net::UnixStream> {
         let stream = std::os::unix::net::UnixStream::connect(&self.socket)?;
@@ -173,18 +162,6 @@ impl Backend for Mpv {
         Err(Error::Network(format!("{} did not answer", self.name)))
     }
 
-    fn restart(&self) {
-        if !self.kill_child() && self.connect().is_ok() {
-            // One from an earlier run of Forma: asked to go, and given a second to.
-            let _ = self.send(json!(["quit"]));
-            let deadline = Instant::now() + Duration::from_secs(1);
-            while self.connect().is_ok() && Instant::now() < deadline {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-        let _ = std::fs::remove_file(&self.socket);
-    }
-
     fn running(&self) -> bool {
         let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         match child.as_mut() {
@@ -197,6 +174,14 @@ impl Backend for Mpv {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
-        self.kill_child();
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }

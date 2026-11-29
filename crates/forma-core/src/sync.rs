@@ -20,32 +20,41 @@ use crate::library::{Library, RefreshReport};
 use crate::paths::Paths;
 use crate::systems::{System, load_systems};
 
-#[derive(Debug, Clone)]
-pub struct SyncOptions {
+/// How long a refresh waits for changes to stop coming.
+#[derive(Debug, Clone, Copy)]
+pub struct Delays {
     /// Quiet time after the last change before refreshing.
     pub debounce: Duration,
     /// Refresh anyway after this long, even if changes keep arriving.
     pub max_delay: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncOptions {
+    /// For changes to games, and everything else but gamelists.
+    pub delays: Delays,
+    /// When only gamelists changed: a scraper writes one after every game, and each refresh
+    /// reads the whole file again (thousands of games).
+    pub gamelist_delays: Delays,
     /// Full rescan interval: the safety net for changes no watcher reported.
     pub rescan_every: Option<Duration>,
     /// Use the OS file watcher. Off means polling only, via `rescan_every`.
     pub watch: bool,
-    /// `debounce` and `max_delay` when only gamelists changed: a scraper writes one after
-    /// every game, and each refresh reads the whole file again (thousands of games), and has
-    /// every list redrawn.
-    pub gamelist_debounce: Duration,
-    pub gamelist_max_delay: Duration,
 }
 
 impl Default for SyncOptions {
     fn default() -> Self {
         Self {
-            debounce: Duration::from_millis(500),
-            max_delay: Duration::from_secs(5),
+            delays: Delays {
+                debounce: Duration::from_millis(500),
+                max_delay: Duration::from_secs(5),
+            },
+            gamelist_delays: Delays {
+                debounce: Duration::from_secs(10),
+                max_delay: Duration::from_secs(60),
+            },
             rescan_every: Some(Duration::from_secs(300)),
             watch: true,
-            gamelist_debounce: Duration::from_secs(10),
-            gamelist_max_delay: Duration::from_secs(60),
         }
     }
 }
@@ -170,15 +179,15 @@ fn run(
         // Merge everything that arrives until it goes quiet, or max_delay passes.
         let started = Instant::now();
         loop {
-            let (debounce, max_delay) = if scope.gamelists_only() {
-                (options.gamelist_debounce, options.gamelist_max_delay)
+            let delays = if scope.gamelists_only() {
+                options.gamelist_delays
             } else {
-                (options.debounce, options.max_delay)
+                options.delays
             };
-            let Some(left) = max_delay.checked_sub(started.elapsed()) else {
+            let Some(left) = delays.max_delay.checked_sub(started.elapsed()) else {
                 break;
             };
-            match rx.recv_timeout(debounce.min(left)) {
+            match rx.recv_timeout(delays.debounce.min(left)) {
                 Ok(Msg::Fs(event)) => scope.merge(targets.classify(&event)),
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => break,
@@ -476,13 +485,15 @@ mod tests {
 
     /// Injected events only: no OS watcher, no periodic rescan.
     fn injected() -> SyncOptions {
-        SyncOptions {
+        let delays = Delays {
             debounce: Duration::from_millis(150),
             max_delay: Duration::from_secs(2),
+        };
+        SyncOptions {
+            delays,
+            gamelist_delays: delays,
             rescan_every: None,
             watch: false,
-            gamelist_debounce: Duration::from_millis(150),
-            gamelist_max_delay: Duration::from_secs(2),
         }
     }
 

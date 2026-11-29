@@ -373,12 +373,27 @@ fn a_gamelist_written_is_no_change_of_files() {
     let text = std::fs::read_to_string(&gamelist).unwrap();
     std::fs::write(
         &gamelist,
-        text.replace("</gameList>", "<!-- scraped --></gameList>"),
+        text.replace("<name>The Legend of Zelda</name>", "<name>Zelda</name>"),
     )
     .unwrap();
     let report = lib.refresh(&paths).unwrap();
     assert_eq!(report.changed_systems, ["nes"]);
     assert!(report.files_changed.is_empty());
+    assert!(
+        lib.search("zelda", 5)
+            .unwrap()
+            .iter()
+            .any(|g| g.name == "Zelda")
+    );
+
+    // Written again with nothing new in it: nothing to show again.
+    let text = std::fs::read_to_string(&gamelist).unwrap();
+    std::fs::write(
+        &gamelist,
+        text.replace("</gameList>", "<!-- again --></gameList>"),
+    )
+    .unwrap();
+    assert!(lib.refresh(&paths).unwrap().changed_systems.is_empty());
 
     // A file rewritten in place (a copy over it, still growing) is.
     let rom = paths.roms().join("megadrive/Streets of Rage 2 (USA).md");

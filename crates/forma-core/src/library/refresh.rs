@@ -1,6 +1,6 @@
 //! Bringing the library in line with what is on disk.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -263,21 +263,18 @@ fn refresh_system(
         None if !added.is_empty() => Some(read_gamelist(system, &file, paths)),
         None => None,
     };
-    let affected = if let Some(read) = gamelist {
-        import_gamelist(tx, system, &file, read, &ids, report)?;
+    // Games to build again: those added, those the gamelist describes anew, new regions.
+    let mut affected: BTreeSet<i64> = added.iter().copied().collect();
+    if let Some(read) = gamelist {
+        let described = import_gamelist(tx, system, &file, read, &ids, report)?;
         report.gamelists_imported += usize::from(file.exists());
-        changed = true;
-        ids.values().copied().collect()
+        changed |= !described.is_empty();
+        affected.extend(described);
     } else {
         report.gamelists_unchanged += usize::from(file.exists());
-        added.clone()
-    };
-    let mut affected = affected;
-    for id in regions {
-        if !affected.contains(&id) {
-            affected.push(id);
-        }
     }
+    affected.extend(regions);
+    let affected: Vec<i64> = affected.into_iter().collect();
     materialise(tx, &affected, &added)?;
     Ok((changed, files))
 }
@@ -418,6 +415,9 @@ fn read_gamelist(system: &System, file: &Path, paths: &Paths) -> ReadGamelist {
     }
 }
 
+/// Brings the system's gamelist layer in line with `read`, game by game: only a game whose
+/// entries differ is written, and returned, to be built again. A scraper rewrites the file
+/// after every game, and taking all of it again each time rewrote 2,000 games for one.
 fn import_gamelist(
     tx: &Transaction<'_>,
     system: &System,
@@ -425,44 +425,72 @@ fn import_gamelist(
     read: ReadGamelist,
     ids: &HashMap<String, i64>,
     report: &mut RefreshReport,
-) -> Result<()> {
-    // Replace this system's gamelist layer wholesale; other sources are untouched.
-    tx.execute(
-        "DELETE FROM game_field WHERE source = ?1
-         AND game_id IN (SELECT id FROM game WHERE system = ?2)",
-        params![Source::Gamelist as i64, system.name],
-    )?;
-    let key = file.to_string_lossy();
-    let Some((size_mtime, list)) = read.0 else {
-        tx.execute("DELETE FROM import_file WHERE path = ?1", [&key])?;
-        return Ok(());
-    };
-    report.warnings.extend(list.warnings);
-    // Unreadable: its fields are dropped, and it is read again next time.
-    if size_mtime == (-1, -1) {
-        return Ok(());
-    }
-
-    let mut insert = tx.prepare_cached(
-        "INSERT OR REPLACE INTO game_field (game_id, field, source, value) VALUES (?1, ?2, ?3, ?4)",
-    )?;
-    for entry in list.entries {
-        let path = entry.path.to_string_lossy();
-        let Some(&id) = ids.get(path.as_ref()) else {
-            report.warnings.push(Warning::new(
-                file,
-                format!("`{path}` is listed but not on disk; skipped"),
-            ));
-            continue;
-        };
-        for (field, value) in entry.fields {
-            insert.execute(params![id, field, Source::Gamelist as i64, value])?;
+) -> Result<Vec<i64>> {
+    let source = Source::Gamelist as i64;
+    let mut old: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT f.game_id, f.field, f.value FROM game_field f JOIN game g ON g.id = f.game_id
+             WHERE f.source = ?1 AND g.system = ?2",
+        )?;
+        let mut rows = stmt.query(params![source, system.name])?;
+        while let Some(r) = rows.next()? {
+            old.entry(r.get(0)?)
+                .or_default()
+                .insert(r.get(1)?, r.get(2)?);
         }
     }
-    tx.execute(
-        "INSERT INTO import_file (path, size, mtime_ns) VALUES (?1, ?2, ?3)
-         ON CONFLICT (path) DO UPDATE SET size = excluded.size, mtime_ns = excluded.mtime_ns",
-        params![key, size_mtime.0, size_mtime.1],
+    let key = file.to_string_lossy();
+    // Gone, or unreadable: its fields are dropped (and an unreadable one read again next time).
+    let mut new: HashMap<i64, BTreeMap<String, String>> = HashMap::new();
+    match read.0 {
+        None => {
+            tx.execute("DELETE FROM import_file WHERE path = ?1", [&key])?;
+        }
+        Some((stamp, list)) => {
+            report.warnings.extend(list.warnings);
+            if stamp != (-1, -1) {
+                for entry in list.entries {
+                    let path = entry.path.to_string_lossy();
+                    let Some(&id) = ids.get(path.as_ref()) else {
+                        report.warnings.push(Warning::new(
+                            file,
+                            format!("`{path}` is listed but not on disk; skipped"),
+                        ));
+                        continue;
+                    };
+                    let fields = new.entry(id).or_default();
+                    for (field, value) in entry.fields {
+                        fields.insert(field.to_owned(), value);
+                    }
+                }
+                tx.execute(
+                    "INSERT INTO import_file (path, size, mtime_ns) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (path) DO UPDATE SET size = excluded.size,
+                     mtime_ns = excluded.mtime_ns",
+                    params![key, stamp.0, stamp.1],
+                )?;
+            }
+        }
+    }
+
+    let mut clear =
+        tx.prepare_cached("DELETE FROM game_field WHERE game_id = ?1 AND source = ?2")?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, ?2, ?3, ?4)",
     )?;
-    Ok(())
+    let mut changed = Vec::new();
+    let games: HashSet<i64> = old.keys().chain(new.keys()).copied().collect();
+    for id in games {
+        let fields = new.get(&id);
+        if old.get(&id) == fields {
+            continue;
+        }
+        clear.execute(params![id, source])?;
+        for (field, value) in fields.into_iter().flatten() {
+            insert.execute(params![id, field, source, value])?;
+        }
+        changed.push(id);
+    }
+    Ok(changed)
 }
