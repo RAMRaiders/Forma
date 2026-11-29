@@ -100,8 +100,8 @@ pub struct ThemeManifest {
     pub views: Option<Vec<String>>,
     /// What the theme draws itself, in its own style, instead of Forma's shell drawing it:
     /// `nowPlaying` (the song that just started, `music:song`), `status` (controllers and the
-    /// connection, `status:changed`) and `achievements` (what a game just earned,
-    /// `ra:unlocked`). What happens stays Forma's.
+    /// connection, `status:changed`), `achievements` (what a game just earned, `ra:unlocked`)
+    /// and `clock` (the time, bottom left). What happens stays Forma's.
     #[serde(default)]
     pub draws: Vec<String>,
     /// The theme's logo (an SVG, PNG or WebP inside its folder), which Forma's menus and cover
