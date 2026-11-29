@@ -195,6 +195,14 @@ connection, marked when the internet does not answer. Restyle it through
 `status-nintendo`, `status-generic`) and `::part(status-network)`; or draw it yourself with
 `"draws": ["status"]`, from `forma.status.get()` and `status:changed`.
 
+### The clock
+
+Forma shows the time, 24-hour `HH:MM`, bottom left, plain and small: dress and place it through
+`forma-shell::part(clock)`, and `::part(clock-hours)`, `::part(clock-colon)` and
+`::part(clock-minutes)` inside it. It changes once a minute; keep anything you give it still (a
+glow that moves redraws the page every frame on a Pi). Or draw it yourself with
+`"draws": ["clock"]`.
+
 ### What a game just earned
 
 RetroArch shows its own pop-up for each achievement while the game runs. Afterwards, Forma
