@@ -107,7 +107,11 @@ impl VideoPlayer {
             if self.state().generation != generation {
                 return Ok(false);
             }
-            let shown = self.property("vo-configured") == Some(Value::Bool(true))
+            // Its window stays up between videos (see `crate::music::Mpv::video`): a frame
+            // counted is this video's first picture shown.
+            let shown = self
+                .property("estimated-frame-number")
+                .is_some_and(|n| n.is_number())
                 && self.property("idle-active") != Some(Value::Bool(true));
             if shown {
                 std::thread::sleep(WINDOW_SETTLE);
@@ -121,7 +125,7 @@ impl VideoPlayer {
         }
     }
 
-    /// Stops what plays; its window goes. Nothing plays: nothing is started.
+    /// Stops what plays; its window goes black. Nothing plays: nothing is started.
     pub fn stop(&self) -> Result<()> {
         let was = {
             let mut state = self.state();
@@ -193,11 +197,13 @@ mod tests {
                 }
                 "loadfile" => {
                     props.insert("idle-active".into(), json!(false));
-                    props.insert("vo-configured".into(), json!(!self.blind));
+                    if !self.blind {
+                        props.insert("estimated-frame-number".into(), json!(1));
+                    }
                 }
                 "stop" => {
                     props.insert("idle-active".into(), json!(true));
-                    props.insert("vo-configured".into(), json!(false));
+                    props.remove("estimated-frame-number");
                 }
                 _ => {}
             }

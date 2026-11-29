@@ -623,6 +623,7 @@ pub async fn scraper_apply<R: Runtime>(
     media: Vec<usize>,
 ) -> ApiResult<Vec<String>> {
     let events = app.clone();
+    let refresh = app.clone();
     let replaced = !media.is_empty();
     let problems = off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
@@ -633,7 +634,7 @@ pub async fn scraper_apply<R: Runtime>(
             .filter(|p| p.game == id)
             .ok_or_else(|| ApiError::new(ErrorCode::Invalid, "these offers are out of date"))?;
         let (game, system) = target(state, id)?;
-        pick::apply(
+        let problems = pick::apply(
             &*state.http,
             &state.paths,
             &picking,
@@ -642,7 +643,10 @@ pub async fn scraper_apply<R: Runtime>(
             &text,
             &media,
         )
-        .map_err(internal)
+        .map_err(internal)?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        note_launchbox(state, &system, &[id]);
+        Ok(problems)
     })
     .await?;
     if replaced {
@@ -661,6 +665,7 @@ pub async fn scraper_remove_media<R: Runtime>(
     kinds: Vec<MediaKind>,
 ) -> ApiResult<Vec<String>> {
     let events = app.clone();
+    let refresh = app.clone();
     let removed = !kinds.is_empty();
     let problems = off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
@@ -673,7 +678,10 @@ pub async fn scraper_remove_media<R: Runtime>(
             .filter(|g| g.id != id)
             .flat_map(|g| g.media.into_values())
             .collect();
-        pick::remove_media(&state.paths, &game, &system, &kinds, &shared).map_err(internal)
+        let problems =
+            pick::remove_media(&state.paths, &game, &system, &kinds, &shared).map_err(internal)?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        Ok(problems)
     })
     .await?;
     if removed {
@@ -709,11 +717,14 @@ pub async fn scraper_edit<R: Runtime>(
     id: i64,
     fields: BTreeMap<String, String>,
 ) -> ApiResult<()> {
+    let refresh = app.clone();
     off_thread(app, move |state| {
         caller.require(state, permissions::SCRAPER_MANAGE)?;
         let (game, system) = target(state, id)?;
         pick::edit(&state.paths, &game, &system, &fields)
-            .map_err(|e| ApiError::new(ErrorCode::Invalid, e))
+            .map_err(|e| ApiError::new(ErrorCode::Invalid, e))?;
+        crate::boot::refresh_now(&refresh, &system.name);
+        Ok(())
     })
     .await
 }
@@ -766,20 +777,36 @@ fn games_in(state: &AppState, scope: &Scope) -> ApiResult<(String, Vec<i64>)> {
     })
 }
 
-/// A system's games that are one game under different names, by LaunchBox's data on this
-/// machine; `null` without it.
+/// Notes which LaunchBox game each of `ids` (games of `system`, just scraped) is, for their
+/// siblings: LaunchBox's data is read without the library, which is held only to note it.
+fn note_launchbox(state: &AppState, system: &forma_core::systems::System, ids: &[i64]) {
+    let games = match state.library().game_files(&system.name) {
+        Ok(games) => games
+            .into_iter()
+            .filter(|g| ids.contains(&g.id))
+            .collect::<Vec<_>>(),
+        Err(e) => return eprintln!("forma: LaunchBox's games for {}: {e}", system.name),
+    };
+    match scraper::duplicates::identify(&state.paths, system, &games) {
+        Ok(Some(said)) => {
+            if let Err(e) = state.library().set_launchbox(&said) {
+                eprintln!("forma: LaunchBox's games for {}: {e}", system.name);
+            }
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("forma: LaunchBox's games for {}: {e}", system.name),
+    }
+}
+
+/// A system's games that are one game under different names, by what LaunchBox said of them
+/// when they were scraped; `null` without its data.
 #[tauri::command]
 pub async fn library_duplicates<R: Runtime>(
     app: AppHandle<R>,
     system: String,
 ) -> ApiResult<Option<Vec<scraper::duplicates::DuplicateGroup>>> {
     off_thread(app, move |state| {
-        let games = state.library().game_files(&system)?;
-        let Some(first) = games.first() else {
-            return Ok(Some(Vec::new()));
-        };
-        let (_, definition) = target(state, first.id)?;
-        scraper::duplicates::duplicates(&state.paths, &definition, &games).map_err(internal)
+        scraper::duplicates::duplicates(&state.paths, &state.library(), &system).map_err(internal)
     })
     .await
 }
@@ -828,6 +855,8 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
         }
     };
     let mut out_of_service = HashSet::new();
+    // Systems whose gamelists the run wrote, brought in line at its end, and their games.
+    let mut written: BTreeMap<String, (forma_core::systems::System, Vec<i64>)> = BTreeMap::new();
     for id in ids {
         if state.scraper.stop.load(Ordering::SeqCst) {
             state.scraper.status().stopped = true;
@@ -847,6 +876,11 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             status.current = Some(game.name.clone());
             emit(&status);
         }
+        written
+            .entry(system.name.clone())
+            .or_insert_with(|| (system.clone(), Vec::new()))
+            .1
+            .push(*id);
         let outcome = scraper::scrape_game(
             &*state.http,
             &state.paths,
@@ -895,6 +929,10 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             );
             break;
         }
+    }
+    for (name, (system, ids)) in &written {
+        crate::boot::refresh_now(app, name);
+        note_launchbox(&state, system, ids);
     }
     let mut status = state.scraper.status();
     status.running = false;

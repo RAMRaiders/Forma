@@ -28,8 +28,11 @@ const MUSIC_ARGS: &[&str] = &[
 ];
 
 /// Games' videos: full screen, under Forma's window (a labwc rule keeps `forma-video` at the
-/// bottom; Forma's window is see-through where the video shows). No window while nothing plays,
-/// no keys or on-screen display of its own, filling the screen as a theme's `cover` would.
+/// bottom; Forma's window is see-through where the video shows). Its window stays up, black,
+/// between videos: taken down and put up again for each, mpv kept a connection to the graphics
+/// card open every time, and with Batocera's 1,024 open files at most no video played after a
+/// thousand. No keys or on-screen display of its own, filling the screen as a theme's `cover`
+/// would.
 /// Batocera's mpv has no Lua, so no `--osc` option (it refuses to start on one it lacks).
 ///
 /// Light on the CPU, as it decodes in software (a Pi 5 has no H.264 decoder) beside a busy page:
@@ -37,7 +40,7 @@ const MUSIC_ARGS: &[&str] = &[
 /// video's size), on two threads, so it never takes every core and heats a Pi into throttling.
 const VIDEO_ARGS: &[&str] = &[
     "--idle=yes",
-    "--force-window=no",
+    "--force-window=yes",
     "--fs",
     "--wayland-app-id=forma-video",
     "--no-input-default-bindings",

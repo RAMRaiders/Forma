@@ -3,8 +3,10 @@
 //! RetroAchievements' list of the console's games and hashes. Imported hashes and ids win
 //! over these (see [`crate::library::Source::Forma`]).
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
+use std::time::Duration;
 
 use romdex::batocera::Target;
 
@@ -57,21 +59,38 @@ pub fn has_console(system: &str) -> bool {
 pub use romdex::Progress;
 
 /// Files in `skip` (relative paths) are not read, unless known already: discs
-/// [`known_discs`] identified.
+/// [`known_discs`] identified. Nor are new or changed files younger than `settle`, maybe still
+/// being copied in ([`STILL_WRITTEN`]); the third value says some were, for a pass again later.
 pub fn hash_system(
     target: &Target,
     cache: &mut HashCache,
     skip: &HashSet<String>,
+    settle: Duration,
     on_read: &mut dyn FnMut(Progress<'_>),
-) -> Result<(Vec<romdex::Identified>, romdex::Report)> {
-    Ok(romdex::identify_with(
+) -> Result<(Vec<romdex::Identified>, romdex::Report, bool)> {
+    let unsettled = Cell::new(false);
+    // Called only for files the cache does not know.
+    let leave = |path: &str| {
+        skip.contains(path) || {
+            let young =
+                !settle.is_zero() && crate::time::changed_within(&target.root.join(path), settle);
+            unsettled.set(unsettled.get() || young);
+            young
+        }
+    };
+    let (found, report) = romdex::identify_with(
         std::slice::from_ref(target),
         cache,
         READERS,
-        &|path| skip.contains(path),
+        &leave,
         on_read,
-    )?)
+    )?;
+    Ok((found, report, unsettled.get()))
 }
+
+/// A file changed this recently may still be coming in (a copy over the network takes a
+/// minute a disc): read now, a whole disc would be read for a hash of half of it, then again.
+pub const STILL_WRITTEN: Duration = Duration::from_secs(30);
 
 /// The discs of `found` (a system's [`ra_first`] hashes) RetroAchievements knows: identified
 /// by their boot files already, so not read whole for the dump check, hours of reading a big
@@ -219,6 +238,35 @@ mod tests {
     use crate::test_support::fixture_copy;
 
     #[test]
+    fn files_still_being_copied_in_are_left_for_later() {
+        let (_dir, paths) = fixture_copy();
+        let nes = targets(&paths)
+            .into_iter()
+            .find(|t| t.system == "nes")
+            .unwrap();
+        let mut cache = romdex::cache::Cache::in_memory().unwrap();
+        // Just copied: every file is younger than a minute.
+        let (found, _, unsettled) = hash_system(
+            &nes,
+            &mut cache,
+            &HashSet::new(),
+            STILL_WRITTEN,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(found.is_empty() && unsettled);
+        let (found, _, unsettled) = hash_system(
+            &nes,
+            &mut cache,
+            &HashSet::new(),
+            Duration::ZERO,
+            &mut |_| {},
+        )
+        .unwrap();
+        assert!(!found.is_empty() && !unsettled);
+    }
+
+    #[test]
     fn discs_retroachievements_knows_are_not_read_whole_unknown_ones_are() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::new(dir.path().join("http"));
@@ -272,7 +320,14 @@ mod tests {
             "CHDs are hashed"
         );
         let mut cache = romdex::cache::Cache::in_memory().unwrap();
-        let (found, report) = hash_system(&nes, &mut cache, &HashSet::new(), &mut |_| {}).unwrap();
+        let (found, report, _) = hash_system(
+            &nes,
+            &mut cache,
+            &HashSet::new(),
+            Duration::ZERO,
+            &mut |_| {},
+        )
+        .unwrap();
         let hashes = ra_hashes(&found);
         assert_eq!(report.ra_hashed, hashes.len());
         assert!(!hashes.is_empty());
@@ -349,7 +404,14 @@ mod tests {
             .find(|t| t.system == "nes")
             .unwrap();
         let mut hashes = romdex::cache::Cache::in_memory().unwrap();
-        let (found, _) = hash_system(&nes, &mut hashes, &HashSet::new(), &mut |_| {}).unwrap();
+        let (found, ..) = hash_system(
+            &nes,
+            &mut hashes,
+            &HashSet::new(),
+            Duration::ZERO,
+            &mut |_| {},
+        )
+        .unwrap();
         lib.set_ra_hashes("nes", &ra_hashes(&found)).unwrap();
         let game = lib
             .games("nes")

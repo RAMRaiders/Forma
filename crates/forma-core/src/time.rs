@@ -1,6 +1,19 @@
 //! Timestamps as stored in the library: ISO 8601, UTC, to the second.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Whether `file` was modified less than `age` ago (a time ahead of the clock counts); `false`
+/// when it cannot be read.
+pub(crate) fn changed_within(file: &Path, age: Duration) -> bool {
+    std::fs::metadata(file)
+        .and_then(|m| m.modified())
+        .is_ok_and(|at| {
+            SystemTime::now()
+                .duration_since(at)
+                .map_or(true, |d| d < age)
+        })
+}
 
 pub(crate) fn iso_utc(t: SystemTime) -> String {
     let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());

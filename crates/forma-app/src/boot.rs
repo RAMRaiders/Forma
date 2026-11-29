@@ -17,7 +17,7 @@ use forma_core::sync::{self, SyncEvent, SyncOptions};
 use forma_core::system_settings::SystemSettings;
 use forma_core::themes::{Theme, discover};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
-use forma_core::{Library, Paths};
+use forma_core::{Library, Paths, RefreshReport};
 use tauri::{App, AppHandle, Emitter, Manager, Runtime, WebviewUrl, WebviewWindowBuilder};
 
 use crate::commands::{EVENT_LIBRARY_CHANGED, EVENT_VIEWS_CHANGED, LibraryChanged, entry_url};
@@ -66,7 +66,7 @@ pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     app.manage(AppState {
         views: RwLock::new(load_views(&paths)),
-        library: Mutex::new(library),
+        library: crate::state::LibraryPool::new(library, Some(&paths.database()))?,
         themes: RwLock::new(themes),
         bundled_themes,
         current_theme: RwLock::new(current.clone()),
@@ -401,19 +401,39 @@ pub fn watch_ready<R: Runtime>(app: AppHandle<R>) {
     });
 }
 
+/// After a refresh: files that changed are identified again, and themes shown what changed.
+fn refreshed<R: Runtime>(app: &AppHandle<R>, report: RefreshReport) {
+    // Files read again only when files changed: a scraper rewriting a system's gamelist every
+    // few seconds had its 2,000 discs looked up and checked each time.
+    if !report.files_changed.is_empty() {
+        crate::ra_match::systems_changed(&report.files_changed);
+    }
+    if !report.changed_systems.is_empty() {
+        let _ = app.emit(
+            EVENT_LIBRARY_CHANGED,
+            LibraryChanged {
+                systems: report.changed_systems,
+            },
+        );
+    }
+}
+
+/// Brings `system` in the library in line with its folder now, not when the watcher gets to
+/// it (gamelists wait for a scraper to go quiet): for a game the user just scraped or edited,
+/// shown as saved when they come back to it. On its own connection, so the UI's reads go on.
+pub(crate) fn refresh_now<R: Runtime>(app: &AppHandle<R>, system: &str) {
+    let paths = &app.state::<AppState>().paths;
+    let report = Library::open(&paths.database())
+        .and_then(|mut library| library.refresh_systems(paths, &[system.to_owned()]));
+    match report {
+        Ok(report) => refreshed(app, report),
+        Err(e) => eprintln!("forma: {system} not refreshed: {e}"),
+    }
+}
+
 fn on_sync(app: &AppHandle, event: SyncEvent) {
     match event {
-        SyncEvent::Refreshed(report) => {
-            if !report.changed_systems.is_empty() {
-                crate::ra_match::systems_changed(&report.changed_systems);
-                let _ = app.emit(
-                    EVENT_LIBRARY_CHANGED,
-                    LibraryChanged {
-                        systems: report.changed_systems,
-                    },
-                );
-            }
-        }
+        SyncEvent::Refreshed(report) => refreshed(app, report),
         SyncEvent::ViewsChanged => {
             let state = app.state::<AppState>();
             *state.views.write().unwrap_or_else(PoisonError::into_inner) = load_views(&state.paths);

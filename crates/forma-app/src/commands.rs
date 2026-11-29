@@ -1041,14 +1041,41 @@ pub fn on_window_event<R: Runtime>(window: &tauri::Window<R>, event: &tauri::Win
 }
 
 /// Runs network work on a blocking thread: a slow service must never stall the UI thread.
-pub(crate) async fn off_thread<R: Runtime, T: Send + 'static>(
+#[track_caller]
+pub(crate) fn off_thread<R: Runtime, T: Send + 'static>(
     app: AppHandle<R>,
     work: impl FnOnce(&AppState) -> ApiResult<T> + Send + 'static,
-) -> ApiResult<T> {
-    tauri::async_runtime::spawn_blocking(move || work(&app.state::<AppState>()))
-        .await
-        .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?
+) -> impl std::future::Future<Output = ApiResult<T>> {
+    let caller = std::panic::Location::caller();
+    let asked = std::time::Instant::now();
+    async move {
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            let started = asked.elapsed();
+            let result = work(&app.state::<AppState>());
+            (started, result)
+        })
+        .await;
+        // A call that keeps the screen waiting, in the log: what it was, how long it waited to
+        // start, and how long it took.
+        let took = asked.elapsed();
+        if took >= SLOW_CALL {
+            let queued = result.as_ref().map_or(took, |(started, _)| *started);
+            eprintln!(
+                "forma: slow call at {}:{}: {} ms ({} ms before it started)",
+                caller.file().rsplit('/').next().unwrap_or_default(),
+                caller.line(),
+                took.as_millis(),
+                queued.as_millis()
+            );
+        }
+        result
+            .map(|(_, result)| result)
+            .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?
+    }
 }
+
+/// A call to Forma longer than this is written to its log.
+const SLOW_CALL: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The user's RetroAchievements profile. Read-only: unlocking happens in RetroArch.
 #[tauri::command]

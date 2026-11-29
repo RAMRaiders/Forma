@@ -15,16 +15,27 @@ use std::time::{Duration, Instant};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::Warning;
+use crate::gamelist::GAMELIST;
 use crate::library::{Library, RefreshReport};
 use crate::paths::Paths;
 use crate::systems::{System, load_systems};
 
-#[derive(Debug, Clone)]
-pub struct SyncOptions {
+/// How long a refresh waits for changes to stop coming.
+#[derive(Debug, Clone, Copy)]
+pub struct Delays {
     /// Quiet time after the last change before refreshing.
     pub debounce: Duration,
     /// Refresh anyway after this long, even if changes keep arriving.
     pub max_delay: Duration,
+}
+
+#[derive(Debug, Clone)]
+pub struct SyncOptions {
+    /// For changes to games, and everything else but gamelists.
+    pub delays: Delays,
+    /// When only gamelists changed: a scraper writes one after every game, and each refresh
+    /// reads the whole file again (thousands of games).
+    pub gamelist_delays: Delays,
     /// Full rescan interval: the safety net for changes no watcher reported.
     pub rescan_every: Option<Duration>,
     /// Use the OS file watcher. Off means polling only, via `rescan_every`.
@@ -34,8 +45,14 @@ pub struct SyncOptions {
 impl Default for SyncOptions {
     fn default() -> Self {
         Self {
-            debounce: Duration::from_millis(500),
-            max_delay: Duration::from_secs(5),
+            delays: Delays {
+                debounce: Duration::from_millis(500),
+                max_delay: Duration::from_secs(5),
+            },
+            gamelist_delays: Delays {
+                debounce: Duration::from_secs(10),
+                max_delay: Duration::from_secs(60),
+            },
             rescan_every: Some(Duration::from_secs(300)),
             watch: true,
         }
@@ -100,6 +117,8 @@ struct Scope {
     views: bool,
     /// A collection file changed: read them again (the collections view follows).
     collections: bool,
+    /// Games changed, not only gamelists: refresh as soon as it is quiet.
+    soon: bool,
 }
 
 impl Scope {
@@ -110,10 +129,16 @@ impl Scope {
         }
     }
 
+    /// Only gamelists changed: wait longer for more.
+    fn gamelists_only(&self) -> bool {
+        !(self.soon || self.full || self.views || self.collections) && !self.systems.is_empty()
+    }
+
     fn merge(&mut self, other: Scope) {
         self.full |= other.full;
         self.views |= other.views;
         self.collections |= other.collections;
+        self.soon |= other.soon;
         self.systems.extend(other.systems);
     }
 }
@@ -153,8 +178,16 @@ fn run(
 
         // Merge everything that arrives until it goes quiet, or max_delay passes.
         let started = Instant::now();
-        while let Some(left) = options.max_delay.checked_sub(started.elapsed()) {
-            match rx.recv_timeout(options.debounce.min(left)) {
+        loop {
+            let delays = if scope.gamelists_only() {
+                options.gamelist_delays
+            } else {
+                options.delays
+            };
+            let Some(left) = delays.max_delay.checked_sub(started.elapsed()) else {
+                break;
+            };
+            match rx.recv_timeout(delays.debounce.min(left)) {
                 Ok(Msg::Fs(event)) => scope.merge(targets.classify(&event)),
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => break,
@@ -216,9 +249,9 @@ struct Targets {
     import_dir: PathBuf,
     collections_dir: PathBuf,
     roms: PathBuf,
-    /// System name and ROM folder; a symlinked folder is listed under both of its paths,
+    /// Each system, by its ROM folder; a symlinked folder is listed under both of its paths,
     /// since watchers report the resolved one.
-    systems: Vec<(String, PathBuf)>,
+    systems: Vec<(PathBuf, System)>,
     /// Folders to watch recursively.
     folders: Vec<PathBuf>,
 }
@@ -242,10 +275,10 @@ impl Targets {
             if let Ok(real) = system.rom_path.canonicalize()
                 && real != system.rom_path
             {
-                targets.systems.push((system.name.clone(), real));
+                targets.systems.push((real, system.clone()));
             }
             targets.folders.push(system.rom_path.clone());
-            targets.systems.push((system.name, system.rom_path));
+            targets.systems.push((system.rom_path.clone(), system));
         }
         targets
     }
@@ -275,8 +308,13 @@ impl Targets {
                 scope.full = true;
             } else if path.starts_with(&self.views_dir) {
                 scope.views = true;
-            } else if let Some(name) = self.system_of(path) {
-                scope.systems.insert(name.to_owned());
+            } else if let Some((system, inside)) = self.system_of(path) {
+                match game_change(system, path, inside) {
+                    Change::None => continue,
+                    Change::Gamelist => {}
+                    Change::Games => scope.soon = true,
+                }
+                scope.systems.insert(system.name.clone());
             } else if path.parent() == Some(self.roms.as_path()) {
                 // A folder appeared in `roms/` that no watched system owns yet.
                 scope.full = true;
@@ -285,14 +323,45 @@ impl Targets {
         scope
     }
 
-    /// The system owning `path`, preferring the deepest folder if they nest.
-    fn system_of(&self, path: &Path) -> Option<&str> {
+    /// The system owning `path`, preferring the deepest folder if they nest, and the path
+    /// inside its folder.
+    fn system_of<'p>(&self, path: &'p Path) -> Option<(&System, &'p Path)> {
         self.systems
             .iter()
-            .filter(|(_, dir)| path.starts_with(dir))
-            .max_by_key(|(_, dir)| dir.components().count())
-            .map(|(name, _)| name.as_str())
+            .filter_map(|(dir, system)| Some((system, path.strip_prefix(dir).ok()?)))
+            .min_by_key(|(_, inside)| inside.components().count())
     }
+}
+
+enum Change {
+    /// Nothing a scan reads: pictures, videos and manuals a scraper writes, its temporary files.
+    None,
+    /// The system's gamelist.
+    Gamelist,
+    /// Games, or what may hold them.
+    Games,
+}
+
+/// What a change at `path` (`inside` the system's folder) is to the library, by the scanner's
+/// own rule (see [`crate::scan::scan_system`]): a game is a file or folder with one of the
+/// system's extensions, and hidden entries are not looked at.
+fn game_change(system: &System, path: &Path, inside: &Path) -> Change {
+    if inside == Path::new(GAMELIST) {
+        return Change::Gamelist;
+    }
+    let names = || inside.iter().filter_map(|c| c.to_str());
+    if names().any(|name| name.starts_with('.')) {
+        return Change::None;
+    }
+    // A game, or a file inside a game's folder (`Game.ps3/…`).
+    if names().any(|name| system.accepts(name)) {
+        return Change::Games;
+    }
+    // A folder (games may be in it), or a path gone that may have been one.
+    if path.is_dir() || (!path.exists() && path.extension().is_none()) {
+        return Change::Games;
+    }
+    Change::None
 }
 
 fn watch(
@@ -416,9 +485,13 @@ mod tests {
 
     /// Injected events only: no OS watcher, no periodic rescan.
     fn injected() -> SyncOptions {
-        SyncOptions {
+        let delays = Delays {
             debounce: Duration::from_millis(150),
             max_delay: Duration::from_secs(2),
+        };
+        SyncOptions {
+            delays,
+            gamelist_delays: delays,
             rescan_every: None,
             watch: false,
         }
@@ -573,9 +646,31 @@ mod tests {
             systems: names.iter().map(|n| (*n).to_owned()).collect(),
             ..Scope::default()
         };
+        // A scraper's pictures are nothing; its gamelist is a slow change.
         assert_eq!(
             targets.classify(&event(paths.roms().join("nes/images/x.png"))),
-            systems(&["nes"])
+            Scope::default()
+        );
+        let gamelist = targets.classify(&event(paths.roms().join("nes/gamelist.xml")));
+        assert_eq!(gamelist, systems(&["nes"]));
+        assert!(gamelist.gamelists_only());
+        let rom = targets.classify(&event(paths.roms().join("nes/New.nes")));
+        assert!(rom.soon && !rom.gamelists_only());
+        // A game is a game wherever it is; a writer's hidden temporary file is nothing.
+        assert!(
+            targets
+                .classify(&event(paths.roms().join("nes/images/Cart.nes")))
+                .soon
+        );
+        assert_eq!(
+            targets.classify(&event(paths.roms().join("nes/.gamelist.xml.forma.tmp"))),
+            Scope::default()
+        );
+        // A folder may hold games.
+        assert!(
+            targets
+                .classify(&event(paths.roms().join("nes/images")))
+                .soon
         );
         assert_eq!(
             targets.classify(&event(paths.systems_overlay_dir().join("es_systems_x.cfg"))),
@@ -605,5 +700,7 @@ mod tests {
         let mut merged = systems(&["nes"]);
         merged.merge(systems(&["snes"]));
         assert_eq!(merged, systems(&["nes", "snes"]));
+        merged.merge(rom);
+        assert!(!merged.gamelists_only());
     }
 }
