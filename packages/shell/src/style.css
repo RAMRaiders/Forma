@@ -748,15 +748,33 @@ li.selected .badge {
 
 .clock {
   position: fixed;
-  bottom: calc(1.4em + var(--margin, 0vh));
+  bottom: calc(1.6em + var(--margin, 0vh));
   left: calc(2.4em + var(--margin, 0vh));
+  display: flex;
+  align-items: center;
+  gap: 0.15em;
   color: var(--fg);
   /* As the status icons: no bubble, a shadow keeping it clear of any theme. */
-  filter: drop-shadow(0 0 0.25em rgb(0 0 0 / 80%));
-  font-size: 0.95em;
+  filter: drop-shadow(0 0 0.25em rgb(0 0 0 / 85%));
+  font-family: var(--mono);
+  font-size: 0.68em;
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.08em;
   line-height: 1;
+  opacity: 0.9;
   pointer-events: none;
+}
+
+.clock svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-right: 0.45em;
+  color: var(--cyan);
+}
+
+/* Still, never blinking: a blink would redraw the page every second on a Pi. */
+.clock .colon {
+  color: var(--cyan);
 }
 
 .status:empty {
