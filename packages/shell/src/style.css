@@ -746,6 +746,19 @@ li.selected .badge {
   pointer-events: none;
 }
 
+.clock {
+  position: fixed;
+  bottom: calc(1.4em + var(--margin, 0vh));
+  left: calc(2.4em + var(--margin, 0vh));
+  color: var(--fg);
+  /* As the status icons: no bubble, a shadow keeping it clear of any theme. */
+  filter: drop-shadow(0 0 0.25em rgb(0 0 0 / 80%));
+  font-size: 0.95em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  pointer-events: none;
+}
+
 .status:empty {
   display: none;
 }
@@ -1044,6 +1057,7 @@ kbd {
 .shell.saving .status,
 .shell.saving .song,
 .shell.saving .progress-cards,
+.shell.saving .clock,
 .shell.open .scrape-progress {
   visibility: hidden;
 }
