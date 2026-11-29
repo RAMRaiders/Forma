@@ -29,6 +29,11 @@ pub struct SyncOptions {
     pub rescan_every: Option<Duration>,
     /// Use the OS file watcher. Off means polling only, via `rescan_every`.
     pub watch: bool,
+    /// `debounce` and `max_delay` when only gamelists changed: a scraper writes one after
+    /// every game, and each refresh reads the whole file again (thousands of games), and has
+    /// every list redrawn.
+    pub gamelist_debounce: Duration,
+    pub gamelist_max_delay: Duration,
 }
 
 impl Default for SyncOptions {
@@ -38,6 +43,8 @@ impl Default for SyncOptions {
             max_delay: Duration::from_secs(5),
             rescan_every: Some(Duration::from_secs(300)),
             watch: true,
+            gamelist_debounce: Duration::from_secs(10),
+            gamelist_max_delay: Duration::from_secs(60),
         }
     }
 }
@@ -100,6 +107,8 @@ struct Scope {
     views: bool,
     /// A collection file changed: read them again (the collections view follows).
     collections: bool,
+    /// Something other than a gamelist changed: refresh as soon as it is quiet.
+    soon: bool,
 }
 
 impl Scope {
@@ -110,10 +119,16 @@ impl Scope {
         }
     }
 
+    /// Only gamelists changed: wait longer for more.
+    fn gamelists_only(&self) -> bool {
+        !(self.soon || self.full || self.views || self.collections) && !self.systems.is_empty()
+    }
+
     fn merge(&mut self, other: Scope) {
         self.full |= other.full;
         self.views |= other.views;
         self.collections |= other.collections;
+        self.soon |= other.soon;
         self.systems.extend(other.systems);
     }
 }
@@ -153,8 +168,16 @@ fn run(
 
         // Merge everything that arrives until it goes quiet, or max_delay passes.
         let started = Instant::now();
-        while let Some(left) = options.max_delay.checked_sub(started.elapsed()) {
-            match rx.recv_timeout(options.debounce.min(left)) {
+        loop {
+            let (debounce, max_delay) = if scope.gamelists_only() {
+                (options.gamelist_debounce, options.gamelist_max_delay)
+            } else {
+                (options.debounce, options.max_delay)
+            };
+            let Some(left) = max_delay.checked_sub(started.elapsed()) else {
+                break;
+            };
+            match rx.recv_timeout(debounce.min(left)) {
                 Ok(Msg::Fs(event)) => scope.merge(targets.classify(&event)),
                 Ok(Msg::Stop) | Err(RecvTimeoutError::Disconnected) => return,
                 Err(RecvTimeoutError::Timeout) => break,
@@ -275,8 +298,20 @@ impl Targets {
                 scope.full = true;
             } else if path.starts_with(&self.views_dir) {
                 scope.views = true;
-            } else if let Some(name) = self.system_of(path) {
+            } else if let Some((name, dir)) = self.system_of(path) {
+                let inside = path.strip_prefix(dir).unwrap_or(path);
+                // Pictures, videos and manuals a scraper writes: no game is in them, and the
+                // gamelist written after says what they are.
+                if inside
+                    .components()
+                    .next()
+                    .is_some_and(|c| MEDIA_DIRS.iter().any(|m| c.as_os_str() == *m))
+                    && inside.components().count() > 1
+                {
+                    continue;
+                }
                 scope.systems.insert(name.to_owned());
+                scope.soon |= !is_gamelist(inside);
             } else if path.parent() == Some(self.roms.as_path()) {
                 // A folder appeared in `roms/` that no watched system owns yet.
                 scope.full = true;
@@ -285,15 +320,26 @@ impl Targets {
         scope
     }
 
-    /// The system owning `path`, preferring the deepest folder if they nest.
-    fn system_of(&self, path: &Path) -> Option<&str> {
+    /// The system owning `path` and its folder, preferring the deepest folder if they nest.
+    fn system_of(&self, path: &Path) -> Option<(&str, &Path)> {
         self.systems
             .iter()
             .filter(|(_, dir)| path.starts_with(dir))
             .max_by_key(|(_, dir)| dir.components().count())
-            .map(|(name, _)| name.as_str())
+            .map(|(name, dir)| (name.as_str(), dir.as_path()))
     }
 }
+
+/// A system's gamelist (relative to its folder), or the file it is written to first.
+fn is_gamelist(inside: &Path) -> bool {
+    inside.components().count() == 1
+        && inside
+            .to_str()
+            .is_some_and(|name| name.trim_start_matches('.').starts_with("gamelist.xml"))
+}
+
+/// A system's media folders, as Batocera's scrapers and Forma's name them.
+const MEDIA_DIRS: [&str; 3] = ["images", "videos", "manuals"];
 
 fn watch(
     targets: &Targets,
@@ -421,6 +467,8 @@ mod tests {
             max_delay: Duration::from_secs(2),
             rescan_every: None,
             watch: false,
+            gamelist_debounce: Duration::from_millis(150),
+            gamelist_max_delay: Duration::from_secs(2),
         }
     }
 
@@ -573,9 +621,21 @@ mod tests {
             systems: names.iter().map(|n| (*n).to_owned()).collect(),
             ..Scope::default()
         };
+        // A scraper's pictures are nothing; its gamelist is a slow change.
         assert_eq!(
             targets.classify(&event(paths.roms().join("nes/images/x.png"))),
-            systems(&["nes"])
+            Scope::default()
+        );
+        let gamelist = targets.classify(&event(paths.roms().join("nes/gamelist.xml")));
+        assert_eq!(gamelist, systems(&["nes"]));
+        assert!(gamelist.gamelists_only());
+        let rom = targets.classify(&event(paths.roms().join("nes/New.nes")));
+        assert!(rom.soon && !rom.gamelists_only());
+        // A folder of a game called "images" is a game's.
+        assert!(
+            targets
+                .classify(&event(paths.roms().join("nes/images")))
+                .soon
         );
         assert_eq!(
             targets.classify(&event(paths.systems_overlay_dir().join("es_systems_x.cfg"))),
@@ -605,5 +665,7 @@ mod tests {
         let mut merged = systems(&["nes"]);
         merged.merge(systems(&["snes"]));
         assert_eq!(merged, systems(&["nes", "snes"]));
+        merged.merge(rom);
+        assert!(!merged.gamelists_only());
     }
 }

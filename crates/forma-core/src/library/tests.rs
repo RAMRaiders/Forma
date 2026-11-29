@@ -363,6 +363,31 @@ fn reports_which_systems_changed() {
 }
 
 #[test]
+fn a_gamelist_written_is_no_change_of_files() {
+    let (_dir, paths) = fixture_copy();
+    let mut lib = Library::open_in_memory().unwrap();
+    assert_eq!(lib.refresh(&paths).unwrap().files_changed.len(), 5);
+
+    // A scraper at work: the gamelist rewritten, the files as they were.
+    let gamelist = paths.roms().join("nes/gamelist.xml");
+    let text = std::fs::read_to_string(&gamelist).unwrap();
+    std::fs::write(
+        &gamelist,
+        text.replace("</gameList>", "<!-- scraped --></gameList>"),
+    )
+    .unwrap();
+    let report = lib.refresh(&paths).unwrap();
+    assert_eq!(report.changed_systems, ["nes"]);
+    assert!(report.files_changed.is_empty());
+
+    // A file rewritten in place (a copy over it, still growing) is.
+    let rom = paths.roms().join("megadrive/Streets of Rage 2 (USA).md");
+    std::fs::write(&rom, b"a longer file than before").unwrap();
+    assert_eq!(lib.refresh(&paths).unwrap().files_changed, ["megadrive"]);
+    assert!(lib.refresh(&paths).unwrap().files_changed.is_empty());
+}
+
+#[test]
 fn refresh_systems_scans_only_the_named_ones() {
     let (_dir, paths) = fixture_copy();
     let mut lib = Library::open_in_memory().unwrap();

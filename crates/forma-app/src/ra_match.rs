@@ -199,9 +199,18 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                     }
                 };
                 let skip = known.remove(&target.system).unwrap_or_default();
-                match ra_match::hash_system(&target, &mut cache, &skip, &mut on_read) {
-                    Ok((found, report)) => {
+                let settle = ra_match::STILL_WRITTEN;
+                match ra_match::hash_system(&target, &mut cache, &skip, settle, &mut on_read) {
+                    Ok((found, report, fresh)) => {
                         read += report.hashed;
+                        // Files still coming in: read once they are done, not half-copied.
+                        if fresh > 0 {
+                            let system = target.system.clone();
+                            std::thread::spawn(move || {
+                                std::thread::sleep(settle);
+                                send(Work::Hash(vec![system]));
+                            });
+                        }
                         for problem in &report.skipped {
                             eprintln!("forma: not identified in {}: {problem}", target.system);
                         }

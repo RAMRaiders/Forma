@@ -159,6 +159,23 @@ impl Backend for Mpv {
         Err(Error::Network(format!("{} did not answer", self.name)))
     }
 
+    fn restart(&self) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(mut c) = child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        } else if let Ok(stream) = self.connect() {
+            // One from an earlier run of Forma: asked to go, and given a second to.
+            use std::io::Write;
+            let _ = writeln!(&stream, r#"{{"command": ["quit"]}}"#);
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while self.connect().is_ok() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let _ = std::fs::remove_file(&self.socket);
+    }
+
     fn running(&self) -> bool {
         let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         match child.as_mut() {

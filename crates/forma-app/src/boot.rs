@@ -404,8 +404,12 @@ pub fn watch_ready<R: Runtime>(app: AppHandle<R>) {
 fn on_sync(app: &AppHandle, event: SyncEvent) {
     match event {
         SyncEvent::Refreshed(report) => {
+            // Files read again only when files changed: a scraper rewriting a system's
+            // gamelist every few seconds had its 2,000 discs looked up and checked each time.
+            if !report.files_changed.is_empty() {
+                crate::ra_match::systems_changed(&report.files_changed);
+            }
             if !report.changed_systems.is_empty() {
-                crate::ra_match::systems_changed(&report.changed_systems);
                 let _ = app.emit(
                     EVENT_LIBRARY_CHANGED,
                     LibraryChanged {

@@ -24,6 +24,10 @@ pub struct RefreshReport {
     /// Systems whose visible content changed: games added, gone or back, metadata re-imported,
     /// or the system itself added or removed. Empty means a UI has nothing to redraw.
     pub changed_systems: Vec<String>,
+    /// Of those, the systems whose files changed: added, gone or back, or rewritten in place
+    /// (size or time). Not a gamelist or media written: a scraper at work changes what a UI
+    /// shows, not what the files hold, so nothing needs reading again.
+    pub files_changed: Vec<String>,
     /// Games present on disk after the refresh.
     pub games: usize,
     pub added: usize,
@@ -68,16 +72,20 @@ impl Library {
 
         let tx = self.conn.transaction()?;
         report.changed_systems = sync_systems(&tx, &load.systems)?;
+        report.files_changed = report.changed_systems.clone();
         tx.commit()?;
         for system in load.systems.iter().filter(|s| include(s)) {
             report.systems += 1;
             let (roms, warnings) = scan_system(system);
             report.warnings.extend(warnings);
             let tx = self.conn.transaction()?;
-            let changed = refresh_system(&tx, system, &roms, paths, &mut report)?;
+            let (changed, files) = refresh_system(&tx, system, &roms, paths, &mut report)?;
             tx.commit()?;
             if changed && !report.changed_systems.contains(&system.name) {
                 report.changed_systems.push(system.name.clone());
+            }
+            if files && !report.files_changed.contains(&system.name) {
+                report.files_changed.push(system.name.clone());
             }
         }
         // After the scan: a record may describe a game added just now.
@@ -137,25 +145,35 @@ fn sync_systems(tx: &Transaction<'_>, systems: &[System]) -> Result<Vec<String>>
     Ok(changed)
 }
 
+/// Returns whether what a UI shows of the system changed, and whether its files did.
 fn refresh_system(
     tx: &Transaction<'_>,
     system: &System,
     roms: &[ScannedRom],
     paths: &Paths,
     report: &mut RefreshReport,
-) -> Result<bool> {
-    let (mut ids, was_present): (HashMap<String, i64>, HashSet<i64>) = {
-        let mut stmt = tx.prepare_cached("SELECT path, id, present FROM game WHERE system = ?1")?;
-        let rows: Vec<(String, i64, bool)> = stmt
-            .query_map([&system.name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        let present = rows.iter().filter(|r| r.2).map(|r| r.1).collect();
-        (
-            rows.into_iter().map(|(p, id, _)| (p, id)).collect(),
-            present,
-        )
-    };
+) -> Result<(bool, bool)> {
+    // Each known game's id, whether it was present, and its file's size and time when last seen.
+    let mut ids: HashMap<String, i64> = HashMap::new();
+    let mut was_present: HashSet<i64> = HashSet::new();
+    let mut stamps: HashMap<i64, (i64, i64)> = HashMap::new();
+    {
+        let mut stmt = tx.prepare_cached(
+            "SELECT path, id, present, size, mtime_ns FROM game WHERE system = ?1",
+        )?;
+        let mut rows = stmt.query([&system.name])?;
+        while let Some(r) = rows.next()? {
+            let id: i64 = r.get(1)?;
+            ids.insert(r.get(0)?, id);
+            if r.get::<_, bool>(2)? {
+                was_present.insert(id);
+            }
+            let stamp: (Option<i64>, Option<i64>) = (r.get(3)?, r.get(4)?);
+            stamps.insert(id, (stamp.0.unwrap_or(-1), stamp.1.unwrap_or(-1)));
+        }
+    }
     let mut changed = false;
+    let mut files = false;
 
     // Files on disk.
     let mut added = Vec::new();
@@ -174,6 +192,8 @@ fn refresh_system(
                 Some(&id) => {
                     update.execute(params![id, size, rom.mtime_ns])?;
                     changed |= !was_present.contains(&id);
+                    files |= !was_present.contains(&id)
+                        || stamps.get(&id) != Some(&(size, rom.mtime_ns));
                     id
                 }
                 None => {
@@ -199,11 +219,13 @@ fn refresh_system(
             mark_missing.execute([id])?;
             report.missing += 1;
             changed |= was_present.contains(&id);
+            files |= was_present.contains(&id);
         }
     }
     report.games += roms.len();
     report.added += added.len();
     changed |= !added.is_empty();
+    files |= !added.is_empty();
     let regions = playlist_regions(tx, roms, &seen)?;
     changed |= !regions.is_empty();
     changed |= playlist_discs(tx, roms, &seen)?;
@@ -226,7 +248,7 @@ fn refresh_system(
         }
     }
     materialise(tx, &affected, &added)?;
-    Ok(changed)
+    Ok((changed, files))
 }
 
 /// Gives each playlist whose name has no region its discs' (see [`regions::of_playlist`]), as
