@@ -697,13 +697,24 @@ export function gamesScreen(
   /** The admin in: the game's details, settings and file are theirs to change (#301). */
   admin = true
 ): () => Promise<Row[]> {
-  // Its siblings do not change while the page is open: asked once, not at every redraw.
-  let siblings: Promise<number[]> | undefined;
-  return async () => {
+  // Its siblings do not change while the page is open: asked once, not at every redraw. Never
+  // waited for: finding them can take a minute on a Pi (every game of the system against
+  // LaunchBox), and Select did nothing until then. The page opens without their row, and gets
+  // it when they are found.
+  let siblings: number[] = [];
+  let asked = false;
+  const build = async (): Promise<Row[]> => {
+    if (game && !asked) {
+      asked = true;
+      void sameGame(forma, game.id).then((found) => {
+        siblings = found;
+        if (found.length > 1 && page.showing(build)) void page.refresh();
+      });
+    }
+    const same = siblings;
     const rows: Row[] = game && admin ? gameRows(forma, page, game) : [];
     // Everything the page reads, asked at once: it opens as soon as the slowest answers.
-    const [same, full, filter, own, netplay] = await Promise.all([
-      game ? (siblings ??= sameGame(forma, game.id)) : [],
+    const [full, filter, own, netplay] = await Promise.all([
       game ? forma.library.game(game.id).catch(() => null) : null,
       forma.nav.filterOptions().catch(() => null),
       themeSelectRow(page, 'games', theme),
@@ -763,6 +774,7 @@ export function gamesScreen(
     if (game) rows.push(admin ? deleteGameRow(forma, page, game) : unlistRow(forma, page, game));
     return rows;
   };
+  return build;
 }
 
 /**
