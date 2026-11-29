@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use forma_core::library::RaMatch;
 use forma_core::net::achievements;
-use forma_core::{dumps, ra_match};
+use forma_core::{Library, dumps, ra_match};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -76,6 +76,15 @@ const SETTLE_MAX: Duration = Duration::from_secs(60);
 fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
     let mut cache = match ra_match::open_cache(&state.paths) {
         Ok(cache) => cache,
+        Err(e) => {
+            eprintln!("forma: RetroAchievements matching is off: {e}");
+            return;
+        }
+    };
+    // Its own connection to the library, as the watcher has: its writes (thousands of hashes
+    // and checks) waiting their turn held the UI's, and Select and Start did nothing until done.
+    let mut lib = match Library::open(&state.paths.database()) {
+        Ok(lib) => lib,
         Err(e) => {
             eprintln!("forma: RetroAchievements matching is off: {e}");
             return;
@@ -178,7 +187,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                 };
                 match ra_match::ra_first(&target, &mut cache, &mut on_read) {
                     Ok(found) if !found.is_empty() => {
-                        if let Err(e) = state.library().set_ra_hashes(&target.system, &found) {
+                        if let Err(e) = lib.set_ra_hashes(&target.system, &found) {
                             eprintln!("forma: {}: {e}", target.system);
                         }
                         let ids = ra_match::known_discs(
@@ -197,7 +206,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
             }
             if quick > 0 {
                 eprintln!("forma: RetroAchievements hashes of {quick} discs taken first");
-                match_now(state);
+                match_now(state, &mut lib);
             }
             for target in ra_match::targets(&state.paths) {
                 if !all && !systems.contains(&target.system) {
@@ -241,14 +250,12 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                             eprintln!("forma: not identified in {}: {problem}", target.system);
                         }
                         let stored = if ra_match::has_console(&target.system) {
-                            state
-                                .library()
-                                .set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
+                            lib.set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
                                 .map(drop)
                         } else {
                             Ok(())
                         };
-                        check_dumps(app, state, &target.system, &found);
+                        check_dumps(app, state, &mut lib, &target.system, &found);
                         if report.hashed > 0 && ra_match::has_console(&target.system) {
                             eprintln!(
                                 "forma: RetroAchievements hashes for {}: {} of {} files read, {} hashed, {} unknown, {} identified discs not read",
@@ -271,7 +278,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         if read > 0 || told_any {
             identifying(app, Pass::Whole, false, "", read, read, None);
         }
-        match_now(state);
+        match_now(state, &mut lib);
         RUNNING.store(false, Ordering::SeqCst);
     }
 }
@@ -330,11 +337,12 @@ fn identifying<R: Runtime>(
 fn check_dumps<R: Runtime>(
     app: &AppHandle<R>,
     state: &AppState,
+    lib: &mut Library,
     system: &str,
     found: &[dumps::Identified],
 ) {
     // An empty folder fetches nothing: DATs only for the systems with games.
-    if found.is_empty() || !dumps_on(state) || !dumps::has_dats(system) {
+    if found.is_empty() || !dumps_enabled(lib) || !dumps::has_dats(system) {
         return;
     }
     if let Err(e) = dumps::fetch(&*state.http, &state.paths, system) {
@@ -344,7 +352,7 @@ fn check_dumps<R: Runtime>(
         return;
     };
     let checked = dumps::check(&index, found);
-    match state.library().set_dumps(system, &checked) {
+    match lib.set_dumps(system, &checked) {
         Ok(0) => {}
         Ok(changed) => {
             let verified = checked
@@ -368,29 +376,28 @@ fn check_dumps<R: Runtime>(
 
 /// Forma's setting, on unless turned off.
 pub fn dumps_on(state: &AppState) -> bool {
-    state
-        .library()
-        .setting_text(dumps::SETTING)
+    dumps_enabled(&state.library())
+}
+
+fn dumps_enabled(lib: &Library) -> bool {
+    lib.setting_text(dumps::SETTING)
         .ok()
         .flatten()
         .is_none_or(|v| v.trim() != "false")
 }
 
-fn match_now(state: &AppState) {
-    let account = {
-        let lib = state.library();
-        achievements::account(&lib, &state.paths)
-    };
+fn match_now(state: &AppState, lib: &mut Library) {
+    let account = achievements::account(lib, &state.paths);
     // Not signed in yet: hashes wait until there is an account.
     let Ok(account) = account else { return };
     // The library stays free while RetroAchievements answers.
     let result = (|| {
-        let pending = ra_match::unmatched(&state.library())?;
+        let pending = ra_match::unmatched(lib)?;
         if pending.is_empty() {
             return Ok(0);
         }
         let matched = ra_match::look_up(&*state.http, &state.http_cache(), &account, pending)?;
-        state.library().set_ra_game_ids(&matched)?;
+        lib.set_ra_game_ids(&matched)?;
         Ok::<_, forma_core::Error>(matched.len())
     })();
     match result {
