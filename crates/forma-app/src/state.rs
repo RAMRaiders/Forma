@@ -1,8 +1,8 @@
 //! Everything the app holds while running.
 
-use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock, RwLockReadGuard, TryLockError};
 
 use forma_core::batocera::BatoceraSettings;
 use forma_core::bios::{BATOCERA_SYSTEMS, Table};
@@ -37,10 +37,53 @@ pub struct ListOnScreen {
     pub filter: forma_core::hierarchy::ListFilter,
 }
 
+/// The UI's connections to the library: a call takes one that is free, so a long read (a list of
+/// 2,000 games being opened) never holds up another (Select's menu, waiting behind it, did
+/// nothing). The watcher and the achievements worker have their own. WAL lets them all read side
+/// by side; writes wait their turn.
+pub struct LibraryPool {
+    connections: Vec<Mutex<Library>>,
+    next: AtomicUsize,
+}
+
+impl LibraryPool {
+    /// How many the UI keeps: its calls run on a few threads at once, rarely more.
+    pub const SIZE: usize = 3;
+
+    /// `first`, and as many more to the same database (`None`: it is in memory, and alone).
+    pub fn new(first: Library, database: Option<&Path>) -> forma_core::Result<Self> {
+        let mut connections = vec![Mutex::new(first)];
+        if let Some(database) = database {
+            for _ in 1..Self::SIZE {
+                connections.push(Mutex::new(Library::open(database)?));
+            }
+        }
+        Ok(Self {
+            connections,
+            next: AtomicUsize::new(0),
+        })
+    }
+
+    /// A free connection; all busy, the next in turn once it is.
+    pub fn get(&self) -> MutexGuard<'_, Library> {
+        for connection in &self.connections {
+            match connection.try_lock() {
+                Ok(guard) => return guard,
+                Err(TryLockError::Poisoned(e)) => return e.into_inner(),
+                Err(TryLockError::WouldBlock) => {}
+            }
+        }
+        let turn = self.next.fetch_add(1, Ordering::Relaxed) % self.connections.len();
+        self.connections[turn]
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 pub struct AppState {
     pub paths: Paths,
-    /// The UI's connection. The sync thread has its own; WAL lets them work side by side.
-    pub library: Mutex<Library>,
+    /// The UI's connections (see [`LibraryPool`]).
+    pub library: LibraryPool,
     pub views: RwLock<ViewCatalog>,
     pub themes: RwLock<Vec<Theme>>,
     pub bundled_themes: Vec<PathBuf>,
@@ -97,7 +140,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn library(&self) -> MutexGuard<'_, Library> {
-        self.library.lock().unwrap_or_else(PoisonError::into_inner)
+        self.library.get()
     }
 
     /// Batocera's list of BIOS files, read from its script the first time.
@@ -243,6 +286,19 @@ impl Resolver for AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_takes_a_free_connection_while_another_is_held() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("library.db");
+        let pool = LibraryPool::new(Library::open(&file).unwrap(), Some(&file)).unwrap();
+        // A list being opened holds one; the menu's calls get the others, not a wait.
+        let browsing = pool.get();
+        let menu = pool.get();
+        let another = pool.get();
+        drop((browsing, menu, another));
+        assert!(pool.get().systems().unwrap().is_empty());
+    }
 
     fn theme(id: &str, available: bool) -> Theme {
         Theme {

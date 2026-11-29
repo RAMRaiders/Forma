@@ -66,7 +66,7 @@ pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     }
     app.manage(AppState {
         views: RwLock::new(load_views(&paths)),
-        library: Mutex::new(library),
+        library: crate::state::LibraryPool::new(library, Some(&paths.database()))?,
         themes: RwLock::new(themes),
         bundled_themes,
         current_theme: RwLock::new(current.clone()),
