@@ -1,22 +1,23 @@
 import { el } from './dom.js';
 
 /**
- * Forma's clock, in the bottom-left corner over every theme: 24-hour hours and minutes, small,
- * on a neon-edged pill. It changes once a minute, on the minute: one redraw a minute, nothing
+ * Forma's clock, in the bottom-left corner over every theme: 24-hour hours and minutes, plain
+ * and small, for the theme to dress and place. It changes once a minute, on the minute: one redraw a minute, nothing
  * between (a Pi redraws the whole page for anything that moves). A theme restyles it from
- * outside (`forma-shell::part(clock)`), or draws its own (`"draws": ["clock"]` in its
+ * outside (`forma-shell::part(clock)`, and `clock-hours`, `clock-colon`, `clock-minutes`), or
+ * draws its own (`"draws": ["clock"]` in its
  * theme.json).
  */
 export class ClockView {
   readonly root = el('div', { class: 'clock', part: 'clock', 'aria-label': 'Time' });
-  readonly #hours = el('span', { class: 'hours' });
-  readonly #minutes = el('span', { class: 'minutes' });
+  readonly #hours = el('span', { class: 'hours', part: 'clock-hours' });
+  readonly #minutes = el('span', { class: 'minutes', part: 'clock-minutes' });
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly now: () => Date = () => new Date()) {
     this.root.append(
       this.#hours,
-      el('span', { class: 'colon', 'aria-hidden': 'true' }, ':'),
+      el('span', { class: 'colon', part: 'clock-colon', 'aria-hidden': 'true' }, ':'),
       this.#minutes
     );
   }
