@@ -1280,6 +1280,25 @@ fn achievements_need_an_api_key_and_then_show_progress_through_the_proxy() {
     assert_eq!(game["data"]["achievements"].as_array().unwrap().len(), 3);
     assert_eq!(game["data"]["earned"], 2);
 
+    // What a list shows comes from the library alone: nothing until it is stored.
+    let progress = |h: &Harness| h.call("ra_progress", json!({ "id": mario })).unwrap();
+    assert_eq!(progress(&h), json!(null));
+    let ra = game["data"]["raGameId"].as_i64().unwrap();
+    h.state()
+        .library()
+        .set_ra_progress(
+            "fixture-user",
+            &std::collections::HashMap::from([(
+                ra,
+                forma_core::net::achievements::Progress {
+                    achievements: 3,
+                    earned: 2,
+                },
+            )]),
+        )
+        .unwrap();
+    assert_eq!(progress(&h), json!({ "achievements": 3, "earned": 2 }));
+
     let zelda = h
         .call("library_search", json!({ "query": "zelda" }))
         .unwrap()[0]["id"]

@@ -26,6 +26,8 @@ enum Work {
     Match,
     /// Check every hashed system against the DATs again: the setting was turned on.
     Dumps,
+    /// Something was unlocked in a game of this system: its console's progress is asked again.
+    Unlocked(String),
 }
 
 static WORK: OnceLock<Mutex<Sender<Work>>> = OnceLock::new();
@@ -39,6 +41,11 @@ pub fn systems_changed(systems: &[String]) {
 /// The RetroAchievements key or login changed: match what is hashed.
 pub fn account_changed() {
     send(Work::Match);
+}
+
+/// Achievements were unlocked in a game of `system`: the progress lists show is asked again.
+pub fn unlocked_in(system: String) {
+    send(Work::Unlocked(system));
 }
 
 /// The dump check was turned on: check every system (hashes come from the cache).
@@ -94,6 +101,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
     // watcher reports in them wait for that: a disc copied in grows at every refresh, and each
     // was a pass over the whole system.
     let mut later: HashMap<String, Instant> = HashMap::new();
+    let mut progress = Progressed::default();
     loop {
         let first = match later.values().min() {
             None => match rx.recv() {
@@ -130,6 +138,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         let mut systems: Vec<String> = Vec::new();
         let mut hash = false;
         let mut match_only = false;
+        let mut unlocked: Vec<u32> = Vec::new();
         for work in queued {
             match work {
                 Work::Hash(s) if s.is_empty() => (all, hash) = (true, true),
@@ -141,9 +150,15 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                 }
                 Work::Match => match_only = true,
                 Work::Dumps => (all, hash) = (true, true),
+                Work::Unlocked(system) => {
+                    unlocked.extend(ra_match::console(&system));
+                }
             }
         }
         if !hash && !match_only {
+            if !unlocked.is_empty() {
+                progress_now(state, &mut lib, &mut progress, &unlocked);
+            }
             continue;
         }
         RUNNING.store(true, Ordering::SeqCst);
@@ -279,7 +294,74 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
             identifying(app, Pass::Whole, false, "", read, read, None);
         }
         match_now(state, &mut lib);
+        progress_now(state, &mut lib, &mut progress, &unlocked);
         RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// What [`progress_now`] last stored: for whom, and each console's answer by when it was
+/// fetched. An answer stored already is not written again.
+#[derive(Default)]
+struct Progressed {
+    account: String,
+    consoles: HashMap<u32, String>,
+}
+
+/// Stores the account's progress in the games of every console the library has matched games
+/// of, as lists show it: from the answer matching keeps (a week), so a pass mostly asks
+/// nothing. Consoles in `unlocked`, and all of them for another account, are asked again.
+fn progress_now(state: &AppState, lib: &mut Library, done: &mut Progressed, unlocked: &[u32]) {
+    let Ok(account) = achievements::account(lib, &state.paths) else {
+        return;
+    };
+    // Another account: what is on disk may be the last one's.
+    let switched = !done.account.is_empty() && done.account != account.username;
+    if done.account != account.username {
+        *done = Progressed {
+            account: account.username.clone(),
+            consoles: HashMap::new(),
+        };
+    }
+    let consoles: std::collections::BTreeSet<u32> = match lib.systems().and_then(|systems| {
+        let names: Vec<String> = systems.into_iter().map(|s| s.name).collect();
+        lib.ra_match_report(&names)
+    }) {
+        Ok(report) => report
+            .into_iter()
+            .filter(|s| s.matched > 0)
+            .filter_map(|s| ra_match::console(&s.system))
+            .collect(),
+        Err(e) => return eprintln!("forma: RetroAchievements progress: {e}"),
+    };
+    let cache = state.http_cache();
+    for console in consoles {
+        let max_age = if switched || unlocked.contains(&console) {
+            Duration::ZERO
+        } else {
+            achievements::HASHES_MAX_AGE
+        };
+        let fetched = match achievements::console_progress(
+            &*state.http,
+            &cache,
+            &account,
+            console,
+            max_age,
+        ) {
+            Ok(fetched) => fetched,
+            Err(e) => {
+                eprintln!("forma: RetroAchievements progress for console {console}: {e}");
+                continue;
+            }
+        };
+        if done.consoles.get(&console) == Some(&fetched.fetched_at) {
+            continue;
+        }
+        match lib.set_ra_progress(&account.username, &fetched.data) {
+            Ok(()) => {
+                done.consoles.insert(console, fetched.fetched_at);
+            }
+            Err(e) => eprintln!("forma: RetroAchievements progress for console {console}: {e}"),
+        }
     }
 }
 

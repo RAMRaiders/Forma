@@ -25,7 +25,7 @@ const MEDIA: &str = "https://media.retroachievements.org";
 const MAX_AGE: Duration = Duration::from_secs(300);
 /// RetroAchievements' list of a console's games and hashes changes when games are added: a
 /// week is fresh enough, and each console is one request.
-const HASHES_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+pub const HASHES_MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
 
 #[derive(Clone)]
 pub struct Account {
@@ -468,14 +468,29 @@ fn parse_hash_library(body: &[u8]) -> std::result::Result<HashMap<String, i64>, 
 }
 
 fn parse_with_achievements(body: &[u8]) -> std::result::Result<HashSet<i64>, String> {
+    Ok(parse_progress(body)?
+        .into_iter()
+        .filter(|(_, p)| p.achievements > 0)
+        .map(|(id, _)| id)
+        .collect())
+}
+
+fn parse_progress(body: &[u8]) -> std::result::Result<HashMap<i64, Progress>, String> {
     let progress: AllProgress = serde_json::from_slice(body).map_err(|e| e.to_string())?;
     let Some(games) = progress.response.as_object() else {
-        return Ok(HashSet::new());
+        return Ok(HashMap::new());
     };
+    let count = |game: &serde_json::Value, field: &str| game[field].as_i64().unwrap_or(0);
     Ok(games
         .iter()
-        .filter(|(_, game)| game["Achievements"].as_i64().unwrap_or(0) > 0)
-        .filter_map(|(id, _)| id.parse().ok())
+        .filter_map(|(id, game)| {
+            let progress = Progress {
+                achievements: count(game, "Achievements"),
+                // An unlock in hardcore is one in softcore too; the larger, to be sure.
+                earned: count(game, "Unlocked").max(count(game, "UnlockedHardcore")),
+            };
+            Some((id.parse().ok()?, progress))
+        })
         .collect())
 }
 
@@ -513,6 +528,27 @@ pub fn hash_index(
     )
 }
 
+/// A game's achievements as RetroAchievements counts them for the user: how many it has, and
+/// how many of them the user has earned (either mode, as [`RaGame::earned`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Progress {
+    pub achievements: i64,
+    pub earned: i64,
+}
+
+/// Every game of a console, by RA id, with the user's [`Progress`] in it: one answer for the
+/// whole console, kept for `max_age`. Needs the sign-in.
+pub fn console_progress(
+    http: &dyn Http,
+    cache: &Cache,
+    account: &Account,
+    console: u32,
+    max_age: Duration,
+) -> Result<Fetched<HashMap<i64, Progress>>> {
+    progress_answer(http, cache, account, console, max_age, parse_progress)
+}
+
 /// The games of a console that have achievements. RetroAchievements lists hashes for others
 /// too, and a game with none is not worth showing as matched. Needs the sign-in.
 pub fn games_with_achievements(
@@ -521,6 +557,26 @@ pub fn games_with_achievements(
     account: &Account,
     console: u32,
 ) -> Result<Fetched<HashSet<i64>>> {
+    progress_answer(
+        http,
+        cache,
+        account,
+        console,
+        HASHES_MAX_AGE,
+        parse_with_achievements,
+    )
+}
+
+/// RetroAchievements' `allprogress` for a console, read by `parse`: both of the above read the
+/// one answer kept on disk.
+fn progress_answer<T>(
+    http: &dyn Http,
+    cache: &Cache,
+    account: &Account,
+    console: u32,
+    max_age: Duration,
+    parse: impl Fn(&[u8]) -> std::result::Result<T, String>,
+) -> Result<Fetched<T>> {
     let token = account.token.as_deref().ok_or_else(|| {
         Error::NotConfigured("sign in to RetroAchievements to match games".into())
     })?;
@@ -534,8 +590,8 @@ pub fn games_with_achievements(
         cache,
         &format!("ra-with-achievements-{console}"),
         &url,
-        HASHES_MAX_AGE,
-        parse_with_achievements,
+        max_age,
+        parse,
     )
 }
 
@@ -803,6 +859,54 @@ mod tests {
         assert!(hash_index(&http, &cache, 30).unwrap().data.is_empty());
         let with = games_with_achievements(&http, &cache, &account, 30).unwrap();
         assert!(with.data.is_empty());
+    }
+
+    #[test]
+    fn a_consoles_progress_is_one_answer_kept_for_matching_too() {
+        let account = Account {
+            username: "me".into(),
+            api_key: None,
+            token: Some("t0k".into()),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::new(dir.path().into());
+        let mut http = FakeHttp::default();
+        http.routes.insert(
+            "allprogress",
+            Ok(br#"{"Success":true,"Response":{
+                "1":{"Achievements":10,"Unlocked":3,"UnlockedHardcore":2},
+                "2":{"Achievements":5,"Unlocked":0,"UnlockedHardcore":5},
+                "3":{"Achievements":0}}}"#
+                .to_vec()),
+        );
+        let got = console_progress(&http, &cache, &account, 7, HASHES_MAX_AGE).unwrap();
+        let of = |id| got.data[&id];
+        assert_eq!(
+            of(1),
+            Progress {
+                achievements: 10,
+                earned: 3
+            }
+        );
+        assert_eq!(
+            of(2),
+            Progress {
+                achievements: 5,
+                earned: 5
+            },
+            "hardcore counts"
+        );
+        assert_eq!(
+            of(3),
+            Progress {
+                achievements: 0,
+                earned: 0
+            }
+        );
+        // Matching reads the same answer: nothing asked again.
+        http.routes.clear();
+        let with = games_with_achievements(&http, &cache, &account, 7).unwrap();
+        assert_eq!(with.data, HashSet::from([1, 2]));
     }
 
     #[test]

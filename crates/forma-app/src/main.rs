@@ -96,6 +96,7 @@ fn handlers<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static 
         bios::bios_status,
         commands::ra_user,
         commands::ra_game,
+        commands::ra_progress,
         ra_match::ra_matches,
         ra_match::library_dump_checks,
         commands::netplay_lobby,
