@@ -2,7 +2,7 @@ import { el } from './dom.js';
 
 /**
  * Forma's clock, in the bottom-left corner over every theme: 24-hour hours and minutes, small,
- * after a thin clock face. It changes once a minute, on the minute: one redraw a minute, nothing
+ * on a neon-edged pill. It changes once a minute, on the minute: one redraw a minute, nothing
  * between (a Pi redraws the whole page for anything that moves). A theme restyles it from
  * outside (`forma-shell::part(clock)`), or draws its own (`"draws": ["clock"]` in its
  * theme.json).
@@ -14,7 +14,6 @@ export class ClockView {
   #timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(private readonly now: () => Date = () => new Date()) {
-    this.root.innerHTML = FACE;
     this.root.append(
       this.#hours,
       el('span', { class: 'colon', 'aria-hidden': 'true' }, ':'),
@@ -47,7 +46,3 @@ export class ClockView {
     this.#timer = undefined;
   }
 }
-
-/** A thin clock face, hands at ten past ten. */
-const FACE =
-  '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="6.3"/><path d="M8 4.6V8l2.6 1.6"/></svg>';
