@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -81,7 +81,31 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
             return;
         }
     };
-    while let Ok(first) = rx.recv() {
+    // Systems with files still coming in, and when to read them again. Meanwhile, changes the
+    // watcher reports in them wait for that: a disc copied in grows at every refresh, and each
+    // was a pass over the whole system.
+    let mut later: HashMap<String, Instant> = HashMap::new();
+    loop {
+        let first = match later.values().min() {
+            None => match rx.recv() {
+                Ok(work) => work,
+                Err(_) => return,
+            },
+            Some(&due) => match rx.recv_timeout(due.saturating_duration_since(Instant::now())) {
+                Ok(work) => work,
+                Err(RecvTimeoutError::Timeout) => {
+                    let now = Instant::now();
+                    let due: Vec<String> = later
+                        .iter()
+                        .filter(|(_, at)| **at <= now)
+                        .map(|(system, _)| system.clone())
+                        .collect();
+                    later.retain(|_, at| *at > now);
+                    Work::Hash(due)
+                }
+                Err(RecvTimeoutError::Disconnected) => return,
+            },
+        };
         // Merge what queued up meanwhile, and what comes while files keep changing: games
         // deleted or scraped one after another are one pass over their system, not one each
         // (each a whole system read, checked and redrawn).
@@ -96,16 +120,22 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         let mut all = false;
         let mut systems: Vec<String> = Vec::new();
         let mut hash = false;
+        let mut match_only = false;
         for work in queued {
             match work {
                 Work::Hash(s) if s.is_empty() => (all, hash) = (true, true),
                 Work::Hash(s) => {
-                    hash = true;
-                    systems.extend(s);
+                    let ready: Vec<String> =
+                        s.into_iter().filter(|s| !later.contains_key(s)).collect();
+                    hash |= !ready.is_empty();
+                    systems.extend(ready);
                 }
-                Work::Match => {}
+                Work::Match => match_only = true,
                 Work::Dumps => (all, hash) = (true, true),
             }
+        }
+        if !hash && !match_only {
+            continue;
         }
         RUNNING.store(true, Ordering::SeqCst);
         // New or changed files identified this pass, for Forma's shell: shown only when there
@@ -201,15 +231,11 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                 let skip = known.remove(&target.system).unwrap_or_default();
                 let settle = ra_match::STILL_WRITTEN;
                 match ra_match::hash_system(&target, &mut cache, &skip, settle, &mut on_read) {
-                    Ok((found, report, fresh)) => {
+                    Ok((found, report, unsettled)) => {
                         read += report.hashed;
                         // Files still coming in: read once they are done, not half-copied.
-                        if fresh > 0 {
-                            let system = target.system.clone();
-                            std::thread::spawn(move || {
-                                std::thread::sleep(settle);
-                                send(Work::Hash(vec![system]));
-                            });
+                        if unsettled {
+                            later.insert(target.system.clone(), Instant::now() + settle);
                         }
                         for problem in &report.skipped {
                             eprintln!("forma: not identified in {}: {problem}", target.system);

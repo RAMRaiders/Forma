@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::error::Warning;
+use crate::gamelist::GAMELIST;
 use crate::library::{Library, RefreshReport};
 use crate::paths::Paths;
 use crate::systems::{System, load_systems};
@@ -107,7 +108,7 @@ struct Scope {
     views: bool,
     /// A collection file changed: read them again (the collections view follows).
     collections: bool,
-    /// Something other than a gamelist changed: refresh as soon as it is quiet.
+    /// Games changed, not only gamelists: refresh as soon as it is quiet.
     soon: bool,
 }
 
@@ -239,9 +240,9 @@ struct Targets {
     import_dir: PathBuf,
     collections_dir: PathBuf,
     roms: PathBuf,
-    /// System name and ROM folder; a symlinked folder is listed under both of its paths,
+    /// Each system, by its ROM folder; a symlinked folder is listed under both of its paths,
     /// since watchers report the resolved one.
-    systems: Vec<(String, PathBuf)>,
+    systems: Vec<(PathBuf, System)>,
     /// Folders to watch recursively.
     folders: Vec<PathBuf>,
 }
@@ -265,10 +266,10 @@ impl Targets {
             if let Ok(real) = system.rom_path.canonicalize()
                 && real != system.rom_path
             {
-                targets.systems.push((system.name.clone(), real));
+                targets.systems.push((real, system.clone()));
             }
             targets.folders.push(system.rom_path.clone());
-            targets.systems.push((system.name, system.rom_path));
+            targets.systems.push((system.rom_path.clone(), system));
         }
         targets
     }
@@ -298,20 +299,13 @@ impl Targets {
                 scope.full = true;
             } else if path.starts_with(&self.views_dir) {
                 scope.views = true;
-            } else if let Some((name, dir)) = self.system_of(path) {
-                let inside = path.strip_prefix(dir).unwrap_or(path);
-                // Pictures, videos and manuals a scraper writes: no game is in them, and the
-                // gamelist written after says what they are.
-                if inside
-                    .components()
-                    .next()
-                    .is_some_and(|c| MEDIA_DIRS.iter().any(|m| c.as_os_str() == *m))
-                    && inside.components().count() > 1
-                {
-                    continue;
+            } else if let Some((system, inside)) = self.system_of(path) {
+                match game_change(system, path, inside) {
+                    Change::None => continue,
+                    Change::Gamelist => {}
+                    Change::Games => scope.soon = true,
                 }
-                scope.systems.insert(name.to_owned());
-                scope.soon |= !is_gamelist(inside);
+                scope.systems.insert(system.name.clone());
             } else if path.parent() == Some(self.roms.as_path()) {
                 // A folder appeared in `roms/` that no watched system owns yet.
                 scope.full = true;
@@ -320,26 +314,46 @@ impl Targets {
         scope
     }
 
-    /// The system owning `path` and its folder, preferring the deepest folder if they nest.
-    fn system_of(&self, path: &Path) -> Option<(&str, &Path)> {
+    /// The system owning `path`, preferring the deepest folder if they nest, and the path
+    /// inside its folder.
+    fn system_of<'p>(&self, path: &'p Path) -> Option<(&System, &'p Path)> {
         self.systems
             .iter()
-            .filter(|(_, dir)| path.starts_with(dir))
-            .max_by_key(|(_, dir)| dir.components().count())
-            .map(|(name, dir)| (name.as_str(), dir.as_path()))
+            .filter_map(|(dir, system)| Some((system, path.strip_prefix(dir).ok()?)))
+            .min_by_key(|(_, inside)| inside.components().count())
     }
 }
 
-/// A system's gamelist (relative to its folder), or the file it is written to first.
-fn is_gamelist(inside: &Path) -> bool {
-    inside.components().count() == 1
-        && inside
-            .to_str()
-            .is_some_and(|name| name.trim_start_matches('.').starts_with("gamelist.xml"))
+enum Change {
+    /// Nothing a scan reads: pictures, videos and manuals a scraper writes, its temporary files.
+    None,
+    /// The system's gamelist.
+    Gamelist,
+    /// Games, or what may hold them.
+    Games,
 }
 
-/// A system's media folders, as Batocera's scrapers and Forma's name them.
-const MEDIA_DIRS: [&str; 3] = ["images", "videos", "manuals"];
+/// What a change at `path` (`inside` the system's folder) is to the library, by the scanner's
+/// own rule (see [`crate::scan::scan_system`]): a game is a file or folder with one of the
+/// system's extensions, and hidden entries are not looked at.
+fn game_change(system: &System, path: &Path, inside: &Path) -> Change {
+    if inside == Path::new(GAMELIST) {
+        return Change::Gamelist;
+    }
+    let names = || inside.iter().filter_map(|c| c.to_str());
+    if names().any(|name| name.starts_with('.')) {
+        return Change::None;
+    }
+    // A game, or a file inside a game's folder (`Game.ps3/…`).
+    if names().any(|name| system.accepts(name)) {
+        return Change::Games;
+    }
+    // A folder (games may be in it), or a path gone that may have been one.
+    if path.is_dir() || (!path.exists() && path.extension().is_none()) {
+        return Change::Games;
+    }
+    Change::None
+}
 
 fn watch(
     targets: &Targets,
@@ -631,7 +645,17 @@ mod tests {
         assert!(gamelist.gamelists_only());
         let rom = targets.classify(&event(paths.roms().join("nes/New.nes")));
         assert!(rom.soon && !rom.gamelists_only());
-        // A folder of a game called "images" is a game's.
+        // A game is a game wherever it is; a writer's hidden temporary file is nothing.
+        assert!(
+            targets
+                .classify(&event(paths.roms().join("nes/images/Cart.nes")))
+                .soon
+        );
+        assert_eq!(
+            targets.classify(&event(paths.roms().join("nes/.gamelist.xml.forma.tmp"))),
+            Scope::default()
+        );
+        // A folder may hold games.
         assert!(
             targets
                 .classify(&event(paths.roms().join("nes/images")))

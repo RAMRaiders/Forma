@@ -115,6 +115,20 @@ impl Mpv {
         )))
     }
 
+    /// Ends the mpv this Forma started, if any: whether there was one.
+    fn kill_child(&self) -> bool {
+        let child = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        child.is_some_and(|mut c| {
+            let _ = c.kill();
+            let _ = c.wait();
+            true
+        })
+    }
+
     #[cfg(unix)]
     fn connect(&self) -> std::io::Result<std::os::unix::net::UnixStream> {
         let stream = std::os::unix::net::UnixStream::connect(&self.socket)?;
@@ -160,14 +174,9 @@ impl Backend for Mpv {
     }
 
     fn restart(&self) {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut c) = child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        } else if let Ok(stream) = self.connect() {
+        if !self.kill_child() && self.connect().is_ok() {
             // One from an earlier run of Forma: asked to go, and given a second to.
-            use std::io::Write;
-            let _ = writeln!(&stream, r#"{{"command": ["quit"]}}"#);
+            let _ = self.send(json!(["quit"]));
             let deadline = Instant::now() + Duration::from_secs(1);
             while self.connect().is_ok() && Instant::now() < deadline {
                 std::thread::sleep(Duration::from_millis(50));
@@ -188,14 +197,6 @@ impl Backend for Mpv {
 
 impl Drop for Mpv {
     fn drop(&mut self) {
-        if let Some(mut child) = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.kill_child();
     }
 }

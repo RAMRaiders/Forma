@@ -80,7 +80,7 @@ pub fn set_tags(
     name: &str,
     tags: &[(&str, Tag)],
 ) -> Result<bool> {
-    let file = system_dir.join("gamelist.xml");
+    let file = system_dir.join(super::GAMELIST);
     let old = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -96,7 +96,7 @@ pub fn set_tags(
     if new == old && file.exists() {
         return Ok(false);
     }
-    let temp = system_dir.join(".gamelist.xml.forma.tmp");
+    let temp = system_dir.join(format!(".{}.forma.tmp", super::GAMELIST));
     std::fs::write(&temp, &new).map_err(|e| Error::io(&temp, e))?;
     std::fs::rename(&temp, &file).map_err(|e| Error::io(&file, e))?;
     Ok(true)
@@ -105,7 +105,7 @@ pub fn set_tags(
 /// Takes `rom`'s entries out of `system_dir/gamelist.xml`, leaving every other byte as it was.
 /// Returns whether the file changed.
 pub fn remove_game(system_dir: &Path, paths: &Paths, rom: &Path) -> Result<bool> {
-    let file = system_dir.join("gamelist.xml");
+    let file = system_dir.join(super::GAMELIST);
     let old = match std::fs::read_to_string(&file) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -129,7 +129,7 @@ pub fn remove_game(system_dir: &Path, paths: &Paths, rom: &Path) -> Result<bool>
     if new == old {
         return Ok(false);
     }
-    let temp = system_dir.join(".gamelist.xml.forma.tmp");
+    let temp = system_dir.join(format!(".{}.forma.tmp", super::GAMELIST));
     std::fs::write(&temp, &new).map_err(|e| Error::io(&temp, e))?;
     std::fs::rename(&temp, &file).map_err(|e| Error::io(&file, e))?;
     Ok(true)

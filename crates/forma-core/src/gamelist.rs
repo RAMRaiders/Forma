@@ -80,6 +80,9 @@ enum Kind {
     Media,
 }
 
+/// A system's gamelist, in its ROM folder.
+pub const GAMELIST: &str = "gamelist.xml";
+
 /// Parses one system's gamelist. `system_dir` is that system's ROM folder, which relative
 /// paths in the file are written against.
 pub fn parse_gamelist(xml: &str, file: &Path, system_dir: &Path, paths: &Paths) -> Gamelist {
@@ -219,7 +222,7 @@ mod tests {
     fn fixture(system: &str) -> (Gamelist, PathBuf) {
         let paths = fixture_paths();
         let dir = paths.roms().join(system);
-        let file = dir.join("gamelist.xml");
+        let file = dir.join(GAMELIST);
         let xml = std::fs::read_to_string(&file).unwrap();
         (parse_gamelist(&xml, &file, &dir, &paths), dir)
     }

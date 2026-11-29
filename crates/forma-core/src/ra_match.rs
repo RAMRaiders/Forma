@@ -5,8 +5,8 @@
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
-use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::path::PathBuf;
+use std::time::Duration;
 
 use romdex::batocera::Target;
 
@@ -60,22 +60,23 @@ pub use romdex::Progress;
 
 /// Files in `skip` (relative paths) are not read, unless known already: discs
 /// [`known_discs`] identified. Nor are new or changed files younger than `settle`, maybe still
-/// being copied in ([`STILL_WRITTEN`]); how many is the third value, for a pass again later.
+/// being copied in ([`STILL_WRITTEN`]); the third value says some were, for a pass again later.
 pub fn hash_system(
     target: &Target,
     cache: &mut HashCache,
     skip: &HashSet<String>,
     settle: Duration,
     on_read: &mut dyn FnMut(Progress<'_>),
-) -> Result<(Vec<romdex::Identified>, romdex::Report, usize)> {
-    let fresh = Cell::new(0);
+) -> Result<(Vec<romdex::Identified>, romdex::Report, bool)> {
+    let unsettled = Cell::new(false);
+    // Called only for files the cache does not know.
     let leave = |path: &str| {
-        if skip.contains(path) {
-            return true;
+        skip.contains(path) || {
+            let young =
+                !settle.is_zero() && crate::time::changed_within(&target.root.join(path), settle);
+            unsettled.set(unsettled.get() || young);
+            young
         }
-        let young = changed_within(&target.root.join(path), settle);
-        fresh.set(fresh.get() + usize::from(young));
-        young
     };
     let (found, report) = romdex::identify_with(
         std::slice::from_ref(target),
@@ -84,23 +85,12 @@ pub fn hash_system(
         &leave,
         on_read,
     )?;
-    Ok((found, report, fresh.get()))
+    Ok((found, report, unsettled.get()))
 }
 
 /// A file changed this recently may still be coming in (a copy over the network takes a
 /// minute a disc): read now, a whole disc would be read for a hash of half of it, then again.
 pub const STILL_WRITTEN: Duration = Duration::from_secs(30);
-
-fn changed_within(file: &Path, settle: Duration) -> bool {
-    !settle.is_zero()
-        && std::fs::metadata(file)
-            .and_then(|m| m.modified())
-            .is_ok_and(|at| {
-                SystemTime::now()
-                    .duration_since(at)
-                    .map_or(true, |age| age < settle)
-            })
-}
 
 /// The discs of `found` (a system's [`ra_first`] hashes) RetroAchievements knows: identified
 /// by their boot files already, so not read whole for the dump check, hours of reading a big
@@ -256,7 +246,7 @@ mod tests {
             .unwrap();
         let mut cache = romdex::cache::Cache::in_memory().unwrap();
         // Just copied: every file is younger than a minute.
-        let (found, _, fresh) = hash_system(
+        let (found, _, unsettled) = hash_system(
             &nes,
             &mut cache,
             &HashSet::new(),
@@ -264,9 +254,8 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert!(found.is_empty());
-        assert!(fresh > 0);
-        let (found, _, fresh) = hash_system(
+        assert!(found.is_empty() && unsettled);
+        let (found, _, unsettled) = hash_system(
             &nes,
             &mut cache,
             &HashSet::new(),
@@ -274,8 +263,7 @@ mod tests {
             &mut |_| {},
         )
         .unwrap();
-        assert_eq!((found.len() >= fresh, fresh), (true, 0));
-        assert!(!found.is_empty());
+        assert!(!found.is_empty() && !unsettled);
     }
 
     #[test]
