@@ -746,6 +746,42 @@ li.selected .badge {
   pointer-events: none;
 }
 
+.clock {
+  position: fixed;
+  bottom: calc(1.3em + var(--margin, 0vh));
+  left: calc(2.4em + var(--margin, 0vh));
+  display: flex;
+  align-items: baseline;
+  padding: 0.4em 0.75em 0.35em;
+  border: 1px solid rgb(34 228 255 / 55%);
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, rgb(8 13 24 / 88%), rgb(30 12 48 / 82%));
+  /* A neon edge, glowing out and in. Still: a glow that moved would redraw the page each
+     frame on a Pi. */
+  box-shadow:
+    0 0 0.7em rgb(34 228 255 / 35%),
+    inset 0 0 0.8em rgb(178 60 255 / 28%);
+  color: var(--fg);
+  font-family: var(--mono);
+  font-size: 0.72em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-shadow:
+    0 0 0.3em rgb(34 228 255 / 85%),
+    0 0 0.8em rgb(34 228 255 / 45%);
+  pointer-events: none;
+}
+
+.clock .colon {
+  margin: 0 0.05em;
+  color: var(--pink);
+  text-shadow:
+    0 0 0.3em rgb(255 46 136 / 90%),
+    0 0 0.8em rgb(255 46 136 / 50%);
+}
+
 .status:empty {
   display: none;
 }
@@ -1044,6 +1080,7 @@ kbd {
 .shell.saving .status,
 .shell.saving .song,
 .shell.saving .progress-cards,
+.shell.saving .clock,
 .shell.open .scrape-progress {
   visibility: hidden;
 }

@@ -37,6 +37,7 @@ import { emulatorScreen } from './ui/shader.js';
 import { IdentifyProgress } from './ui/identifyprogress.js';
 import { ScrapeProgress } from './ui/scrapeprogress.js';
 import { StatusView } from './ui/status.js';
+import { ClockView } from './ui/clock.js';
 import { storeScreen } from './ui/store.js';
 import { UnlocksView } from './ui/unlocks.js';
 import { collectionsScreen } from './ui/collections.js';
@@ -102,6 +103,7 @@ export class Shell {
   #songTimer: ReturnType<typeof setTimeout> | undefined;
   /** Controllers and the connection, in the top-right corner. */
   readonly #status = new StatusView();
+  readonly #clock = new ClockView();
   /** After a game: what it earned on RetroAchievements. */
   readonly #unlocks = new UnlocksView();
   /** Forma's magazine reader, over everything else. */
@@ -132,6 +134,7 @@ export class Shell {
   set playing(playing: boolean) {
     this.#playing = playing;
     this.#status.root.hidden = playing;
+    this.#clock.root.hidden = playing || this.#themeClock;
     // Back from a game: the wait starts afresh.
     if (!playing) this.#saver.poke();
   }
@@ -191,6 +194,7 @@ export class Shell {
       this.#user = user;
     });
     forma.events.on('status:changed', (status) => void this.showStatus(status));
+    void this.showClock();
     forma.status
       .get()
       .then((status) => this.showStatus(status))
@@ -214,6 +218,7 @@ export class Shell {
       this.#page.root,
       this.#hints,
       this.#status.root,
+      this.#clock.root,
       this.#song,
       // Background work, stacked in the bottom-left corner.
       el(
@@ -227,6 +232,18 @@ export class Shell {
       this.#saver.root,
       this.#toast
     );
+  }
+
+  /** The theme draws its own clock: Forma's stays hidden. */
+  #themeClock = false;
+
+  /** The corner's clock, unless the theme draws one. */
+  async showClock(): Promise<void> {
+    const info = this.#info ?? (await this.#loadInfo());
+    this.#themeClock = info?.theme.draws?.includes('clock') ?? false;
+    this.#clock.root.hidden = this.#playing || this.#themeClock;
+    if (this.#themeClock) this.#clock.stop();
+    else this.#clock.start();
   }
 
   /** The corner's controllers and connection, unless the theme draws them. */

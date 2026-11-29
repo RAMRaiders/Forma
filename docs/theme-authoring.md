@@ -36,20 +36,20 @@ node packages/create-forma-theme/bin/create-forma-theme.js ../my-theme --name "M
 }
 ```
 
-| Field         | Meaning                                                                 |
-| ------------- | ----------------------------------------------------------------------- |
-| `id`          | Unique, kebab-case. Also the folder name under the themes directory.    |
-| `author`      | Who made it. Optional; shown on the theme's page in Interface.          |
-| `description` | One or two sentences on what it is like. Optional; shown there too.     |
-| `entry`       | The HTML page Forma loads.                                              |
-| `sdk`         | Caret range of the SDK API the theme needs. A mismatch refuses to load. |
-| `permissions` | Privileged capabilities the theme uses, e.g. `system.power`.            |
-| `resolutions` | Resolutions the theme was designed for. Informational.                  |
-| `settings`    | The theme's own settings, shown in Forma's menu (see below).            |
-| `views`       | The only views the theme shows, by id, e.g. `["systems"]`. Absent, all. |
-| `draws`       | What the theme draws itself instead of Forma: `nowPlaying`, `status`.   |
-| `logo`        | An `.svg`, `.png` or `.webp` in the theme folder, e.g. `"logo.svg"`.    |
-| `scraper`     | What the scraper should fetch for the theme (see below).                |
+| Field         | Meaning                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `id`          | Unique, kebab-case. Also the folder name under the themes directory.                           |
+| `author`      | Who made it. Optional; shown on the theme's page in Interface.                                 |
+| `description` | One or two sentences on what it is like. Optional; shown there too.                            |
+| `entry`       | The HTML page Forma loads.                                                                     |
+| `sdk`         | Caret range of the SDK API the theme needs. A mismatch refuses to load.                        |
+| `permissions` | Privileged capabilities the theme uses, e.g. `system.power`.                                   |
+| `resolutions` | Resolutions the theme was designed for. Informational.                                         |
+| `settings`    | The theme's own settings, shown in Forma's menu (see below).                                   |
+| `views`       | The only views the theme shows, by id, e.g. `["systems"]`. Absent, all.                        |
+| `draws`       | What the theme draws itself instead of Forma: `nowPlaying`, `status`, `achievements`, `clock`. |
+| `logo`        | An `.svg`, `.png` or `.webp` in the theme folder, e.g. `"logo.svg"`.                           |
+| `scraper`     | What the scraper should fetch for the theme (see below).                                       |
 
 With a `logo`, Forma's menus and its start-up cover show it in place of the theme's name: in
 Interface's theme list, at the top of the Start menu and beside the version on the cover. Draw
