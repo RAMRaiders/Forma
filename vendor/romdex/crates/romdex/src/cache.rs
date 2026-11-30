@@ -1,5 +1,7 @@
 //! Hashes already computed, keyed by path, size and modification time: a re-scan reads only
-//! what changed. Safe to delete; it is rebuilt by hashing again.
+//! what changed. Kept, not rebuilt: hashing a collection of discs again is hours of reading on a
+//! Pi, so a change of format migrates what is there, and a store a newer romdex wrote is used
+//! as it is.
 
 use std::path::Path;
 
@@ -50,9 +52,12 @@ pub struct Entry {
     pub ra_console: Option<u32>,
 }
 
-/// Bump when what is cached changes meaning. A cache is only a shortcut, so an old one is
-/// dropped and rebuilt rather than migrated.
+/// Bump when what is kept changes meaning, with a step from the version before (as
+/// [`FROM_4`]): only what the change makes wrong is read again, never the whole store.
 const VERSION: i64 = 5;
+/// Before this, the store was a different table (no archives' inner files, no headers): those
+/// early formats alone are built anew.
+const FIRST_KEPT: i64 = 4;
 
 /// From version 4: only archives that were not identified (several files inside) are read
 /// again, as one named after a file it holds now is; the rest of the cache stands.
@@ -110,13 +115,17 @@ impl Cache {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version == 4 {
-            conn.execute_batch(FROM_4)?;
-            conn.pragma_update(None, "user_version", VERSION)?;
-        } else if version != VERSION {
+        if version < FIRST_KEPT {
             conn.execute_batch(SCHEMA)?;
             conn.pragma_update(None, "user_version", VERSION)?;
+        } else if version < VERSION {
+            if version == 4 {
+                conn.execute_batch(FROM_4)?;
+            }
+            conn.pragma_update(None, "user_version", VERSION)?;
         }
+        // Newer than this romdex (an update rolled back): used as it is, and kept for the
+        // newer one to come back to.
         conn.execute_batch(RA_SCHEMA)?;
         Ok(Self { conn })
     }
@@ -263,6 +272,34 @@ mod tests {
             ra: Some(format!("{tag}-ra")),
             ra_console: Some(7),
         }
+    }
+
+    #[test]
+    fn a_store_from_a_newer_romdex_is_kept_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("cache.db");
+        let stamp = Stamp {
+            size: 1,
+            mtime_ns: 1,
+        };
+        {
+            let cache = Cache::open(&file).unwrap();
+            cache.put(Path::new("/a"), stamp, &hashes("kept")).unwrap();
+            cache
+                .conn
+                .pragma_update(None, "user_version", VERSION + 1)
+                .unwrap();
+        }
+        let cache = Cache::open(&file).unwrap();
+        assert_eq!(
+            cache.get(Path::new("/a"), stamp).unwrap(),
+            Some(hashes("kept"))
+        );
+        let version: i64 = cache
+            .conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, VERSION + 1);
     }
 
     #[test]

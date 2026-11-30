@@ -121,11 +121,7 @@ pub fn scrape_game(
             continue;
         }
         if source.id() == "screenscraper" && hashes.is_none() {
-            hashes = Some(
-                (size > 0 && size <= HASH_LIMIT)
-                    .then(|| hash(&full))
-                    .flatten(),
-            );
+            hashes = Some(super::engine::hashes(paths, &full, size));
         }
         let asked: Vec<MediaKind> = want
             .iter()
@@ -318,9 +314,17 @@ pub(super) fn es_date(date: &str) -> String {
     )
 }
 
-pub(super) fn hash(file: &Path) -> Option<Hashes> {
-    let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
-    let (h, _) = romdex::hash::hash_reader(reader).ok()?;
+/// The file's hashes for a lookup: as identifying stored them when it has (any size), else
+/// read from the file when it is no bigger than [`HASH_LIMIT`].
+pub(super) fn hashes(paths: &Paths, file: &Path, size: u64) -> Option<Hashes> {
+    let h = match crate::ra_match::stored_hashes(paths, file) {
+        Some(stored) => stored,
+        None if size > 0 && size <= HASH_LIMIT => {
+            let reader = std::io::BufReader::new(std::fs::File::open(file).ok()?);
+            romdex::hash::hash_reader(reader).ok()?.0
+        }
+        None => return None,
+    };
     Some(Hashes {
         crc32: h.crc32,
         md5: h.md5,

@@ -585,6 +585,7 @@ pub async fn scraper_offers<R: Runtime>(
         let (game, system) = target(state, id)?;
         let picking = pick::gather(
             &*state.http,
+            &state.paths,
             &sources,
             &config,
             &credentials,
