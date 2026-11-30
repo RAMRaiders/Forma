@@ -313,28 +313,25 @@ function pickScreen(
   offers: ScraperOffers,
   { theme, mediaKinds, manuals }: ScraperSettings
 ): { build: () => Row[]; leave: Leave } {
-  // Picked by default: the first scraper's, only for a game scraped for the first time (a name
-  // alone is not a scrape). Any other stays as it is, gaps too, until the user says otherwise.
-  const firstTime =
-    !offers.media.some((s) => s.current) &&
-    !offers.text.some((s) => s.field !== 'name' && s.current !== null);
+  // Picked by default: the first scraper's answer for what the game lacks (a missing video, an
+  // empty description). What it has stays, until the user says otherwise.
   const text = new Map<string, string>();
   const media = new Map<string, number>();
   // Fields to empty on saving: what the game has now goes, and nothing takes its place.
   const cleared = new Set<string>();
   // Media to delete on saving, likewise.
   const removed = new Set<MediaKind>();
-  for (const s of firstTime ? offers.text : []) {
+  for (const s of offers.text) {
     const first = s.offers[0];
     if (s.current === null && first) text.set(s.field, first.value);
   }
-  for (const s of firstTime ? offers.media : []) {
+  for (const s of offers.media) {
     const use = themeUse(theme, s.kind);
     const replaced = offers.media.some((m) => m.kind === theme?.backups[s.kind]);
     const first = s.offers[0];
     // Manuals turned off in the profile: on offer, but only taken when chosen.
     const off = s.kind === 'manual' && !manuals;
-    if (first && !off && use !== 'unused' && !(use === 'backup' && replaced)) {
+    if (!s.current && first && !off && use !== 'unused' && !(use === 'backup' && replaced)) {
       media.set(s.kind, first.id);
     }
   }
