@@ -46,6 +46,7 @@ import type {
   NameStyle,
   ScraperSettings,
   ScraperStatus,
+  Task,
   ThemeCatalogue,
   ThemeInfo,
   Unsubscribe,
@@ -143,6 +144,7 @@ export class Forma {
   readonly magazines;
   readonly bios;
   readonly scraper;
+  readonly tasks;
   readonly addons;
   readonly network;
   readonly bluetooth;
@@ -467,6 +469,15 @@ export class Forma {
       /** Does what a row of its page asks: `input` is the text typed, or `-1`/`1` to adjust. */
       action: (id: string, action: string, input?: string | number) =>
         invoke<AddonActionResult>('addons_action', { id, action, input: input ?? null })
+    };
+
+    /**
+     * Forma's heavy background work (a scrape of systems, game files identified), one at a
+     * time; `tasks:changed` follows it. Since 1.48.0.
+     */
+    this.tasks = {
+      /** What is going on or waiting, in the order it came. */
+      list: () => invoke<Task[]>('tasks_list')
     };
 
     /**

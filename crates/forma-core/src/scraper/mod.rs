@@ -29,6 +29,11 @@ pub fn text_date(text: &str) -> Option<String> {
 }
 pub use sources::builtin;
 
+/// Whether an older Forma built LaunchBox's data: [`upgrade_launchbox`] would build it again.
+pub fn launchbox_outdated(paths: &crate::paths::Paths) -> bool {
+    sources::launchbox::outdated(&paths.cache_dir().join("launchbox.db"))
+}
+
 /// Builds LaunchBox's data again when an older Forma built it; `Ok(true)` when it did.
 pub fn upgrade_launchbox(
     http: &dyn crate::net::Http,

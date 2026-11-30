@@ -27,6 +27,7 @@ use crate::commands::{
 use crate::permissions;
 use crate::shell::Caller;
 use crate::state::AppState;
+use crate::tasks::{TaskKind, Turn};
 
 /// After each game of a run, and when it ends: a [`RunStatus`].
 pub const EVENT_SCRAPER_PROGRESS: &str = "scraper:progress";
@@ -832,11 +833,26 @@ pub fn upgrade_launchbox<R: Runtime>(app: AppHandle<R>) {
         while state.playing.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_secs(5));
         }
-        match scraper::upgrade_launchbox(&*state.http, &state.paths) {
-            Ok(true) => eprintln!("forma: LaunchBox's data built again, with alternate names"),
-            Ok(false) => {}
-            Err(e) => eprintln!("forma: LaunchBox's data not built again: {e}"),
+        if !scraper::launchbox_outdated(&state.paths) {
+            return;
         }
+        let task = state
+            .tasks
+            .add(TaskKind::Launchbox, "Updating LaunchBox's data");
+        let turn = state.tasks.turn(task);
+        let said = match scraper::upgrade_launchbox(&*state.http, &state.paths) {
+            Ok(true) => {
+                eprintln!("forma: LaunchBox's data built again, with alternate names");
+                Some("Alternate names ready".to_owned())
+            }
+            Ok(false) => None,
+            Err(e) => {
+                eprintln!("forma: LaunchBox's data not built again: {e}");
+                Some("Could not be updated: see the log".to_owned())
+            }
+        };
+        drop(turn);
+        state.tasks.end(task, said);
     });
 }
 
@@ -859,7 +875,25 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
     let mut out_of_service = HashSet::new();
     // Systems whose gamelists the run wrote, brought in line at its end, and their games.
     let mut written: BTreeMap<String, (forma_core::systems::System, Vec<i64>)> = BTreeMap::new();
+    // A run over systems is one of the background tasks, taking turns with the others; one
+    // game's own scrape has its page, and is over in moments.
+    let task = {
+        let status = state.scraper.status();
+        (!status.single).then(|| {
+            state.tasks.add(
+                TaskKind::Scrape,
+                format!("Scraping {}", status.scope.as_deref().unwrap_or_default()).trim_end(),
+            )
+        })
+    };
+    let mut turn: Option<Turn<'_>> = None;
     for id in ids {
+        if let Some(task) = task {
+            match turn.as_mut() {
+                Some(turn) => turn.share(),
+                None => turn = state.tasks.turn_unless(task, &state.scraper.stop),
+            }
+        }
         if state.scraper.stop.load(Ordering::SeqCst) {
             state.scraper.status().stopped = true;
             break;
@@ -877,6 +911,13 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
             let mut status = state.scraper.status();
             status.current = Some(game.name.clone());
             emit(&status);
+            if let Some(task) = task {
+                state.tasks.update(task, |t| {
+                    t.done = status.done;
+                    t.total = status.total;
+                    t.current = Some(game.name.clone());
+                });
+            }
         }
         written
             .entry(system.name.clone())
@@ -937,10 +978,37 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
         crate::boot::refresh_now(app, name);
         note_launchbox(&state, system, ids);
     }
+    drop(turn);
     let mut status = state.scraper.status();
     status.running = false;
     status.current = None;
     emit(&status);
+    if let Some(task) = task {
+        state.tasks.update(task, |t| {
+            t.done = status.done;
+            if status.stopped {
+                t.title = "Scraping stopped".to_owned();
+            } else {
+                t.title = "Scraping done".to_owned();
+            }
+        });
+        state.tasks.end(task, Some(summary(&status)));
+    }
+}
+
+/// What a run did, in a line: `12 found · 3 not found · 1736 skipped, scraped before`.
+fn summary(status: &RunStatus) -> String {
+    let mut parts = vec![
+        format!("{} found", status.found),
+        format!("{} not found", status.not_found),
+    ];
+    if status.skipped > 0 {
+        parts.push(format!("{} had everything", status.skipped));
+    }
+    if status.scraped_before > 0 {
+        parts.push(format!("{} skipped, scraped before", status.scraped_before));
+    }
+    parts.join(" · ")
 }
 
 /// Keeps a problem once, the latest ones only.
