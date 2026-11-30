@@ -37,6 +37,26 @@ pub fn open_cache(paths: &Paths) -> Result<HashCache> {
     Ok(HashCache::open(&file)?)
 }
 
+/// The hashes identifying stored for `file`, while it is unchanged (same size and time), and
+/// only those of the file itself: an archive's or a disc image's are of what it holds. Read
+/// from the store, never by reading the file.
+pub fn stored_hashes(paths: &Paths, file: &std::path::Path) -> Option<romdex::hash::Hashes> {
+    static STORE: std::sync::Mutex<Option<(PathBuf, HashCache)>> = std::sync::Mutex::new(None);
+    let at = cache_file(paths);
+    if !at.exists() {
+        return None;
+    }
+    let stamp = romdex::cache::Stamp::of(file).ok()?;
+    let mut store = STORE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if store.as_ref().is_none_or(|(open, _)| *open != at) {
+        *store = Some((at.clone(), HashCache::open(&at).ok()?));
+    }
+    let entry = store.as_ref()?.1.get(file, stamp).ok()??;
+    entry.inner.is_none().then_some(entry.hashes)
+}
+
 /// The systems to hash: those RetroAchievements supports, and those a No-Intro or Redump DAT
 /// covers (#115), as romdex reads them from Batocera's systems. CHD disc images included:
 /// romdex reads them for rcheevos, and hashes their largest data track, the one the DATs list.
@@ -241,6 +261,48 @@ mod tests {
     use super::*;
     use crate::net::fake::FakeHttp;
     use crate::test_support::fixture_copy;
+
+    #[test]
+    fn stored_hashes_are_the_files_own_while_it_is_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            userdata: dir.path().to_path_buf(),
+            systems_cfg: dir.path().join("es_systems.cfg"),
+        };
+        let rom = dir.path().join("Game (USA).nes");
+        let disc = dir.path().join("Disc (USA).chd");
+        std::fs::write(&rom, b"rom").unwrap();
+        std::fs::write(&disc, b"disc").unwrap();
+        // Nothing stored yet: nothing, and the file is not read for it.
+        assert_eq!(stored_hashes(&paths, &rom), None);
+
+        let entry = |inner: Option<&str>| romdex::cache::Entry {
+            hashes: romdex::hash::Hashes {
+                crc32: "c".into(),
+                md5: "m".into(),
+                sha1: "s".into(),
+                headerless: None,
+            },
+            inner: inner.map(str::to_owned),
+            size: 3,
+            ra: None,
+            ra_console: None,
+        };
+        let store = open_cache(&paths).unwrap();
+        for (file, inner) in [(&rom, None), (&disc, Some("Track 03"))] {
+            let stamp = romdex::cache::Stamp::of(file).unwrap();
+            store.put(file, stamp, &entry(inner)).unwrap();
+        }
+        assert_eq!(
+            stored_hashes(&paths, &rom).map(|h| h.sha1),
+            Some("s".into())
+        );
+        // A disc image's are of its track, not of the file a lookup sends.
+        assert_eq!(stored_hashes(&paths, &disc), None);
+        // Changed since: read again.
+        std::fs::write(&rom, b"changed rom").unwrap();
+        assert_eq!(stored_hashes(&paths, &rom), None);
+    }
 
     #[test]
     fn files_still_being_copied_in_are_left_for_later() {

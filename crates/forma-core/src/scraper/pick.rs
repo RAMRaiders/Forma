@@ -10,7 +10,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use super::engine::{HASH_LIMIT, es_date, has_media, hash, save};
+use super::engine::{es_date, has_media, hashes as hashes_of, save};
 use super::{Config, Credentials, Found, LookupError, MediaKind, Metadata, Query, Source};
 use crate::error::Result;
 use crate::gamelist::{Tag, set_tags};
@@ -160,6 +160,7 @@ fn game_text(game: &Game, stem: &str, field: &str) -> Option<String> {
 /// however many have answered already, for the sections `config` wants.
 pub fn gather(
     http: &dyn Http,
+    paths: &Paths,
     sources: &[Box<dyn Source>],
     config: &Config,
     credentials: &BTreeMap<String, Credentials>,
@@ -199,11 +200,7 @@ pub fn gather(
             continue;
         }
         if source.id() == "screenscraper" && hashes.is_none() {
-            hashes = Some(
-                (size > 0 && size <= HASH_LIMIT)
-                    .then(|| hash(&full))
-                    .flatten(),
-            );
+            hashes = Some(hashes_of(paths, &full, size));
         }
         let query = Query {
             system: &system.name,

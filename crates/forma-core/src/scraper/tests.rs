@@ -653,7 +653,15 @@ fn offers_come_from_every_source_section_by_section_and_keep_addresses_private()
     ];
     let config = config(&["one", "two"], &[MediaKind::Thumbnail]);
     let http = Serve::new(&[("https://two.test/box.png", PNG)]);
-    let picking = pick::gather(&http, &sources, &config, &BTreeMap::new(), &rom, &system);
+    let picking = pick::gather(
+        &http,
+        &paths(dir.path()),
+        &sources,
+        &config,
+        &BTreeMap::new(),
+        &rom,
+        &system,
+    );
 
     let description = picking
         .offers
