@@ -97,10 +97,11 @@ impl Picking {
     /// cannot be fetched.
     pub fn preview(&self, http: &dyn Http, id: usize) -> Option<String> {
         let (kind, url) = self.offer(id)?;
-        if matches!(kind, MediaKind::Video | MediaKind::Manual) {
-            return None;
+        match kind {
+            MediaKind::Manual => None,
+            MediaKind::Video => preview(&video_frame(&http.download(url, kind.limit()).ok()?)?),
+            _ => preview(&http.download(url, kind.limit()).ok()?),
         }
-        preview(&http.download(url, kind.limit()).ok()?)
     }
 }
 
@@ -327,6 +328,39 @@ fn extension(url: &str) -> Option<String> {
         .then(|| ext.to_ascii_lowercase())
 }
 
+/// A picture from a video a few seconds in (its start is often black), or its first, by ffmpeg
+/// (Batocera has it). `None` without ffmpeg or when the video cannot be read.
+fn video_frame(video: &[u8]) -> Option<Vec<u8>> {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // A file, not a pipe: an MP4 can keep its index at the end, out of a pipe's reach.
+    let file = std::env::temp_dir().join(format!("forma-preview-{}-{n}.video", std::process::id()));
+    std::fs::write(&file, video).ok()?;
+    let grab = |at: &str| {
+        std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-ss", at, "-i"])
+            .arg(&file)
+            .args([
+                "-frames:v",
+                "1",
+                "-f",
+                "image2pipe",
+                "-c:v",
+                "png",
+                "pipe:1",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success() && !o.stdout.is_empty())
+            .map(|o| o.stdout)
+    };
+    let frame = grab("3").or_else(|| grab("0"));
+    let _ = std::fs::remove_file(&file);
+    frame
+}
+
 /// `bytes` as a small JPEG in a `data:` URL, if they are a picture.
 fn preview(bytes: &[u8]) -> Option<String> {
     let picture = image::load_from_memory(bytes).ok()?;
@@ -551,6 +585,24 @@ pub fn edit(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_not_a_video_gives_no_picture_and_leaves_no_file() {
+        let left = || {
+            std::fs::read_dir(std::env::temp_dir()).map_or(0, |d| {
+                d.flatten()
+                    .filter(|e| {
+                        e.file_name()
+                            .to_string_lossy()
+                            .starts_with("forma-preview-")
+                    })
+                    .count()
+            })
+        };
+        let before = left();
+        assert_eq!(video_frame(b"not a video"), None);
+        assert_eq!(left(), before);
+    }
 
     #[test]
     fn dates_and_ratings_are_checked() {

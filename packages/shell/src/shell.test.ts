@@ -657,12 +657,11 @@ describe('Forma’s shell', () => {
     await press('confirm');
     await vi.waitFor(() => expect(rows()).toContain('Description'));
     expect(text('.page h2')).toEqual(['Scrape Sonic']);
-    // It has been scraped before: nothing changes, gaps included, until chosen.
+    // It has been scraped before: what it has stays; what it lacks takes the first answer.
     // Only what would be written; its source is apart, in a badge.
     const badges = () => text('.page > .panel li[role=option] .badge');
-    expect(at('Description')).toBe('');
-    expect(badges()).toEqual(['Stays empty', 'Keep current']);
-    expect(at('Save')).toBe('0 changes');
+    expect(badges()).toEqual(['From ScreenScraper · English', 'Keep current']);
+    expect(at('Save')).toBe('1 change');
 
     // Another scraper's text.
     await press('confirm');

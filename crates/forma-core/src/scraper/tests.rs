@@ -307,7 +307,8 @@ fn fills_only_what_is_missing_and_stops_asking_once_done() {
         &mut HashSet::new(),
     )
     .unwrap();
-    assert!(out.skipped);
+    // Said apart from a game that had everything: what it lacks was never looked at.
+    assert!(out.scraped_before && !out.skipped);
     assert!(http.asked.lock().unwrap().is_empty());
     cfg.skip_scraped = false;
 

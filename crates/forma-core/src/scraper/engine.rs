@@ -24,6 +24,8 @@ pub(super) const HASH_LIMIT: u64 = 256 << 20;
 pub struct Outcome {
     /// Nothing was wanted: it had everything asked for.
     pub skipped: bool,
+    /// Passed by as scraped before (the run skips those), what it lacks unasked.
+    pub scraped_before: bool,
     /// The sources that gave something, in order.
     pub sources: Vec<String>,
     /// The media saved.
@@ -65,7 +67,7 @@ pub fn scrape_game(
         .unwrap_or_default();
     let mut outcome = Outcome::default();
     if config.skip_scraped && scraped(game) {
-        outcome.skipped = true;
+        outcome.scraped_before = true;
         return Ok(outcome);
     }
 
