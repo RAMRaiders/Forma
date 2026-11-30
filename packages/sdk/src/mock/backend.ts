@@ -501,6 +501,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
     found: 0,
     notFound: 0,
     skipped: 0,
+    scrapedBefore: 0,
     current: null,
     problems: [],
     stopped: false
@@ -1225,6 +1226,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
         found: 0,
         notFound: 0,
         skipped: 0,
+        scrapedBefore: 0,
         current: null,
         problems: [],
         stopped: false

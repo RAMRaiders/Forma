@@ -27,6 +27,7 @@ function sourceDetail(s: ScraperSource): string {
 function summary(s: ScraperStatus): string {
   const parts = [`${s.found} found`, `${s.notFound} not found`];
   if (s.skipped > 0) parts.push(`${s.skipped} had everything`);
+  if (s.scrapedBefore) parts.push(`${s.scrapedBefore} skipped, scraped before`);
   if (s.stopped) parts.push(`stopped at ${s.done} of ${s.total}`);
   return parts.join(' · ');
 }

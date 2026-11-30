@@ -145,6 +145,8 @@ pub struct RunStatus {
     pub not_found: usize,
     /// Games that already had everything asked for.
     pub skipped: usize,
+    /// Games passed by as scraped before (the run skips those), whatever they lack.
+    pub scraped_before: usize,
     /// The game being scraped now.
     pub current: Option<String>,
     /// The latest problems: a source refusing, a file not written.
@@ -899,6 +901,7 @@ fn run<R: Runtime>(app: &AppHandle<R>, ids: &[i64]) {
         let mut status = state.scraper.status();
         status.done += 1;
         match outcome {
+            Ok(o) if o.scraped_before => status.scraped_before += 1,
             Ok(o) if o.skipped => status.skipped += 1,
             Ok(o) => {
                 if o.found() {

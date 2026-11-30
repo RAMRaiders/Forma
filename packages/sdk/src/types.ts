@@ -569,6 +569,8 @@ export interface ScraperStatus {
   notFound: number;
   /** Games that already had everything asked for. */
   skipped: number;
+  /** Games passed by as scraped before (the run skips those), whatever they lack. Since 1.47.0. */
+  scrapedBefore: number;
   current: string | null;
   /** The latest problems, e.g. a source refusing its credentials. */
   problems: string[];
