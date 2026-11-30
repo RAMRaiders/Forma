@@ -72,6 +72,7 @@ impl Harness {
             batocera: BatoceraSettings::new(Box::new(SystemShell), &paths.batocera_conf()),
             store: forma_core::store::Store::default(),
             scraper: crate::scraper::Scraping::new(Arc::new(FixtureHttp), Arc::new(FakeShell)),
+            tasks: Default::default(),
             system_settings: SystemSettings::new(Box::new(SystemShell), &paths.batocera_conf()),
             options: Options::new(
                 Box::new(SystemShell),

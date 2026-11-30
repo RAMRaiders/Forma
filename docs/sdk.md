@@ -402,8 +402,15 @@ names: `library.mediaUrl` gives new URLs for it from then on, so draw that game 
 `library:identifying` (since 1.41.0) comes while Forma reads new or changed game files to
 identify them, one system at a time: `{ running, system, done, total, current }`, a few times a
 second, then once with `running: false` when the pass ends (`done` and `total` then count the
-whole pass). Files Forma already knows are not read and not counted. Forma's shell shows it in
-the bottom-left corner.
+whole pass). Files Forma already knows are not read and not counted.
+
+`tasks:changed` (since 1.48.0) carries Forma's heavy background work, one `Task` each: a scrape
+of systems, game files being identified, LaunchBox's data built again. Forma runs them one at a
+time, taking turns a step each (a game, a file), so they never read the card and the network at
+once; one waiting for its turn has `running: false`. A task that ends comes once more with
+`ended` set (what it did, in a line; `''` when nothing was worth a word), then leaves the list.
+`forma.tasks.list()` gives the list at any time. Forma's shell shows a card per task at the top
+of the screen, over its menu too.
 
 `scraper:progress` carries the status after each game and at the end. `MediaKind` now lists
 every kind ES knows (`thumbnail`, `image`, `titleshot`, `marquee`, `wheel`, `boxback`,

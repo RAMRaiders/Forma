@@ -340,8 +340,13 @@ fn schema(file: &Path) -> i64 {
 /// Builds LaunchBox's data again when an older Forma built what is there: it answers on, but
 /// lacks what this one reads. `Ok(true)` when it did. Nothing is fetched when there is no data:
 /// the first lookup does it.
+/// Whether an older Forma built the data at `file`: [`upgrade`] would build it again.
+pub(in crate::scraper) fn outdated(file: &Path) -> bool {
+    file.exists() && schema(file) < SCHEMA
+}
+
 pub(in crate::scraper) fn upgrade(http: &dyn Http, file: &Path) -> Result<bool, String> {
-    if !file.exists() || schema(file) >= SCHEMA {
+    if !outdated(file) {
         return Ok(false);
     }
     let _one = BUILDING.lock().unwrap_or_else(PoisonError::into_inner);

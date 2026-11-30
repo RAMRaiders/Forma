@@ -115,6 +115,8 @@ pub struct AppState {
     pub store: Store,
     /// The scraper's sources and its run.
     pub scraper: crate::scraper::Scraping,
+    /// The heavy background work, one at a time, as the top of the screen shows it.
+    pub tasks: crate::tasks::Tasks,
     /// The music player (mpv in the background).
     pub music: Player,
     /// Resized artwork, made in the background.

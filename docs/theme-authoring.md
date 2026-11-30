@@ -203,6 +203,15 @@ Forma shows the time, 24-hour `HH:MM`, bottom left, plain and small: dress and p
 glow that moves redraws the page every frame on a Pi). Or draw it yourself with
 `"draws": ["clock"]`.
 
+### Background tasks
+
+Forma's heavy background work (a scrape of systems, game files being identified, LaunchBox's
+data built again) shows at the top centre, a card each: what it does, how far, what it is on,
+over a bar, or `Waiting` while another has its turn. Dress them through
+`forma-shell::part(scrape-progress)`, `::part(identify-progress)` and
+`::part(launchbox-progress)`; the list is `tasks:changed` and `forma.tasks.list()` for a theme
+that wants to show it its own way.
+
 ### What a game just earned
 
 RetroArch shows its own pop-up for each achievement while the game runs. Afterwards, Forma

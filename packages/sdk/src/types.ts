@@ -599,6 +599,30 @@ export interface IdentifyStatus {
 }
 
 /**
+ * Heavy work Forma does in the background, one at a time (`tasks:changed`, `tasks.list()`):
+ * a scrape of systems, game files being identified, LaunchBox's data built again. Forma's shell
+ * shows each at the top. Since 1.48.0.
+ */
+export interface Task {
+  id: number;
+  kind: 'scrape' | 'identify' | 'launchbox';
+  /** What it does, e.g. `Scraping PlayStation`. */
+  title: string;
+  /** Working now; `false` while it waits for its turn. */
+  running: boolean;
+  /** How far, of how many (`0` of `0`: no count). */
+  done: number;
+  total: number;
+  /** What it is on: a game, a file. */
+  current: string | null;
+  /**
+   * Set when it ended (it then leaves the list): what it did, in a line. `''`: nothing worth a
+   * word.
+   */
+  ended: string | null;
+}
+
+/**
  * A magazine in `/userdata/magazines`: a CBZ/ZIP, CBR/RAR, CB7/7Z, CBT/TAR or PDF file, or a
  * folder of page images. Folders below group them.
  */
@@ -761,6 +785,8 @@ export interface EventMap {
   'scraper:progress': ScraperStatus;
   /** While new or changed game files are read to identify them, and when done. Since 1.41.0. */
   'library:identifying': IdentifyStatus;
+  /** The background tasks, whenever one is added, moves on or ends. Since 1.48.0. */
+  'tasks:changed': Task[];
   /** A setting changed in Forma's menu: one of the theme's own, or Forma's (`display.margins`). */
   'settings:changed': SettingsChanged;
   'music:changed': MusicStatus;

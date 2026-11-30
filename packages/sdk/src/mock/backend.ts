@@ -21,6 +21,7 @@ import type {
   ScraperSettings,
   ScraperSource,
   ScraperStatus,
+  Task,
   Browse,
   Collection,
   RaSession,
@@ -492,6 +493,10 @@ export function mockBackend(options: MockOptions = {}): Backend {
     "Disney's"
   ];
   const scraperCredentials = new Map<string, Map<string, string>>();
+  // The background tasks: a scrape of systems is one, as in Forma.
+  let tasks: Task[] = [];
+  let nextTask = 0;
+  const tellTasks = (list: Task[] = tasks) => emit('tasks:changed', structuredClone(list));
   let scraperStatus: ScraperStatus = {
     running: false,
     scope: null,
@@ -1232,6 +1237,23 @@ export function mockBackend(options: MockOptions = {}): Backend {
         stopped: false
       };
       const started = structuredClone(scraperStatus);
+      const task: Task | null =
+        sc.kind === 'game'
+          ? null
+          : {
+              id: ++nextTask,
+              kind: 'scrape',
+              title: `Scraping ${label}`,
+              running: true,
+              done: 0,
+              total: list.length,
+              current: null,
+              ended: null
+            };
+      if (task) {
+        tasks = [...tasks, task];
+        tellTasks();
+      }
       const step = (i: number) => {
         if (scraperStop || i >= list.length) {
           scraperStatus = {
@@ -1241,10 +1263,27 @@ export function mockBackend(options: MockOptions = {}): Backend {
             stopped: scraperStop
           };
           emit('scraper:progress', structuredClone(scraperStatus));
+          if (task) {
+            const s = scraperStatus;
+            const ended: Task = {
+              ...task,
+              title: scraperStop ? 'Scraping stopped' : 'Scraping done',
+              running: false,
+              done: s.done,
+              current: null,
+              ended: `${s.found} found · ${s.notFound} not found`
+            };
+            tasks = tasks.filter((t) => t.id !== task.id);
+            tellTasks([...tasks, ended]);
+          }
           return;
         }
         scraperStatus = { ...scraperStatus, current: list[i]!.name };
         emit('scraper:progress', structuredClone(scraperStatus));
+        if (task) {
+          Object.assign(task, { done: i, current: list[i]!.name });
+          tellTasks();
+        }
         setTimeout(() => {
           // Every third game is not found, to show both.
           const found = i % 3 !== 2;
@@ -1261,6 +1300,7 @@ export function mockBackend(options: MockOptions = {}): Backend {
       return started;
     },
     scraper_status: () => structuredClone(scraperStatus),
+    tasks_list: () => structuredClone(tasks),
     scraper_stop: () => {
       scraperAllowed();
       scraperStop = true;

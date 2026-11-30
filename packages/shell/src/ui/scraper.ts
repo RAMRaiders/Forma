@@ -3,8 +3,7 @@ import type {
   MediaKind,
   NameStyle,
   ScraperSettings,
-  ScraperSource,
-  ScraperStatus
+  ScraperSource
 } from '@ramraiders/forma-sdk';
 import type { Page, Row } from './page.js';
 
@@ -21,15 +20,6 @@ function sourceDetail(s: ScraperSource): string {
   if (!s.enabled) return 'Off';
   if (!s.ready) return 'On · needs setting up: A';
   return s.needs.length > 0 ? 'On · set up' : 'On · nothing to set up';
-}
-
-/** What a run did, in a line. */
-function summary(s: ScraperStatus): string {
-  const parts = [`${s.found} found`, `${s.notFound} not found`];
-  if (s.skipped > 0) parts.push(`${s.skipped} had everything`);
-  if (s.scrapedBefore) parts.push(`${s.scrapedBefore} skipped, scraped before`);
-  if (s.stopped) parts.push(`stopped at ${s.done} of ${s.total}`);
-  return parts.join(' · ');
 }
 
 /** Sources in order, `id` moved by `step`. */
@@ -56,23 +46,21 @@ export function mediaScreen(forma: Forma, page: Page): () => Promise<Row[]> {
       forma.scraper.status()
     ]);
     const rows: Row[] = [];
-    if (status.running) {
-      rows.push(
-        {
-          heading: 'Scraping',
-          label: `${status.scope ?? ''}: ${status.done} of ${status.total}`,
-          detail: status.current ? `Now ${status.current} · ${summary(status)}` : summary(status)
-        },
-        {
-          label: 'Stop',
-          detail: 'After the game it is on',
-          run: () => page.run('Stopping…', () => forma.scraper.stop())
-        }
-      );
-    } else if (status.scope) {
-      rows.push({ heading: 'Last run', label: status.scope, detail: summary(status) });
+    // How far a run is shows at the top of the screen, as every background task does; here,
+    // only the way to stop it, and what went wrong (a source refusing its account).
+    if (status.running && !status.single) {
+      rows.push({
+        heading: 'Scraping',
+        label: 'Stop scraping',
+        detail: 'After the game it is on',
+        run: () => page.run('Stopping…', () => forma.scraper.stop())
+      });
     }
-    for (const problem of status.problems.slice(-3)) rows.push({ label: problem });
+    status.problems
+      .slice(-3)
+      .forEach((problem, i) =>
+        rows.push({ ...(i === 0 ? { heading: 'Problems' } : {}), label: problem })
+      );
     const on = settings.sources.filter((s) => s.enabled);
     const unready = on.filter((s) => !s.ready).length;
     rows.push(
@@ -89,7 +77,9 @@ export function mediaScreen(forma: Forma, page: Page): () => Promise<Row[]> {
       },
       {
         label: 'Scrape',
-        detail: status.running ? 'Scraping now: see above' : 'Choose the systems, then start',
+        detail: status.running
+          ? 'Scraping now: see the top of the screen'
+          : 'Choose the systems, then start',
         run: status.running
           ? undefined
           : () =>
