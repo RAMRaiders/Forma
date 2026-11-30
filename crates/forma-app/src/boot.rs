@@ -76,6 +76,7 @@ pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         bluetooth: forma_core::bluetooth::Bluetooth::new(Box::new(SystemShell), &paths),
         batocera: BatoceraSettings::new(Box::new(SystemShell), &paths.batocera_conf()),
         store: forma_core::store::Store::default(),
+        tasks: Default::default(),
         scraper: crate::scraper::Scraping::new(
             std::sync::Arc::new(forma_core::net::UreqHttp::default()),
             std::sync::Arc::new(forma_core::host::SystemShell),
@@ -160,6 +161,10 @@ pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     crate::music::start(app.handle().clone());
     crate::status::start(app.handle().clone());
+    let tasks = app.handle().clone();
+    state.tasks.on_change(move |list| {
+        let _ = tasks.emit(crate::tasks::EVENT_TASKS, list);
+    });
     crate::ra_match::start(app.handle().clone());
     crate::scraper::upgrade_launchbox(app.handle().clone());
 

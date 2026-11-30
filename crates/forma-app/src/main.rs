@@ -23,6 +23,7 @@ mod state;
 mod status;
 mod store;
 mod system_settings;
+mod tasks;
 mod updates;
 mod users;
 
@@ -74,6 +75,7 @@ fn handlers<R: Runtime>() -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static 
         scraper::scraper_set_credential,
         scraper::scraper_start,
         scraper::scraper_status,
+        tasks::tasks_list,
         scraper::scraper_stop,
         scraper::scraper_offers,
         scraper::scraper_preview,

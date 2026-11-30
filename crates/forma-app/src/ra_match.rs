@@ -18,6 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use crate::api::ApiResult;
 use crate::commands::{EVENT_LIBRARY_CHANGED, LibraryChanged, off_thread};
 use crate::state::AppState;
+use crate::tasks::TaskKind;
 
 enum Work {
     /// Hash these systems (all, when empty), then match.
@@ -168,6 +169,15 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         let mut read = 0;
         // Whether the shell was told of files being read: it is told when they are done too.
         let mut told_any = false;
+        // One of the background tasks: shown once there are files to read, taking a turn a
+        // system at a time and letting a waiting one (a scrape) have a step between files.
+        let task = state
+            .tasks
+            .add_quiet(TaskKind::Identify, "Identifying games");
+        let names: HashMap<String, String> = lib
+            .systems()
+            .map(|all| all.into_iter().map(|s| (s.name, s.fullname)).collect())
+            .unwrap_or_default();
         if hash {
             // First the discs' achievements alone, a few MB of each: matched in minutes, before
             // hours of reading every disc whole.
@@ -181,23 +191,17 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                     continue;
                 }
                 let mut told = Instant::now();
+                let mut turn = state.tasks.turn(task);
                 let mut on_read = |p: ra_match::Progress<'_>| {
                     while state.playing.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_secs(2));
                     }
+                    turn.share();
                     quick += 1;
                     if p.done == 0 || told.elapsed() >= TELL_EVERY {
                         told = Instant::now();
                         told_any = true;
-                        identifying(
-                            app,
-                            Pass::Achievements,
-                            true,
-                            p.system,
-                            p.done,
-                            p.total,
-                            Some(p.path),
-                        );
+                        tell(app, state, task, &names, Pass::Achievements, &p);
                     }
                 };
                 match ra_match::ra_first(&target, &mut cache, &mut on_read) {
@@ -232,24 +236,18 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 let mut told = Instant::now();
+                let mut turn = state.tasks.turn(task);
                 let mut on_read = |p: ra_match::Progress<'_>| {
                     // Between files too: a system of discs is hours of reading.
                     while state.playing.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_secs(2));
                     }
+                    turn.share();
                     // The first of a system at once, then a few a second: not one per file.
                     if p.done == 0 || told.elapsed() >= TELL_EVERY {
                         told = Instant::now();
                         told_any = true;
-                        identifying(
-                            app,
-                            Pass::Whole,
-                            true,
-                            p.system,
-                            p.done,
-                            p.total,
-                            Some(p.path),
-                        );
+                        tell(app, state, task, &names, Pass::Whole, &p);
                     }
                 };
                 let skip = known.remove(&target.system).unwrap_or_default();
@@ -293,6 +291,14 @@ fn run<R: Runtime>(app: &AppHandle<R>, state: &AppState, rx: &Receiver<Work>) {
         if read > 0 || told_any {
             identifying(app, Pass::Whole, false, "", read, read, None);
         }
+        state
+            .tasks
+            .update(task, |t| t.title = "Games identified".to_owned());
+        let files = if read == 1 { "file" } else { "files" };
+        state.tasks.end(
+            task,
+            (read > 0).then(|| format!("{read} new and changed {files} read")),
+        );
         match_now(state, &mut lib);
         progress_now(state, &mut lib, &mut progress, &unlocked);
         RUNNING.store(false, Ordering::SeqCst);
@@ -390,6 +396,29 @@ struct Identifying<'a> {
     total: usize,
     /// The file being read, relative to the system's folder.
     current: Option<&'a str>,
+}
+
+/// A file being read, as the shell's event says it and as its task shows it.
+fn tell<R: Runtime>(
+    app: &AppHandle<R>,
+    state: &AppState,
+    task: u64,
+    names: &HashMap<String, String>,
+    pass: Pass,
+    p: &ra_match::Progress<'_>,
+) {
+    identifying(app, pass, true, p.system, p.done, p.total, Some(p.path));
+    let name = names.get(p.system).map_or(p.system, String::as_str);
+    state.tasks.update(task, |t| {
+        t.title = match pass {
+            Pass::Achievements => format!("Finding achievements: {name}"),
+            Pass::Whole => format!("Identifying {name}"),
+        };
+        t.done = p.done;
+        t.total = p.total;
+        // Its file name alone: the folders above it say nothing new.
+        t.current = Some(p.path.rsplit('/').next().unwrap_or(p.path).to_owned());
+    });
 }
 
 fn identifying<R: Runtime>(

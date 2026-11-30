@@ -1058,8 +1058,7 @@ kbd {
 .shell.saving .status,
 .shell.saving .song,
 .shell.saving .progress-cards,
-.shell.saving .clock,
-.shell.open .scrape-progress {
+.shell.saving .clock {
   visibility: hidden;
 }
 
@@ -1208,8 +1207,7 @@ kbd {
 }
 
 /* Background work, a card each, stacked down from the top centre, clear of a theme's corners
-   (breadcrumbs top left, status and the music card top right). Identifying stays over Forma's
-   own pages; a scrape's card does not (Media has its own). */
+   (breadcrumbs top left, status and the music card top right); over Forma's own pages too. */
 .progress-cards {
   position: fixed;
   top: calc(0.8em + var(--margin, 0vh));

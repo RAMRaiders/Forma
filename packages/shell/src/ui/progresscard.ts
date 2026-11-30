@@ -16,7 +16,10 @@ export class ProgressCard {
   readonly #fill = el('i');
   #linger: ReturnType<typeof setTimeout> | null = null;
 
-  /** `name`: its class and part, for themes (`scrape-progress`, `identify-progress`). */
+  /**
+   * `name`: its class and part, for themes: `scrape-progress`, `identify-progress`,
+   * `launchbox-progress`.
+   */
   constructor(name: string) {
     this.root = el('div', { class: `progress-card ${name}`, part: name, hidden: '' });
     this.root.setAttribute('role', 'status');

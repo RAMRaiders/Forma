@@ -34,8 +34,6 @@ import { Reader } from './ui/reader.js';
 import { biosAskScreen } from './ui/bios.js';
 import { systemSettingsScreen } from './ui/settings.js';
 import { emulatorScreen } from './ui/shader.js';
-import { IdentifyProgress } from './ui/identifyprogress.js';
-import { ScrapeProgress } from './ui/scrapeprogress.js';
 import { StatusView } from './ui/status.js';
 import { ClockView } from './ui/clock.js';
 import { storeScreen } from './ui/store.js';
@@ -43,6 +41,7 @@ import { UnlocksView } from './ui/unlocks.js';
 import { collectionsScreen } from './ui/collections.js';
 import { controllersScreen } from './ui/controllers.js';
 import { Switcher } from './ui/switcher.js';
+import { TaskCards } from './ui/taskcards.js';
 import { Screensaver, screensaverScreen } from './ui/screensaver.js';
 import { freezeTheme } from './ui/freeze.js';
 import { myGamesScreen, usersScreen, whoScreen } from './ui/users.js';
@@ -220,13 +219,8 @@ export class Shell {
       this.#status.root,
       this.#clock.root,
       this.#song,
-      // Background work, stacked in the bottom-left corner.
-      el(
-        'div',
-        { class: 'progress-cards' },
-        new ScrapeProgress(forma).root,
-        new IdentifyProgress(forma).root
-      ),
+      // Background work, a card each, at the top.
+      new TaskCards(forma).root,
       this.#unlocks.root,
       this.#reader.root,
       this.#saver.root,

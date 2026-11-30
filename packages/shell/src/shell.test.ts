@@ -447,7 +447,7 @@ describe('Forma’s shell', () => {
   });
 
   it('ROMs → Media: accounts, a region profile, and the systems to scrape', async () => {
-    const { press, text, openMenu, forma } = start(['scraper.manage']);
+    const { root, press, text, openMenu, forma } = start(['scraper.manage']);
     await openMenu('Media');
     const rows = () => text('.page > .panel li[role=option] .name');
     const details = () => text('.page > .panel li[role=option] .description');
@@ -556,23 +556,28 @@ describe('Forma’s shell', () => {
     await vi.waitFor(() => expect(at('Systems')).toMatch(/^1 of \d+ · \d+ games$/));
     await goTo('Start scraping');
     await press('confirm');
-    await vi.waitFor(() => expect(rows()).toContain('Nintendo Entertainment System'));
+    // Followed at the top of the screen, over the menu, to its end; Media is back to its own.
+    const card = () => root.querySelector<HTMLElement>('.scrape-progress');
+    await vi.waitFor(() => expect(card()?.hidden).toBe(false));
     await vi.waitFor(() =>
-      expect(at('Nintendo Entertainment System')).toMatch(/^\d+ found · \d+ not found/)
+      expect(card()?.querySelector('.title')?.textContent).toBe('Scraping done')
     );
+    expect(card()?.querySelector('.rom')?.textContent).toMatch(/^\d+ found · \d+ not found$/);
+    await vi.waitFor(() => expect(rows()).toContain('Accounts'));
+    expect(rows()).not.toContain('Stop scraping');
   });
 
-  it('a background scrape shows in a corner, how far and which ROM; one game alone does not', async () => {
+  it('a background scrape shows at the top, how far and which ROM; one game alone does not', async () => {
     const { root, forma } = start(['scraper.manage']);
     const corner = () => root.querySelector<HTMLElement>('.scrape-progress')!;
-    expect(corner().hidden).toBe(true);
+    expect(corner()).toBeNull();
     const [game] = await forma.library.random({ limit: 1 });
     const nes = (await forma.library.systems()).find((s) => s.name === game!.system)!;
     await forma.scraper.start({ kind: 'game', id: game!.id });
     await vi.waitFor(async () => expect((await forma.scraper.status()).running).toBe(false));
-    expect(corner().hidden).toBe(true);
+    expect(corner()).toBeNull();
     await forma.scraper.start({ kind: 'systems', names: [nes.name] });
-    await vi.waitFor(() => expect(corner().hidden).toBe(false));
+    await vi.waitFor(() => expect(corner()?.hidden).toBe(false));
     await vi.waitFor(() =>
       expect(corner().querySelector('.title')?.textContent).toBe('Scraping done')
     );
