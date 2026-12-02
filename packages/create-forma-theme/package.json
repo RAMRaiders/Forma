@@ -17,8 +17,5 @@
     "type": "git",
     "url": "git+https://github.com/RAMRaiders/Forma.git",
     "directory": "packages/create-forma-theme"
-  },
-  "publishConfig": {
-    "registry": "https://npm.pkg.github.com"
   }
 }

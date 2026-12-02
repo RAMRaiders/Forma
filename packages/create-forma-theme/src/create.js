@@ -10,7 +10,7 @@ const TEMPLATE = fileURLToPath(new URL('../template', import.meta.url));
 export const SDK_VERSION = '1.49.0';
 
 /** npm drops dotfiles from a published package, so the template spells them with `_`. */
-const RENAMED = { _gitignore: '.gitignore', _npmrc: '.npmrc' };
+const RENAMED = { _gitignore: '.gitignore' };
 
 /** `My Theme!` → `my-theme`. */
 export function toId(name) {

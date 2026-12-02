@@ -30,11 +30,12 @@ describe('create-forma-theme', () => {
       dependencies: Record<string, string>;
     };
     expect(pkg.name).toBe('cafe-neon');
-    expect(pkg.dependencies['@ramraiders/forma-sdk']).toBe(`^${sdk.version}`);
+    expect(pkg.dependencies['@ramraiders/forma-sdk']).toBe(
+      `file:vendor/ramraiders-forma-sdk-${sdk.version}.tgz`
+    );
     expect(readdirSync(dir).sort()).toEqual(
       [
         '.gitignore',
-        '.npmrc',
         'README.md',
         'index.html',
         'package.json',
