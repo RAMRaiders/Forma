@@ -900,6 +900,11 @@ fn run_session<R: Runtime>(app: &AppHandle<R>, prepared: launch::Prepared) {
     let started = SystemTime::now();
 
     let result = state.launcher.run(&prepared.command);
+    // What the game used may have pushed the library out of memory: back before the menus ask.
+    let database = state.paths.database();
+    std::thread::spawn(move || {
+        let _ = forma_core::warm_library(&database);
+    });
     if let Err(e) = forma_core::ra_match::after_launch(&state.paths) {
         eprintln!("forma: achievements setting after the launch: {e}");
     }

@@ -46,7 +46,7 @@ mod xml;
 mod test_support;
 
 pub use error::{Error, Result, Warning};
-pub use library::{Game, Library, RefreshReport, SystemSummary};
+pub use library::{Game, Library, RefreshReport, SystemSummary, warm as warm_library};
 pub use paths::Paths;
 
 /// Version of the theme-facing API this core implements. Themes declare the range they need in

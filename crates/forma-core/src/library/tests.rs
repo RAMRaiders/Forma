@@ -1098,3 +1098,18 @@ fn a_games_achievements_are_read_as_stored_for_the_account() {
     );
     assert_eq!(lib.ra_progress("you", game).unwrap().unwrap().earned, 7);
 }
+
+#[test]
+fn warm_reads_the_database_and_its_log() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("library.db");
+    std::fs::write(&db, vec![1u8; 3 << 20]).unwrap();
+    std::fs::write(dir.path().join("library.db-wal"), vec![2u8; 1000]).unwrap();
+    assert_eq!(warm(&db).unwrap(), (3 << 20) + 1000);
+}
+
+#[test]
+fn warm_reads_nothing_when_there_is_no_database() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(warm(&dir.path().join("library.db")).unwrap(), 0);
+}
