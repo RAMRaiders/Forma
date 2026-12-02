@@ -1,50 +1,41 @@
-# Builds Forma for testing on Batocera boxes (#39). Each run replaces the branch's pre-release,
-# `spike-<branch>`, with what it built: release files do not count against the Actions storage
-# that artifacts fill. Nothing else is tagged or published. See docs/batocera-integration.md.
-#
-# Every push to `develop` (a merged pull request) builds by itself, so `spike-develop` always
-# holds installable AppImages of what is merged there, for both machines. Run by hand, a test
-# branch builds the Pi's (aarch64) program alone, with the shell and the themes, as
-# forma-aarch64.tar.gz: scripts/batocera/update.sh swaps it into an installed Forma, in minutes
-# less than packing an AppImage. `develop`, `main`, or `full` build the AppImages too.
-name: Spike AppImage
+# Builds what is merged into `develop` for testing on Batocera boxes: one pre-release, "develop"
+# (tag `develop-build`: a tag named like the branch would make `develop` ambiguous in git), replaced at every merge (a push to `develop`), or by hand from the Actions tab. It holds the
+# AppImages for x86_64 and aarch64 and forma-<arch>.tar.gz, which scripts/batocera/update.sh
+# swaps into an installed Forma. Release files do not count against the Actions storage that
+# artifacts fill. Nothing else is tagged or published. See docs/batocera-integration.md.
+name: Develop build
 
 on:
   push:
     branches: [develop]
   workflow_dispatch:
-    inputs:
-      full:
-        description: AppImages for x86_64 and aarch64, not only the Pi's update
-        type: boolean
-        default: false
 
 permissions:
   contents: write
 
 concurrency:
-  group: spike-${{ github.ref_name }}
+  group: develop-build
   cancel-in-progress: true
 
 jobs:
   release:
     name: Pre-release for this commit
+    # Only develop: a run started by hand on another branch does nothing.
+    if: github.ref_name == 'develop'
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.tag.outputs.tag }}
+      tag: develop-build
     steps:
-      - id: tag
-        run: echo "tag=spike-$(echo '${{ github.ref_name }}' | tr -c 'A-Za-z0-9._\n-' '-')" >> "$GITHUB_OUTPUT"
-      - name: Replace the branch's pre-release
+      - name: Replace the develop pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ steps.tag.outputs.tag }}
+          TAG: develop-build
         run: |
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" --prerelease --target "$GITHUB_SHA" \
-            --title "Test build: ${{ github.ref_name }} @ ${GITHUB_SHA::7}" \
-            --notes "AppImages of ${GITHUB_SHA} on \`${{ github.ref_name }}\`, for testing on a Batocera box. Replaced by the next run on this branch."
+            --title "develop @ ${GITHUB_SHA::7}" \
+            --notes "What is merged into \`develop\` at ${GITHUB_SHA}, for testing on a Batocera box. Replaced at the next merge."
 
   appimage:
     name: AppImage (${{ matrix.arch }})
@@ -52,15 +43,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22.04's glibc (2.35) is older than Batocera's, so what it builds runs there. A test
-        # build is for the Pi alone.
-        include: ${{ fromJSON((github.ref_name == 'main' || github.ref_name == 'develop' || inputs.full) && '[{"arch":"x86_64","runner":"ubuntu-22.04"},{"arch":"aarch64","runner":"ubuntu-22.04-arm"}]' || '[{"arch":"aarch64","runner":"ubuntu-22.04-arm"}]') }}
+        # 22.04's glibc (2.35) is older than Batocera's, so what it builds runs there.
+        include:
+          - { arch: x86_64, runner: ubuntu-22.04 }
+          - { arch: aarch64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     env:
       # linuxdeploy is itself an AppImage; do not depend on FUSE being there.
       APPIMAGE_EXTRACT_AND_RUN: 1
-      FULL: ${{ github.ref_name == 'main' || github.ref_name == 'develop' || inputs.full }}
     steps:
       - uses: actions/checkout@v4
 
@@ -118,12 +109,8 @@ jobs:
           FORMA_SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
           FORMA_SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
         run: |
-          if [ "$FULL" = true ]; then
-            npx tauri build --bundles appimage --config \
-              '{"bundle":{"active":true,"targets":["appimage"],"resources":{"../../build/themes/cyber":"themes/cyber","../../packages/theme-default/dist":"themes/default","../../packages/shell/dist":"shell"}}}'
-          else
-            npx tauri build --no-bundle
-          fi
+          npx tauri build --bundles appimage --config \
+            '{"bundle":{"active":true,"targets":["appimage"],"resources":{"../../build/themes/cyber":"themes/cyber","../../packages/theme-default/dist":"themes/default","../../packages/shell/dist":"shell"}}}'
 
       # The update: the program and its resources where the AppImage has them (usr/bin,
       # usr/lib/Forma), for scripts/batocera/update.sh. Its libraries are the installed ones.
@@ -143,7 +130,6 @@ jobs:
           TAG: ${{ needs.release.outputs.tag }}
         run: |
           gh release upload "$TAG" "forma-${{ matrix.arch }}.tar.gz" --clobber
-          [ "$FULL" = true ] || exit 0
           files=(target/release/bundle/appimage/*.AppImage)
           [ -f "${files[0]}" ] || { echo "::error::no AppImage was built"; exit 1; }
           cp "${files[0]}" "forma-${{ matrix.arch }}.AppImage"

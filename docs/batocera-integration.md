@@ -2,7 +2,7 @@
 
 ## Installing on Batocera
 
-On the box (e.g. over SSH), with a Forma AppImage built by the **Spike AppImage** workflow and
+On the box (e.g. over SSH), with a Forma AppImage from the **develop** pre-release (built by the **Develop build** workflow) and
 this repository's `scripts/batocera/`:
 
 ```sh
@@ -232,15 +232,12 @@ Batocera box and a Raspberry Pi 4. **Not yet run:** it needs the hardware.
 
 ### What to build
 
-The **Spike AppImage** workflow builds on GitHub's own x86_64 and arm64 runners, and puts what
-it built on the branch's pre-release, `spike-<branch>`, replacing the previous run's. Every push
-to `develop` (each merged pull request) runs it by itself, so **`spike-develop` always holds both
-installable AppImages** of what is merged:
-`gh release download spike-develop -p 'forma-x86_64.AppImage'` (or `forma-aarch64.AppImage`).
-Started by hand (Actions tab → Run workflow), `main`, or any branch with **full** ticked, builds
-the AppImages too. On any other branch it is the Pi's
-update alone, `forma-aarch64.tar.gz` for `update.sh`, built in about half the time: no AppImage
-to pack. To build locally instead:
+The **Develop build** workflow builds on GitHub's own x86_64 and arm64 runners at every push to
+`develop` (each merged pull request), and replaces the one pre-release, **develop** (tag `develop-build`), with what
+it built: both AppImages and both `forma-<arch>.tar.gz` updates. Download with
+`gh release download develop-build -p 'forma-x86_64.AppImage'` (or `forma-aarch64.AppImage`, or a
+`.tar.gz` for `update.sh`). Branches are not built: test what is merged. To build locally
+instead:
 
 `scripts/spike/build-appimage.sh amd64` (and `arm64`) builds the same AppImage in Docker, with
 WebKitGTK and the default theme inside, into `dist-spike/<arch>/`. Nothing in the repository's
