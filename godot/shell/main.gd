@@ -1040,6 +1040,7 @@ func _bench() -> void:
 	_open_options(games[game_index].get("system", ""), -1, "System")
 	await _settle()
 	_shot(shots, "system-options")
+	print("forma bench: menu shown after close and open: %s" % _menu.visible)
 	print("forma bench: emulator options %d rows; %s: %d rows, first %s" % [option_rows,
 		games[game_index].get("system", ""), _menu._pages[-1].rows.size(), _menu._pages[-1].rows[0].detail])
 	_menu.close()

@@ -29,6 +29,7 @@ var _title: Label
 var _list: Control
 var _highlight: ColorRect
 var _toast: Label
+var _slide: Tween  # the panel sliding in or out
 
 
 func _ready() -> void:
@@ -73,8 +74,11 @@ func open(title: String, rows: Array) -> void:
 	_pages.clear()
 	visible = true
 	push(title, rows)
-	create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
-		.tween_property(_panel, "position:x", 1920 - WIDTH, MOVE)
+	# A close still sliding out would hide it when done.
+	if _slide:
+		_slide.kill()
+	_slide = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_slide.tween_property(_panel, "position:x", 1920 - WIDTH, MOVE)
 
 
 ## A page over the current one; B comes back.
@@ -119,9 +123,11 @@ func back() -> void:
 
 func close() -> void:
 	_pages.clear()
-	var tween := create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
-	tween.tween_property(_panel, "position:x", 1920.0, MOVE)
-	tween.tween_callback(func() -> void: visible = false)
+	if _slide:
+		_slide.kill()
+	_slide = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	_slide.tween_property(_panel, "position:x", 1920.0, MOVE)
+	_slide.tween_callback(func() -> void: visible = false)
 	closed.emit()
 
 
