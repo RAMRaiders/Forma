@@ -38,6 +38,7 @@ var _art: TextureRect
 var _game_title: Label
 var _game_info: Label
 var _hud: Label
+var _cover: ColorRect
 
 var _art_cache := {}
 var _art_wanted := -1
@@ -56,6 +57,7 @@ func _ready() -> void:
 		_loading.text = "Forma could not open the library."
 		return
 	systems.assign(Core.systems())
+	await _warm_up()
 	print("forma: %d systems, ready in %d ms" % [systems.size(), Time.get_ticks_msec() - started])
 	_show_systems()
 	if OS.get_environment("FORMA_BENCH") == "1":
@@ -165,6 +167,15 @@ func _build() -> void:
 	_game_info.size = Vector2(720, 40)
 	_games_view.add_child(_game_info)
 
+	# Over everything while the loading screen shows, so what is drawn behind it is not seen.
+	_cover = ColorRect.new()
+	_cover.color = BG
+	_cover.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cover.visible = false
+	add_child(_cover)
+	move_child(_loading, -1)
+
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
 	_hud.size = Vector2(600, 32)
@@ -192,6 +203,48 @@ func _card(system: Dictionary) -> Control:
 	return card
 
 
+# --- Warming up ---------------------------------------------------------------------------
+
+# The first time Godot draws a kind of thing it prepares it: a shader for a rounded panel, each
+# letter of a font at each size. On the Pi that was a 135 ms pause at the first move. So every
+# screen is drawn once behind the loading screen, with every letter at every size, before it goes.
+func _warm_up() -> void:
+	var started := Time.get_ticks_msec()
+	_cover.visible = true
+	_carousel.visible = true
+	_games_view.visible = true
+	for s in systems:
+		var card := _card(s)
+		_carousel.add_child(card)
+		_cards.append(card)
+	_select_system(0, false)
+	for card in _cards:
+		card.visible = true
+	if not systems.is_empty():
+		games.assign(Core.games(systems[0].name, 0, ROWS_SHOWN))
+		if not games.is_empty():
+			_select_game(0, false)
+	var letters: Array[Label] = []
+	var text := ""
+	for c in range(32, 127):
+		text += char(c)
+	text += "àáâãäçèéêëìíîïñòóôõöùúûüýÀÁÂÃÄÇÈÉÊËÍÓÔÕÖÚÜ·–—’"
+	for size in [22, 26, 28, 30, 34, 40, 56]:
+		var label := _label(size, TEXT)
+		label.clip_text = false
+		label.text = text
+		_carousel.add_child(label)
+		letters.append(label)
+	for i in 3:
+		await get_tree().process_frame
+	for label in letters:
+		label.queue_free()
+	_games_view.visible = false
+	_cover.visible = false
+	games.clear()
+	print("forma: warmed up in %d ms" % (Time.get_ticks_msec() - started))
+
+
 # --- Screens ------------------------------------------------------------------------------
 
 func _show_loading() -> void:
@@ -206,14 +259,9 @@ func _show_systems() -> void:
 	_loading.visible = false
 	_games_view.visible = false
 	_carousel.visible = true
-	if _cards.is_empty():
-		for s in systems:
-			var card := _card(s)
-			_carousel.add_child(card)
-			_cards.append(card)
-		if systems.is_empty():
-			_system_title.text = "No games yet"
-			return
+	if systems.is_empty():
+		_system_title.text = "No games yet"
+		return
 	_select_system(system_index, false)
 
 
@@ -333,6 +381,7 @@ func _bench() -> void:
 	var shots := OS.get_environment("FORMA_SHOTS")
 	await _settle()
 	_shot(shots, "systems")
+	await _settle()
 	_frame_times.clear()
 	for i in 12:
 		_press("ui_right" if i < 8 else "ui_left")
@@ -341,6 +390,7 @@ func _bench() -> void:
 	_press("ui_accept")
 	await _settle()
 	_shot(shots, "games")
+	await _settle()
 	_frame_times.clear()
 	for i in 40:
 		_press("ui_down")
