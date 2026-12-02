@@ -368,6 +368,20 @@ impl FormaCore {
         true
     }
 
+    /// `restart` or `shutdown` the console (only on Batocera). Empty when done, else why not.
+    #[func]
+    fn power(&self, action: GString) -> GString {
+        let result =
+            forma_core::host::Power::parse(&action.to_string()).and_then(forma_core::host::power);
+        GString::from(
+            result
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+                .as_str(),
+        )
+    }
+
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at
     /// `width`: the resized copy when it is made, else the original (and the copy is made in
     /// the background). Empty when the game has none.

@@ -811,27 +811,14 @@ pub fn system_quit<R: Runtime>(
 #[tauri::command]
 pub fn system_power(state: State<'_, AppState>, caller: Caller, action: String) -> ApiResult<()> {
     caller.require(&state, permissions::SYSTEM_POWER)?;
-    let args: &[&str] = match action.as_str() {
-        "restart" => &["-r", "now"],
-        "shutdown" => &["-P", "-h", "now"],
-        _ => {
-            return Err(ApiError::new(
-                ErrorCode::Invalid,
-                format!("unknown action `{action}`"),
-            ));
-        }
-    };
+    let action = forma_core::host::Power::parse(&action)?;
     if !state.on_batocera {
         return Err(ApiError::new(
             ErrorCode::Unsupported,
-            format!("{action} is only available on Batocera"),
+            format!("{action:?} is only available on Batocera"),
         ));
     }
-    forma_core::host::command("shutdown")
-        .args(args)
-        .spawn()
-        .map(drop)
-        .map_err(|e| ApiError::new(ErrorCode::Internal, format!("could not {action}: {e}")))
+    forma_core::host::power(action).map_err(Into::into)
 }
 
 /// Starts a game and returns at once; `game:start` and `game:end` follow as events. The window

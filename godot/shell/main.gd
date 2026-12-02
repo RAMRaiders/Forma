@@ -39,6 +39,9 @@ var _game_title: Label
 var _game_info: Label
 var _hud: Label
 var _cover: ColorRect
+var _menu: Menu
+var _confirming := ""
+var _confirm_until := 0
 
 var _art_cache := {}
 var _art_wanted := -1
@@ -80,6 +83,9 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("forma_start") and screen in [Screen.SYSTEMS, Screen.GAMES]:
+		_menu.open("Menu", _start_rows())
+		return
 	if event.is_action_pressed("ui_page_up") or (event is InputEventKey and event.pressed and event.keycode == KEY_F3):
 		_hud.visible = not _hud.visible
 	match screen:
@@ -184,6 +190,9 @@ func _build() -> void:
 	add_child(_cover)
 	move_child(_loading, -1)
 
+	_menu = Menu.new()
+	add_child(_menu)
+
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
 	_hud.size = Vector2(600, 32)
@@ -209,6 +218,36 @@ func _card(system: Dictionary) -> Control:
 	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card.add_child(name)
 	return card
+
+
+# --- Start's menu ------------------------------------------------------------------------------
+
+# A press within this long after the first confirms restarting or shutting down.
+const CONFIRM_MS := 3000
+
+
+func _start_rows() -> Array:
+	return [
+		{ "heading": "Power", "label": "Switch to ES",
+			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
+		{ "label": "Restart", "detail": "Restart the console. Press A twice",
+			"run": _power.bind("restart") },
+		{ "label": "Shut down", "detail": "Turn the console off. Press A twice", "danger": true,
+			"run": _power.bind("shutdown") },
+	]
+
+
+func _power(action: String) -> void:
+	var now := Time.get_ticks_msec()
+	if _confirming != action or now > _confirm_until:
+		_confirming = action
+		_confirm_until = now + CONFIRM_MS
+		_menu.notify("Press A again to %s" % ("restart" if action == "restart" else "shut down"))
+		return
+	_confirming = ""
+	var error: String = Core.power(action)
+	if error != "":
+		_menu.notify(error)
 
 
 # --- A game running --------------------------------------------------------------------------
@@ -418,6 +457,15 @@ func _bench() -> void:
 	var shots := OS.get_environment("FORMA_SHOTS")
 	await _settle()
 	_shot(shots, "systems")
+	if shots != "":
+		_press("forma_start")
+		await _settle()
+		_press("ui_down")
+		_press("ui_accept")
+		await _settle()
+		_shot(shots, "menu")
+		_press("ui_cancel")
+		await _settle()
 	await _settle()
 	_frame_times.clear()
 	for i in 12:
