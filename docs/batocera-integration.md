@@ -52,6 +52,29 @@ dynamically linked, unmodified, and each package's Debian `copyright` file ships
 AppImage's `usr/share/doc`, so the LGPL's terms (the user can replace the libraries) are met by
 the AppImage's layout itself.
 
+### A share disk on USB
+
+Batocera can put ROMs, BIOS and saves on an external disk (`sharedevice=DEVICES` with
+`sharedevice_partN=ROMS@<uuid>:/roms` lines in `/boot/batocera-boot.conf`). It tries each line
+on its own, `sharewait / 4` times 4 s apart: with three lines and the disk unplugged, about
+three minutes of black screen before the box boots from its card.
+
+`scripts/batocera/share-disk.sh` mounts the same folders in one line, without that wait:
+
+```
+sharedevice=DEVICES
+sharedevice_cmd1=/boot/forma/share-disk.sh <uuid> ROMS:/roms BIOS:/bios SAVES:/saves
+```
+
+No USB storage device 6 s after it starts means no disk: the box boots from its card at once.
+With one there, it waits up to 60 s for the partition (a hard disk spinning up takes ~20 s).
+It logs to `/var/log/forma-share.log`.
+
+Forma's library follows the disk: `forma-standalone` links `/userdata/system/forma/library.db`
+(and its caches) to the disk's `/userdata/saves/forma/` when the disk holds one, else to the
+box's own `forma/local/`. Without the disk, Forma starts on the box's library, and the disk's
+games are simply not there; with it back, the disk's library again. The two are never merged.
+
 ## What Forma reads
 
 | Batocera file                                                | Used for                               |
