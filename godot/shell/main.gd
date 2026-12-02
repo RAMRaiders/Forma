@@ -46,6 +46,7 @@ var _hud: Label
 var _cover: ColorRect
 var _menu: Menu
 var _keyboard: Keyboard
+var _system_settings: SettingsPages
 var _confirming := ""
 var _confirm_until := 0
 
@@ -205,6 +206,8 @@ func _build() -> void:
 	# Over the menu: it answers what the menu asks.
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
+	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
+		func(key: String, value) -> String: return Core.set_system_setting(key, value))
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -262,6 +265,16 @@ func _launch(game: Dictionary) -> void:
 		_game_info.text = "This game could not start."
 
 
+func _info_rows() -> Array:
+	var rows := []
+	var info = Core.system_info()
+	for item: Dictionary in (info if info is Array else []):
+		rows.append({ "label": item.value, "detail": item.label })
+	if rows.is_empty():
+		rows.append({ "label": "Forma", "detail": "Not on Batocera: nothing more to show" })
+	return rows
+
+
 func _bios_state(f: Dictionary) -> String:
 	match f.get("state"):
 		"ok":
@@ -307,7 +320,12 @@ func _start_rows() -> Array:
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
-		{ "heading": "System", "label": "BIOS files", "detail": _bios_summary(),
+		{ "heading": "System", "label": "System settings",
+			"detail": "Display, audio, language, region, storage",
+			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
+		{ "label": "About this box", "detail": "Batocera's version, the model, storage",
+			"run": func() -> void: _menu.push("About this box", _info_rows()) },
+		{ "label": "BIOS files", "detail": _bios_summary(),
 			"run": func() -> void: _menu.push("BIOS files", _bios_rows()) },
 		{ "heading": "Power", "label": "Switch to ES",
 			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
@@ -980,6 +998,38 @@ func _bench() -> void:
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
 	print("forma bench: saves %s, random game id %d" % [_saves_line(games[game_index].id), Core.random_game("")])
 	print("forma bench: bios: %s; %d systems listed" % [_bios_summary(), _bios_rows().size()])
+	var system_rows := _system_settings.rows()
+	_menu.open("System settings", system_rows)
+	await _settle()
+	_shot(shots, "settings")
+	_menu.close()
+	await _settle()
+	var info = Core.system_info()
+	print("forma bench: system settings %d rows, about %d lines" % [system_rows.size(), info.size() if info is Array else 0])
+	if test_library:
+		var store := { "volume": null }
+		var fake := func() -> Array:
+			return [
+				{ "key": "volume", "label": "Volume", "section": "Audio", "description": "How loud",
+					"kind": "number", "choices": [], "min": 0, "max": 100, "step": 10,
+					"value": store.volume, "applies": "now" },
+				{ "key": "name", "label": "Name", "section": "Box", "description": "",
+					"kind": "text", "choices": [], "value": store.get("name"), "applies": "reboot" },
+			]
+		var pages := SettingsPages.new(_menu, _keyboard, fake,
+			func(key: String, value) -> String:
+				store[key] = value
+				return "")
+		_menu.open("Pretend settings", pages.rows())
+		await _settle()
+		_menu.choose("Volume")
+		await _settle()
+		_menu.choose("70")
+		await _settle()
+		var shown: String = _menu._pages[-1].rows[0].detail
+		_menu.close()
+		await _settle()
+		print("forma bench: settings: volume %s, row says %s" % [store.volume, shown])
 	# Filter by the first letter offered, then Back clears it.
 	var before := games.size()
 	_press("forma_select")
