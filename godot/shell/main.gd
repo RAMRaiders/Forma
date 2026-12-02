@@ -962,13 +962,16 @@ func _bench() -> void:
 		_press("ui_down")
 		await get_tree().create_timer(0.08).timeout
 	var list := _stats()
+	# Steps that write (a favourite, a collection) only on the test library: never the user's.
+	var test_library := OS.get_environment("FORMA_LAUNCHER") == "mock"
 	# Select on a game: favourite on and off again, then its details.
 	_press("forma_select")
 	await _settle()
-	_menu.choose("Add to favourites")
-	await _settle()
-	_menu.choose("Remove from favourites")
-	await _settle()
+	if test_library:
+		_menu.choose("Add to favourites")
+		await _settle()
+		_menu.choose("Remove from favourites")
+		await _settle()
 	_menu.choose("Details")
 	await _settle()
 	_shot(shots, "details")
@@ -1010,18 +1013,19 @@ func _bench() -> void:
 	print("forma bench: name filter → %d games (%s)" % [games.size(), _filter_summary()])
 	_press("ui_cancel")
 	await _settle()
-	var game_name: String = games[game_index].name
-	var made: String = Core.create_collection("Bench list")
-	Core.set_in_collection(made, games[game_index].id, true)
-	_open_collection(made)
-	await _settle()
-	var listed := games.size()
-	Core.delete_collection(made)
-	print("forma bench: collection %s: %d game (%s), in it %s" % [made, listed, game_name, games[0].name if listed > 0 else "-"])
-	_open_view(Core.default_view())
-	await _settle()
-	_press("ui_accept")
-	await _settle()
+	if test_library:
+		var game_name: String = games[game_index].name
+		var made: String = Core.create_collection("Bench list")
+		Core.set_in_collection(made, games[game_index].id, true)
+		_open_collection(made)
+		await _settle()
+		var listed := games.size()
+		Core.delete_collection(made)
+		print("forma bench: collection %s: %d game (%s), in it %s" % [made, listed, game_name, games[0].name if listed > 0 else "-"])
+		_open_view(Core.default_view())
+		await _settle()
+		_press("ui_accept")
+		await _settle()
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
 	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
 	if OS.get_environment("FORMA_LAUNCHER") == "mock":
