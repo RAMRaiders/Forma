@@ -207,7 +207,8 @@ func _build() -> void:
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
 	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
-		func(key: String, value) -> String: return Core.set_system_setting(key, value))
+		func(key: String, value) -> String: return Core.set_system_setting(key, value),
+		"Batocera's default")
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -265,6 +266,22 @@ func _launch(game: Dictionary) -> void:
 		_game_info.text = "This game could not start."
 
 
+## Emulator options at a level: every game (`system` empty, `game_id` -1), a system, a game.
+func _open_options(system: String, game_id: int, title: String) -> void:
+	var pages := SettingsPages.new(_menu, _keyboard,
+		func(): return Core.emulator_options(system, game_id),
+		func(key: String, value) -> String: return Core.set_emulator_option(system, game_id, key, value))
+	if _menu.is_open():
+		_menu.push(title, pages.rows())
+	else:
+		_menu.open(title, pages.rows())
+
+
+func _system_name(name: String) -> String:
+	var s = systems.get(name)
+	return s.get("fullname", name) if s is Dictionary else name
+
+
 func _info_rows() -> Array:
 	var rows := []
 	var info = Core.system_info()
@@ -320,6 +337,9 @@ func _start_rows() -> Array:
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
+		{ "heading": "Settings", "label": "Emulator options",
+			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
+			"run": _open_options.bind("", -1, "Emulator options") },
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
@@ -373,6 +393,12 @@ func _game_rows(game: Dictionary) -> Array:
 			"run": _game_details.bind(game.id) },
 		{ "label": "Collections", "detail": _in_collections(game.id),
 			"run": func() -> void: _menu.push("Collections", _game_collection_rows(game)) },
+		{ "heading": "Emulator options", "label": "For this game",
+			"detail": "Its own core and options, over its system's",
+			"run": _open_options.bind("", game.id, game.name) },
+		{ "label": "For %s" % _system_name(game.get("system", "")),
+			"detail": "Every game of the system",
+			"run": _open_options.bind(game.get("system", ""), -1, _system_name(game.get("system", ""))) },
 		{ "heading": "This list", "label": "Filter", "detail": _filter_summary(),
 			"run": func() -> void: _menu.push("Filter", _filter_rows()) },
 		{ "label": "Random game", "detail": "Jump to any game in this list",
@@ -1006,6 +1032,18 @@ func _bench() -> void:
 	await _settle()
 	var info = Core.system_info()
 	print("forma bench: system settings %d rows, about %d lines" % [system_rows.size(), info.size() if info is Array else 0])
+	_open_options("", -1, "Emulator options")
+	await _settle()
+	_shot(shots, "options")
+	var option_rows: int = _menu._pages[-1].rows.size()
+	_menu.close()
+	_open_options(games[game_index].get("system", ""), -1, "System")
+	await _settle()
+	_shot(shots, "system-options")
+	print("forma bench: emulator options %d rows; %s: %d rows, first %s" % [option_rows,
+		games[game_index].get("system", ""), _menu._pages[-1].rows.size(), _menu._pages[-1].rows[0].detail])
+	_menu.close()
+	await _settle()
 	if test_library:
 		var store := { "volume": null }
 		var fake := func() -> Array:
@@ -1030,6 +1068,43 @@ func _bench() -> void:
 		_menu.close()
 		await _settle()
 		print("forma bench: settings: volume %s, row says %s" % [store.volume, shown])
+		var conf := { "emulator": null, "core": null, "ratio": null, "smooth": null }
+		var fake_options := func() -> Dictionary:
+			return { "flags": [], "cores": [
+					{ "emulator": "libretro", "core": "fceumm", "label": "fceumm", "default": true },
+					{ "emulator": "libretro", "core": "nestopia", "label": "nestopia", "default": false }],
+				"options": [
+					{ "key": "emulator", "label": "EMULATOR", "kind": "choice", "choices": [],
+						"default": "libretro", "value": conf.emulator },
+					{ "key": "core", "label": "CORE", "kind": "choice", "choices": [],
+						"default": "fceumm", "value": conf.core },
+					{ "key": "ratio", "label": "GAME ASPECT RATIO", "group": "GAME RENDERING",
+						"kind": "choice", "choices": [{ "value": "4/3", "label": "4:3" }],
+						"value": conf.ratio, "inherited": { "value": "4/3", "from": "global" } },
+					{ "key": "smooth", "label": "SMOOTH N64 4K CRT", "submenu": "ADVANCED",
+						"kind": "choice", "choices": [{ "value": "1", "label": "On" }], "value": conf.smooth },
+				] }
+		var options := SettingsPages.new(_menu, _keyboard, fake_options,
+			func(key: String, value) -> String:
+				conf[key] = value
+				return "")
+		_menu.open("Pretend options", options.rows())
+		await _settle()
+		var labels := (_menu._pages[-1].rows as Array).map(func(r: Dictionary) -> String: return r.label)
+		var ratio: String = _menu._pages[-1].rows[1].detail
+		_menu.choose("Core")
+		await _settle()
+		_menu.choose("nestopia")
+		await _settle()
+		_menu.choose("Advanced")
+		await _settle()
+		_menu.choose("Smooth")
+		await _settle()
+		_menu.choose("On")
+		await _settle()
+		_menu.close()
+		await _settle()
+		print("forma bench: options rows %s; ratio %s; core %s/%s, smooth %s" % [labels, ratio, conf.emulator, conf.core, conf.smooth])
 	# Filter by the first letter offered, then Back clears it.
 	var before := games.size()
 	_press("forma_select")
