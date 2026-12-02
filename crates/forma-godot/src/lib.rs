@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
-use forma_core::hierarchy::{Listing, Page, ViewCatalog, load_views};
+use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
@@ -117,6 +117,51 @@ fn to_variant(value: &serde_json::Value) -> Variant {
             out.to_variant()
         }
     }
+}
+
+/// A Godot value as JSON, for the core to read: the other way from [`to_variant`].
+fn from_variant(value: &Variant) -> serde_json::Value {
+    use serde_json::Value;
+    match value.get_type() {
+        VariantType::BOOL => Value::Bool(value.to::<bool>()),
+        VariantType::INT => Value::from(value.to::<i64>()),
+        VariantType::FLOAT => Value::from(value.to::<f64>()),
+        VariantType::STRING | VariantType::STRING_NAME => {
+            Value::String(value.to::<GString>().to_string())
+        }
+        VariantType::ARRAY => Value::Array(
+            value
+                .to::<VarArray>()
+                .iter_shared()
+                .map(|v| from_variant(&v))
+                .collect(),
+        ),
+        VariantType::PACKED_STRING_ARRAY => Value::Array(
+            value
+                .to::<PackedStringArray>()
+                .as_slice()
+                .iter()
+                .map(|s| Value::String(s.to_string()))
+                .collect(),
+        ),
+        VariantType::DICTIONARY => Value::Object(
+            value
+                .to::<VarDictionary>()
+                .iter_shared()
+                .map(|(k, v)| (k.to::<GString>().to_string(), from_variant(&v)))
+                .collect(),
+        ),
+        _ => Value::Null,
+    }
+}
+
+/// A Godot value read as one of the core's types; the default, with the reason printed, when
+/// it does not fit.
+fn read<T: serde::de::DeserializeOwned + Default>(what: &str, value: &Variant) -> T {
+    serde_json::from_value(from_variant(value)).unwrap_or_else(|e| {
+        godot_error!("forma: {what}: {e}");
+        T::default()
+    })
 }
 
 /// `value` serialised, as a Godot value; nil, with the reason printed, when it cannot be.
@@ -355,6 +400,20 @@ impl FormaCore {
     /// total, groupBy }, filtered }`. Nil when the view does not exist.
     #[func]
     fn browse(&self, view: GString, path: PackedStringArray, offset: i64, limit: i64) -> Variant {
+        self.browse_filtered(view, path, offset, limit, VarDictionary::new())
+    }
+
+    /// [`Self::browse`] with a game list narrowed by `filter`, the core's `ListFilter`:
+    /// `{ name, letter, genre, developer, publisher, region, year, players, favorites, games }`.
+    #[func]
+    fn browse_filtered(
+        &self,
+        view: GString,
+        path: PackedStringArray,
+        offset: i64,
+        limit: i64,
+        filter: VarDictionary,
+    ) -> Variant {
         let Some(core) = &self.core else {
             return Variant::nil();
         };
@@ -367,7 +426,34 @@ impl FormaCore {
             offset: u32::try_from(offset.max(0)).unwrap_or(0),
             limit: u32::try_from(limit.clamp(1, 1000)).unwrap_or(100),
         };
-        serialised("browse", core.library.browse(view, &path, page))
+        let filter: ListFilter = read("filter", &filter.to_variant());
+        serialised(
+            "browse",
+            core.library.browse_filtered(view, &path, page, &filter),
+        )
+    }
+
+    /// What a game list can be filtered by, each choice with the games it would leave, given
+    /// `filter` already: the core's `FilterOptions`. Nil when `path` is not a game list.
+    #[func]
+    fn filter_options(
+        &self,
+        view: GString,
+        path: PackedStringArray,
+        filter: VarDictionary,
+    ) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Some(view) = core.views.get(&view.to_string()) else {
+            return Variant::nil();
+        };
+        let path: Vec<String> = path.as_slice().iter().map(ToString::to_string).collect();
+        let filter: ListFilter = read("filter", &filter.to_variant());
+        serialised(
+            "filter options",
+            core.library.filter_options(view, &path, &filter),
+        )
     }
 
     /// A page of a system's games, as the `systems` view lists them: `{ id, name, year,
