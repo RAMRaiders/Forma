@@ -12,10 +12,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Instant, SystemTime};
 
 use forma_core::hierarchy::{Listing, Page, ViewCatalog, load_views};
-use forma_core::input::{self, InputHandle, InputOptions};
+use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
 use forma_core::{Library, Paths};
+use godot::classes::{
+    Input, InputEventAction, InputEventJoypadButton, InputEventJoypadMotion, InputMap,
+};
 use godot::prelude::*;
 
 /// The extension's entry point, in a module of its own: registering needs one `unsafe impl`,
@@ -57,12 +60,62 @@ pub struct FormaCore {
     core: Option<Core>,
     playing: Arc<AtomicBool>,
     ended: Arc<Mutex<Option<Ended>>>,
+    /// Presses from the core's gamepad reader, handed to Godot at the next frame.
+    presses: Arc<Mutex<Vec<InputEvent>>>,
 }
+
+/// The Godot input action for a core action. The UI listens to these: `ui_*` where Godot has
+/// one, `forma_*` for the rest.
+fn action_name(action: Action) -> &'static str {
+    match action {
+        Action::Up => "ui_up",
+        Action::Down => "ui_down",
+        Action::Left => "ui_left",
+        Action::Right => "ui_right",
+        Action::Confirm => "ui_accept",
+        Action::Back => "ui_cancel",
+        Action::PageUp => "ui_page_up",
+        Action::PageDown => "ui_page_down",
+        Action::West => "forma_west",
+        Action::North => "forma_north",
+        Action::L2 => "forma_l2",
+        Action::R2 => "forma_r2",
+        Action::L3 => "forma_l3",
+        Action::R3 => "forma_r3",
+        Action::Start => "forma_start",
+        Action::Select => "forma_select",
+        Action::Hotkey => "forma_hotkey",
+    }
+}
+
+/// The `forma_*` actions, made at start so the UI can ask for them.
+const FORMA_ACTIONS: [&str; 9] = [
+    "forma_west",
+    "forma_north",
+    "forma_l2",
+    "forma_r2",
+    "forma_l3",
+    "forma_r3",
+    "forma_start",
+    "forma_select",
+    "forma_hotkey",
+];
 
 #[godot_api]
 impl INode for FormaCore {
     /// A game that ended on its thread is announced here, on Godot's.
     fn process(&mut self, _delta: f64) {
+        let presses =
+            std::mem::take(&mut *self.presses.lock().unwrap_or_else(PoisonError::into_inner));
+        for press in presses {
+            let mut event = InputEventAction::new_gd();
+            event.set_action(action_name(press.action));
+            event.set_pressed(press.pressed);
+            if press.pressed {
+                event.set_strength(1.0);
+            }
+            Input::singleton().parse_input_event(&event);
+        }
         let ended = self
             .ended
             .lock()
@@ -123,9 +176,42 @@ impl FormaCore {
             &paths.systems_cfg.with_file_name("es_input.cfg"),
             &paths.systems_overlay_dir().join("es_input.cfg"),
         );
-        let input = input::spawn(InputOptions::default(), mappings, |_| {})
-            .map_err(|e| godot_warn!("forma: no gamepads for launches: {e}"))
-            .ok();
+        // The core reads the pads (Batocera's mappings, the Nintendo swap, held-direction
+        // repeat) and Godot gets its actions; Godot's own pad reading is turned off.
+        let mut map = InputMap::singleton();
+        for name in [
+            "ui_up",
+            "ui_down",
+            "ui_left",
+            "ui_right",
+            "ui_accept",
+            "ui_cancel",
+            "ui_page_up",
+            "ui_page_down",
+        ] {
+            let name = StringName::from(name);
+            for event in map.action_get_events(&name).iter_shared() {
+                if event.clone().try_cast::<InputEventJoypadButton>().is_ok()
+                    || event.clone().try_cast::<InputEventJoypadMotion>().is_ok()
+                {
+                    map.action_erase_event(&name, &event);
+                }
+            }
+        }
+        for name in FORMA_ACTIONS {
+            if !map.has_action(name) {
+                map.add_action(name);
+            }
+        }
+        let presses = self.presses.clone();
+        let input = input::spawn(InputOptions::default(), mappings, move |event| {
+            presses
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(event);
+        })
+        .map_err(|e| godot_warn!("forma: no gamepads for launches: {e}"))
+        .ok();
         self.core = Some(Core {
             paths,
             library,
