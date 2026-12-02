@@ -221,6 +221,9 @@ fn mark_used(file: &Path) {
 pub struct Thumbnailer {
     thumbs: Arc<Thumbs>,
     work: Arc<Work>,
+    /// Waited for when the thumbnailer is dropped: a worker outliving it could run after the
+    /// code it runs is gone, as when Godot unloads the core's extension at exit.
+    worker: Option<std::thread::JoinHandle<()>>,
 }
 
 type Job = (PathBuf, u32);
@@ -333,15 +336,20 @@ impl Thumbnailer {
         let thumbs = Arc::new(thumbs);
         let work = Arc::new(Work::default());
         let (worker_thumbs, worker_work) = (thumbs.clone(), work.clone());
-        let _ = std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("forma-thumbs".into())
             .spawn(move || {
                 while let Some(job) = worker_work.next() {
                     let _ = worker_thumbs.generate(&job.0, job.1);
                     worker_work.done(&job);
                 }
-            });
-        Self { thumbs, work }
+            })
+            .ok();
+        Self {
+            thumbs,
+            work,
+            worker,
+        }
     }
 
     /// The file to serve for `source` at `width`: the thumbnail when it is ready, else the
@@ -399,6 +407,10 @@ impl Drop for Thumbnailer {
     fn drop(&mut self) {
         self.work.lock().closed = true;
         self.work.ready.notify_all();
+        // At most the thumbnail being made: the worker takes no other job once closed.
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
     }
 }
 

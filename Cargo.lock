@@ -1015,6 +1015,9 @@ version = "0.0.0"
 dependencies = [
  "forma-core",
  "godot",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

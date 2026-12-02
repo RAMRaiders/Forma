@@ -30,7 +30,33 @@ mod entry {
     struct FormaExtension;
 
     #[gdextension]
-    unsafe impl ExtensionLibrary for FormaExtension {}
+    unsafe impl ExtensionLibrary for FormaExtension {
+        fn on_stage_init(stage: InitStage) {
+            if stage == InitStage::Scene {
+                keep_loaded();
+            }
+        }
+    }
+
+    /// Keeps this library in memory until the process ends. The gamepad library starts a
+    /// thread of its own to notice pads being plugged in, which nothing can stop; Godot unloads
+    /// extensions at exit, and that thread, waking in code no longer there, crashed Forma on
+    /// one exit in three. Asking the loader for this library again with `RTLD_NODELETE` marks
+    /// it never to be unloaded.
+    fn keep_loaded() {
+        // SAFETY: `dladdr` only reads the loader's tables for an address in this library, and
+        // `dlopen` with `RTLD_NOLOAD` only flags the library already loaded at that path.
+        unsafe {
+            let mut info: libc::Dl_info = std::mem::zeroed();
+            let here = keep_loaded as *const () as *const libc::c_void;
+            if libc::dladdr(here, &raw mut info) != 0 && !info.dli_fname.is_null() {
+                libc::dlopen(
+                    info.dli_fname,
+                    libc::RTLD_NOW | libc::RTLD_NOLOAD | libc::RTLD_NODELETE,
+                );
+            }
+        }
+    }
 }
 
 /// What is open once `start` succeeded.
@@ -62,6 +88,50 @@ pub struct FormaCore {
     ended: Arc<Mutex<Option<Ended>>>,
     /// Presses from the core's gamepad reader, handed to Godot at the next frame.
     presses: Arc<Mutex<Vec<InputEvent>>>,
+}
+
+/// The core's answers, as Godot values: objects become Dictionaries, arrays Arrays, whole
+/// numbers ints. One conversion for everything serialisable the core returns.
+fn to_variant(value: &serde_json::Value) -> Variant {
+    use serde_json::Value;
+    match value {
+        Value::Null => Variant::nil(),
+        Value::Bool(b) => b.to_variant(),
+        Value::Number(n) => n.as_i64().map_or_else(
+            || n.as_f64().unwrap_or(0.0).to_variant(),
+            |i| i.to_variant(),
+        ),
+        Value::String(s) => s.as_str().to_variant(),
+        Value::Array(items) => {
+            let mut out = VarArray::new();
+            for item in items {
+                out.push(&to_variant(item));
+            }
+            out.to_variant()
+        }
+        Value::Object(fields) => {
+            let mut out = VarDictionary::new();
+            for (key, field) in fields {
+                out.set(key.as_str(), &to_variant(field));
+            }
+            out.to_variant()
+        }
+    }
+}
+
+/// `value` serialised, as a Godot value; nil, with the reason printed, when it cannot be.
+fn serialised(what: &str, value: Result<impl serde::Serialize, forma_core::Error>) -> Variant {
+    match value.map(|v| serde_json::to_value(v)) {
+        Ok(Ok(json)) => to_variant(&json),
+        Ok(Err(e)) => {
+            godot_error!("forma: {what}: {e}");
+            Variant::nil()
+        }
+        Err(e) => {
+            godot_error!("forma: {what}: {e}");
+            Variant::nil()
+        }
+    }
 }
 
 /// The Godot input action for a core action. The UI listens to these: `ui_*` where Godot has
@@ -245,6 +315,59 @@ impl FormaCore {
             out.push(&d);
         }
         out
+    }
+
+    /// The library's views (hierarchies): `{ id, name, description }`.
+    #[func]
+    fn views(&self) -> Array<VarDictionary> {
+        let mut out = Array::new();
+        let Some(core) = &self.core else { return out };
+        for entry in &core.views.views {
+            let mut d = VarDictionary::new();
+            d.set("id", entry.view.id.as_str());
+            d.set("name", entry.view.name.as_str());
+            d.set(
+                "description",
+                entry.view.description.as_deref().unwrap_or(""),
+            );
+            out.push(&d);
+        }
+        out
+    }
+
+    /// The view Forma opens on: the user's choice, else the first that works.
+    #[func]
+    fn default_view(&self) -> GString {
+        let Some(core) = &self.core else {
+            return GString::new();
+        };
+        let setting = core
+            .library
+            .setting_text(forma_core::hierarchy::DEFAULT_VIEW_SETTING)
+            .ok()
+            .flatten();
+        let (view, _) = core.views.boot_view(setting.as_deref(), None);
+        GString::from(view.map_or("", |v| v.id.as_str()))
+    }
+
+    /// The page of `view` at `path` (group keys and branch ids, from the root down), as the
+    /// core's `Browse`: `{ view, path, trail, listing: { kind: groups|branches|games, items,
+    /// total, groupBy }, filtered }`. Nil when the view does not exist.
+    #[func]
+    fn browse(&self, view: GString, path: PackedStringArray, offset: i64, limit: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Some(view) = core.views.get(&view.to_string()) else {
+            godot_error!("forma: no view `{view}`");
+            return Variant::nil();
+        };
+        let path: Vec<String> = path.as_slice().iter().map(ToString::to_string).collect();
+        let page = Page {
+            offset: u32::try_from(offset.max(0)).unwrap_or(0),
+            limit: u32::try_from(limit.clamp(1, 1000)).unwrap_or(100),
+        };
+        serialised("browse", core.library.browse(view, &path, page))
     }
 
     /// A page of a system's games, as the `systems` view lists them: `{ id, name, year,
