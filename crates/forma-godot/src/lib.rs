@@ -15,6 +15,7 @@ use forma_core::bios::{self, BiosState, Table};
 use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
+use forma_core::system_settings::SystemSettings;
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
 use forma_core::{Library, Paths};
 use godot::classes::{
@@ -71,6 +72,8 @@ struct Core {
     input: Option<InputHandle>,
     /// Batocera's list of BIOS files, read from its script the first time it is asked.
     bios: OnceLock<Option<Table>>,
+    /// Batocera's system settings; `None` off Batocera.
+    system: Option<SystemSettings>,
 }
 
 impl Core {
@@ -338,6 +341,12 @@ impl FormaCore {
         })
         .map_err(|e| godot_warn!("forma: no gamepads for launches: {e}"))
         .ok();
+        let system = forma_core::host::on_batocera().then(|| {
+            SystemSettings::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths.batocera_conf(),
+            )
+        });
         self.core = Some(Core {
             paths,
             library,
@@ -345,6 +354,7 @@ impl FormaCore {
             thumbnails,
             input,
             bios: OnceLock::new(),
+            system,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -508,6 +518,40 @@ impl FormaCore {
             out.push(&d);
         }
         out
+    }
+
+    /// What the box is: `[{ label, value }]` (Batocera's version, model, storage…). Empty off
+    /// Batocera.
+    #[func]
+    fn system_info(&self) -> Variant {
+        let Some(system) = self.core.as_ref().and_then(|c| c.system.as_ref()) else {
+            return VarArray::new().to_variant();
+        };
+        serialised("system info", Ok(system.info()))
+    }
+
+    /// Batocera's system settings: `[{ key, label, section, description, kind, choices,
+    /// min, max, step, value, applies }]`. Empty off Batocera.
+    #[func]
+    fn system_settings(&self) -> Variant {
+        let Some(system) = self.core.as_ref().and_then(|c| c.system.as_ref()) else {
+            return VarArray::new().to_variant();
+        };
+        serialised("system settings", Ok(system.get()))
+    }
+
+    /// Sets a system setting, or unsets it with null (Batocera's default applies). Empty when
+    /// done, or why not.
+    #[func]
+    fn set_system_setting(&self, key: GString, value: Variant) -> GString {
+        let Some(system) = self.core.as_ref().and_then(|c| c.system.as_ref()) else {
+            return GString::from("System settings are only on Batocera");
+        };
+        let value = (!value.is_nil()).then(|| value.to_string());
+        match system.set(&key.to_string(), value.as_deref()) {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
     }
 
     /// The BIOS files of every system with games that lists some: `{ system, fullname,
