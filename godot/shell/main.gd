@@ -45,6 +45,7 @@ var _game_info: Label
 var _hud: Label
 var _cover: ColorRect
 var _menu: Menu
+var _keyboard: Keyboard
 var _confirming := ""
 var _confirm_until := 0
 
@@ -202,6 +203,9 @@ func _build() -> void:
 
 	_menu = Menu.new()
 	add_child(_menu)
+	# Over the menu: it answers what the menu asks.
+	_keyboard = Keyboard.new()
+	add_child(_keyboard)
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -262,6 +266,11 @@ func _view_rows() -> Array:
 
 # --- Select's menu on a game ---------------------------------------------------------------
 
+## "1 player", "2 players", "1-4 players".
+func _players(players: String) -> String:
+	return "%s player%s" % [players, "" if players == "1" else "s"]
+
+
 func _game_line(game: Dictionary) -> String:
 	return ("★ " if game.get("favorite", false) else "") + String(game.name)
 
@@ -307,6 +316,8 @@ func _filter_summary() -> String:
 	if f.is_empty():
 		return "Every game: narrow the list down"
 	var bits: Array[String] = []
+	if f.has("name"):
+		bits.append("“%s”" % f.name)
 	if f.get("favorites", false):
 		bits.append("favourites")
 	for property in FILTERS:
@@ -322,6 +333,8 @@ func _filter_rows() -> Array:
 	if not options is Dictionary:
 		return []
 	var rows := [
+		{ "label": "Name contains: %s" % f.get("name", "any"),
+			"detail": "Words in the game's name, typed with the keyboard", "run": _ask_name },
 		{ "label": "Favourites only: %s" % ("on" if f.get("favorites", false) else "off"),
 			"detail": "Only the games marked with a star",
 			"run": func() -> void: _set_filter("favorites", not f.get("favorites", false)) },
@@ -339,6 +352,12 @@ func _filter_rows() -> Array:
 			"run": func() -> void: _apply_filter({}) })
 	rows[0]["heading"] = "%d of %d games" % [options.total, options.all]
 	return rows
+
+
+func _ask_name() -> void:
+	var typed = await _keyboard.ask("Name contains", _filter().get("name", ""))
+	if typed is String:
+		_set_filter("name", typed.strip_edges() if typed.strip_edges() != "" else null)
 
 
 func _choice_rows(key: String, choices: Array) -> Array:
@@ -666,7 +685,7 @@ func _select_game(index: int, animate := true) -> void:
 	if g.get("genre") is String:
 		bits.append(g.genre)
 	if g.get("players") is String:
-		bits.append("%s players" % g.players)
+		bits.append(_players(g.players))
 	_game_info.text = " · ".join(bits)
 	_show_art(g.id)
 
@@ -765,6 +784,7 @@ func _bench() -> void:
 	_press("ui_accept")
 	await _settle()
 	_press("ui_down")
+	_press("ui_down")
 	_press("ui_accept")
 	await _settle()
 	_press("ui_down")
@@ -774,6 +794,26 @@ func _bench() -> void:
 	_press("ui_cancel")
 	await _settle()
 	print("forma bench: filter %d → %d games (%s), back → %d" % [before, narrowed, _filter_summary(), games.size()])
+	_press("forma_select")
+	await _settle()
+	_press("ui_down")
+	_press("ui_down")
+	_press("ui_accept")
+	await _settle()
+	_press("ui_accept")
+	await _settle()
+	for c in "zel":
+		var key := InputEventKey.new()
+		key.pressed = true
+		key.unicode = c.unicode_at(0)
+		Input.parse_input_event(key)
+	await _settle()
+	_shot(shots, "keyboard")
+	_press("forma_start")
+	await _settle()
+	print("forma bench: name filter → %d games (%s)" % [games.size(), _filter_summary()])
+	_press("ui_cancel")
+	await _settle()
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
 	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
 	if OS.get_environment("FORMA_LAUNCHER") == "mock":
