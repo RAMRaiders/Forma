@@ -88,6 +88,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_select_system(system_index - 1)
 			elif event.is_action_pressed("ui_accept"):
 				_open_system()
+			elif event.is_action_pressed("ui_cancel") and OS.get_environment("FORMA_BESIDE") == "1":
+				# Tried beside the current Forma (scripts/batocera/try-godot.sh): Back closes it.
+				get_tree().quit()
 		Screen.GAMES:
 			if event.is_action_pressed("ui_down", true):
 				_select_game(game_index + 1)
