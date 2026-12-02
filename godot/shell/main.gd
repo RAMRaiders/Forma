@@ -340,6 +340,8 @@ func _start_rows() -> Array:
 		{ "heading": "Play", "label": "Achievements",
 			"detail": "Your RetroAchievements account and how achievements work",
 			"run": func() -> void: _menu.push("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows()) },
+		{ "label": "Netplay", "detail": "Join a room online or on your network, and how others reach you",
+			"run": func() -> void: _menu.push("Netplay", NetplayPage.new(_menu, _keyboard).rows()) },
 		{ "heading": "Settings", "label": "Emulator options",
 			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
 			"run": _open_options.bind("", -1, "Emulator options") },
@@ -396,6 +398,8 @@ func _game_rows(game: Dictionary) -> Array:
 			"run": _game_details.bind(game.id) },
 		{ "label": "Collections", "detail": _in_collections(game.id),
 			"run": func() -> void: _menu.push("Collections", _game_collection_rows(game)) },
+		{ "label": "Host netplay", "detail": "Start it for others to join, as Start → Netplay sets it",
+			"run": func() -> void: _menu.push("Host netplay", NetplayPage.host_rows(_menu, _keyboard, game)) },
 		{ "heading": "Emulator options", "label": "For this game",
 			"detail": "Its own core and options, over its system's",
 			"run": _open_options.bind("", game.id, game.name) },
@@ -1052,6 +1056,20 @@ func _bench() -> void:
 	await _settle()
 	_shot(shots, "achievements")
 	print("forma bench: achievements %d rows, first %s" % [_menu._pages[-1].rows.size(), _menu._pages[-1].rows[0].label])
+	_menu.close()
+	await _settle()
+	var netplay := NetplayPage.new(_menu, _keyboard)
+	_menu.open("Netplay", netplay.rows())
+	await _settle()
+	_shot(shots, "netplay")
+	var lobby = Core.netplay_lobby(false)
+	var joinable := 0
+	if lobby is Dictionary and lobby.has("data"):
+		for room: Dictionary in lobby.data:
+			if netplay._blocker(room) == "":
+				joinable += 1
+	print("forma bench: netplay %d rows; lobby %s rooms, %d joinable here" % [_menu._pages[-1].rows.size(),
+		lobby.data.size() if lobby is Dictionary and lobby.has("data") else lobby, joinable])
 	if test_library:
 		Core.set_setting("bench.check", { "a": 1 })
 		var back = Core.setting("bench.check")
@@ -1174,6 +1192,10 @@ func _bench() -> void:
 		var ended: Array = await Core.game_ended
 		print("forma bench: game round trip %d ms, %d s played, error '%s', drawing %s" % [
 			Time.get_ticks_msec() - started, ended[1], ended[3], RenderingServer.render_loop_enabled])
+		await get_tree().create_timer(3.5).timeout
+		var hosting: bool = Core.launch_with(games[game_index].id, { "netplay": { "mode": "host", "password": "pw" } })
+		ended = await Core.game_ended
+		print("forma bench: netplay host started %s, error '%s'" % [hosting, ended[3]])
 	get_tree().quit()
 
 

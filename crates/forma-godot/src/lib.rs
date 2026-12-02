@@ -16,6 +16,7 @@ use forma_core::bios::{self, BiosState, Table};
 use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
+use forma_core::net::netplay;
 use forma_core::options::{Options, Scope};
 use forma_core::system_settings::SystemSettings;
 use forma_core::systems::{System, load_systems};
@@ -84,6 +85,23 @@ struct Core {
 }
 
 impl Core {
+    /// Rooms matched to the games and cores here; `owned_only`: games on this box, answering
+    /// within a second.
+    fn rooms_here(&self, mut rooms: Vec<netplay::Room>, owned_only: bool) -> Vec<netplay::Room> {
+        static CORES: OnceLock<netplay::Cores> = OnceLock::new();
+        if let Err(e) = netplay::match_local(&mut rooms, &self.library) {
+            godot_warn!("forma: netplay rooms: {e}");
+        }
+        netplay::match_cores(&mut rooms, CORES.get_or_init(netplay::Cores::batocera));
+        let filter = netplay::RoomFilter {
+            owned: owned_only,
+            max_ping_ms: owned_only.then_some(1000),
+            ..Default::default()
+        };
+        filter.apply(&mut rooms, &netplay::tcp_ping);
+        rooms
+    }
+
     /// The options level: every game (`system` empty, `game_id` -1), a system, or a game; and
     /// the system it needs (its emulators and cores).
     fn options_scope(&self, system: &str, game_id: i64) -> Result<(Scope, Option<System>), String> {
@@ -797,6 +815,58 @@ impl FormaCore {
     /// gamelist. False, with the reason printed, when it cannot start (or one is running).
     #[func]
     fn launch(&mut self, game_id: i64) -> bool {
+        self.start_game(game_id, LaunchRequest::default())
+    }
+
+    /// `launch` with a request: `{ emulator, core, netplay: { mode: "host", password } or
+    /// { mode: "client", host, port, session, password, spectate } }`.
+    #[func]
+    fn launch_with(&mut self, game_id: i64, request: VarDictionary) -> bool {
+        match serde_json::from_value::<LaunchRequest>(from_variant(&request.to_variant())) {
+            Ok(request) => self.start_game(game_id, request),
+            Err(e) => {
+                godot_error!("forma: launch request: {e}");
+                false
+            }
+        }
+    }
+
+    /// Open rooms in the libretro lobby, each matched to a game and core here: `{ data:
+    /// [room], stale }` (stale: saved from a moment ago, offline), or `{ error }`. With
+    /// `owned_only`, only rooms for games on this box answering within a second.
+    /// A room: `{ username, gameName, coreName, pingMs, hasPassword, hasSpectatePassword,
+    /// localGameId, core, join: { host, port, session } }`. Waits on the network.
+    #[func]
+    fn netplay_lobby(&self, owned_only: bool) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let http = forma_core::net::UreqHttp::default();
+        let cache = forma_core::net::Cache::new(core.paths.cache_dir().join("http"));
+        match netplay::lobby(&http, &cache) {
+            Ok(mut fetched) => {
+                fetched.data = core.rooms_here(fetched.data, owned_only);
+                serialised("lobby", Ok(fetched))
+            }
+            Err(e) => {
+                let mut out = VarDictionary::new();
+                out.set("error", e.to_string().as_str());
+                out.to_variant()
+            }
+        }
+    }
+
+    /// RetroArch hosts on the local network, listened for a second and a half.
+    #[func]
+    fn netplay_lan(&self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let rooms = netplay::discover_lan(std::time::Duration::from_millis(1500));
+        serialised("lan", Ok(core.rooms_here(rooms, false)))
+    }
+
+    fn start_game(&mut self, game_id: i64, request: LaunchRequest) -> bool {
         let Some(core) = &self.core else { return false };
         if self.playing.swap(true, Ordering::SeqCst) {
             return false;
@@ -806,7 +876,6 @@ impl FormaCore {
             .as_ref()
             .map(InputHandle::controllers)
             .unwrap_or_default();
-        let request = LaunchRequest::default();
         let prepared =
             match launch::prepare(&core.library, &core.paths, game_id, &request, &controllers) {
                 Ok(p) => p,
