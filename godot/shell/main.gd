@@ -17,7 +17,7 @@ const ACCENT := Color("4cc9f0")
 const TEXT := Color("e8ecf4")
 const DIM := Color("8a93a8")
 
-enum Screen { LOADING, SYSTEMS, GAMES }
+enum Screen { LOADING, SYSTEMS, GAMES, PLAYING }
 
 var screen := Screen.LOADING
 var systems: Array[Dictionary] = []
@@ -49,6 +49,8 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(BG)
 	_build()
 	_show_loading()
+	Core.game_started.connect(_on_game_started)
+	Core.game_ended.connect(_on_game_ended)
 	# One frame for the loading screen to be drawn, then the core starts.
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -100,6 +102,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_select_game(game_index + ROWS_SHOWN)
 			elif event.is_action_pressed("ui_left", true):
 				_select_game(game_index - ROWS_SHOWN)
+			elif event.is_action_pressed("ui_accept"):
+				if not Core.launch(games[game_index].id):
+					_game_info.text = "This game could not start."
 			elif event.is_action_pressed("ui_cancel"):
 				_show_systems()
 
@@ -204,6 +209,35 @@ func _card(system: Dictionary) -> Control:
 	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	card.add_child(name)
 	return card
+
+
+# --- A game running --------------------------------------------------------------------------
+
+# While the emulator has the screen, nothing here reacts to the pad and nothing is drawn: the
+# game gets the whole GPU. Drawing stops once the emulator's window has had time to open.
+const STEP_ASIDE := 3.0
+
+
+func _on_game_started(_game_id: int, name: String) -> void:
+	screen = Screen.PLAYING
+	_games_view.visible = false
+	_loading.text = "Starting %s…" % name
+	_loading.visible = true
+	await get_tree().create_timer(STEP_ASIDE).timeout
+	if screen == Screen.PLAYING:
+		RenderingServer.render_loop_enabled = false
+
+
+func _on_game_ended(_game_id: int, seconds: int, _exit_code: int, error: String) -> void:
+	RenderingServer.render_loop_enabled = true
+	print("forma: game ended after %d s %s" % [seconds, error])
+	_loading.visible = false
+	_loading.text = "Forma"
+	screen = Screen.GAMES
+	_games_view.visible = true
+	_select_game(game_index, false)
+	if error != "":
+		_game_info.text = "The game did not start: %s" % error
 
 
 # --- Warming up ---------------------------------------------------------------------------
@@ -400,6 +434,13 @@ func _bench() -> void:
 		await get_tree().create_timer(0.08).timeout
 	var list := _stats()
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
+	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
+	if OS.get_environment("FORMA_LAUNCHER") == "mock":
+		var started := Time.get_ticks_msec()
+		_press("ui_accept")
+		var ended: Array = await Core.game_ended
+		print("forma bench: game round trip %d ms, %d s played, error '%s', drawing %s" % [
+			Time.get_ticks_msec() - started, ended[1], ended[3], RenderingServer.render_loop_enabled])
 	get_tree().quit()
 
 
