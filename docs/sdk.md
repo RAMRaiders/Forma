@@ -456,7 +456,18 @@ if (stale) note("Offline: showing the last known progress");
 ```
 
 Both answer with `{ data, stale, fetchedAt }`: offline, Forma serves the last answer it got,
-with `stale: true`. Badge, icon and avatar URLs are served by Forma itself, so a theme needs no
+with `stale: true`.
+
+`game()` answers at once from the copy Forma stored, whatever its age; only a game never fetched
+waits for the network. When that copy is over 5 minutes old and the box is online, Forma fetches
+it again in the background and sends **`ra:game`** `{ gameId, game }` if it changed (since
+1.49.0). Redraw if that game is still the one shown:
+
+````ts
+forma.events.on('ra:game', ({ gameId, game }) => {
+  if (gameId === shown?.id) drawAchievements(game.data);
+});
+``` Badge, icon and avatar URLs are served by Forma itself, so a theme needs no
 `network` permission to show them.
 
 `game()` needs only the sign-in below; without a web API key its `earnedAt` values are empty
@@ -672,3 +683,4 @@ The mock's data is generated from the engine by
 `cargo run -p forma-core --example mock_snapshot > packages/sdk/src/mock/library.json`. A Rust
 test fails if the committed file is stale, and a TypeScript test checks every type here against
 it, field by field.
+````

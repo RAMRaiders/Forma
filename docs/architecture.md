@@ -50,6 +50,16 @@ Data flows in from three sources, and each field records which one set it:
 
 Forma still launches through Batocera's own `emulatorlauncher`.
 
+### Into memory first
+
+Before anything else touches the disk, Forma reads `library.db` and its WAL once, start to end
+(`forma_core::warm_library`), and again after each game in the background. On a Pi 5 with the
+library on a USB hard disk, the same list query took 43 ms with the file in memory, 1.4 s
+without, and 8 s without while big files were read off the same disk; in memory, other reads of
+the disk made no difference. The read-ahead (39 MB) takes ~0.2 s; the theme was ready 2.5 s
+after a cold start instead of 24 s. `examples/bench_browse` times every view against a real
+library file.
+
 ### Staying current
 
 Boot reads the database as it is; a background thread (`forma_core::sync`) then reconciles it
@@ -93,6 +103,21 @@ code, only for games whose searchable text changed, cut it to 1.19 s. Expect a R
 several times slower: the spike (#39) measures it on real hardware. Cold boot is the number that
 matters most and is independent of library size, since it reads one system's rows.
 
+## Offline first
+
+Everything works without the internet; online features add to it when there is a connection.
+
+- **Nothing waits on the network.** Forma's HTTP clients go through `net::Gated`, which asks the
+  status check (connman, every 5 s) before each request. With no internet, requests fail at once
+  and callers serve what they stored (`stale: true`). "Unknown" (not a Batocera box, or not
+  checked yet) counts as online.
+- **Stored first, refreshed after.** Answers from services (RetroAchievements, the netplay lobby,
+  catalogues) are kept on disk. A UI call is answered from that copy; when it is old and the box
+  is online, a background fetch updates it and an event tells the theme (`ra:game` for a
+  game's achievements). Only something never fetched waits for the network.
+- **Computed once.** What takes long (file hashes, LaunchBox matches) is worked out once, at a
+  natural moment (a file change, a scrape), stored, and read from then on.
+
 ## Input
 
 Gamepads are read in Rust (gilrs, using SDL's controller database) and delivered to the theme as
@@ -107,6 +132,11 @@ Input pauses while a game runs, since the emulator owns the controllers then. Th
 use the browser Gamepad API directly.
 
 ## Decisions to revisit
+
+- **The UI's renderer.** WebKitGTK redraws the whole screen for every frame of a smooth
+  animation on the Pi, and is the heaviest part of Forma in memory. Spike #322 measures a Godot 4
+  UI on the same Rust core against today's on a Pi 5 and a PC, before anything changes. The
+  performance budget it is held to is in #316.
 
 - **Runtime.** Tauri needs WebKitGTK on Linux, which Batocera does not ship. Spike #39 decides
   whether that is viable on x86_64 and RPi4. Findings go in
