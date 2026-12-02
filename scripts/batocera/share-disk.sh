@@ -11,7 +11,7 @@
 #
 # Called by Batocera's S11share from /boot/batocera-boot.conf, in place of the part lines:
 #   sharedevice=DEVICES
-#   sharedevice_cmd1=/boot/forma/share-disk.sh <uuid> ROMS:/roms BIOS:/bios SAVES:/saves
+#   sharedevice_cmd1=sh /boot/forma/share-disk.sh <uuid> ROMS:/roms BIOS:/bios SAVES:/saves
 # It always succeeds: without the disk, what Batocera mounted from the card stays, and Forma
 # uses the box's own library (forma-standalone's choose_library).
 

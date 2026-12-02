@@ -63,7 +63,7 @@ three minutes of black screen before the box boots from its card.
 
 ```
 sharedevice=DEVICES
-sharedevice_cmd1=/boot/forma/share-disk.sh <uuid> ROMS:/roms BIOS:/bios SAVES:/saves
+sharedevice_cmd1=sh /boot/forma/share-disk.sh <uuid> ROMS:/roms BIOS:/bios SAVES:/saves
 ```
 
 No USB storage device 6 s after it starts means no disk: the box boots from its card at once.
