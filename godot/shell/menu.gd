@@ -96,6 +96,19 @@ func refresh(rows: Array) -> void:
 		_draw_page()
 
 
+## Selects the row whose label starts with `label` and runs it, as A would. For the bench.
+func choose(label: String) -> bool:
+	if not is_open():
+		return false
+	var page: Dictionary = _pages[-1]
+	for i in page.rows.size():
+		if String(page.rows[i].label).trim_prefix("✓ ").trim_prefix("● ").begins_with(label):
+			_select(i, false)
+			page.rows[i].run.call()
+			return true
+	return false
+
+
 func back() -> void:
 	_pages.pop_back()
 	if _pages.is_empty():

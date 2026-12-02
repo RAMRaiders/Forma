@@ -242,7 +242,9 @@ const CONFIRM_MS := 3000
 
 func _start_rows() -> Array:
 	return [
-		{ "heading": "Library", "label": "Views", "detail": "Organise the library another way",
+		{ "heading": "Library", "label": "Collections", "detail": "Your own lists of games",
+			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
+		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
 		{ "heading": "Power", "label": "Switch to ES",
 			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
@@ -288,9 +290,97 @@ func _game_rows(game: Dictionary) -> Array:
 			"run": _toggle_favourite.bind(game) },
 		{ "label": "Details", "detail": "Released, made by, played, what it is about",
 			"run": _game_details.bind(game.id) },
+		{ "label": "Collections", "detail": _in_collections(game.id),
+			"run": func() -> void: _menu.push("Collections", _game_collection_rows(game)) },
 		{ "heading": "This list", "label": "Filter", "detail": _filter_summary(),
 			"run": func() -> void: _menu.push("Filter", _filter_rows()) },
 	]
+
+
+# --- Collections ---------------------------------------------------------------------------
+
+func _collection_rows() -> Array:
+	var rows := []
+	var all = Core.collections()
+	for c: Dictionary in (all if all is Array else []):
+		rows.append({ "label": c.name, "detail": "%d games" % c.games,
+			"run": func() -> void: _menu.push(c.name, [
+				{ "label": "Open", "detail": "Its games, as a list", "run": _open_collection.bind(c.name) },
+				{ "label": "Delete", "detail": "The list goes; its games stay. Press A twice",
+					"danger": true, "run": _delete_collection.bind(c.name) },
+			]) })
+	rows.append({ "heading": "New" if not rows.is_empty() else "", "label": "New collection",
+		"detail": "Name it with the keyboard", "run": _new_collection.bind(-1) })
+	return rows
+
+
+func _game_collection_rows(game: Dictionary) -> Array:
+	var rows := []
+	var mine := Core.collections_of(game.id)
+	var all = Core.collections()
+	for c: Dictionary in (all if all is Array else []):
+		var member: bool = c.name in mine
+		rows.append({ "label": ("✓ " if member else "") + c.name,
+			"detail": "Take it out" if member else "Put it in",
+			"run": func() -> void:
+				if Core.set_in_collection(c.name, game.id, not member):
+					_menu.refresh(_game_collection_rows(game))
+					_menu.notify(("Taken out of %s" if member else "Put in %s") % c.name) })
+	rows.append({ "label": "New collection with this game", "detail": "Name it with the keyboard",
+		"run": _new_collection.bind(game.id) })
+	return rows
+
+
+func _in_collections(game_id: int) -> String:
+	var mine := Core.collections_of(game_id)
+	return "In " + ", ".join(mine) if not mine.is_empty() else "Put it in one of your lists"
+
+
+## Asks a name and makes the collection, with `game_id` in it when there is one (not -1).
+func _new_collection(game_id: int) -> void:
+	var typed = await _keyboard.ask("New collection")
+	if not typed is String or typed.strip_edges() == "":
+		return
+	var name: String = Core.create_collection(typed.strip_edges())
+	if name == "":
+		_menu.notify("Could not make that collection")
+		return
+	if game_id >= 0:
+		Core.set_in_collection(name, game_id, true)
+		_menu.refresh(_game_collection_rows(Core.game(game_id)))
+	else:
+		_menu.refresh(_collection_rows())
+	_menu.notify("Made %s" % name)
+
+
+func _delete_collection(name: String) -> void:
+	var now := Time.get_ticks_msec()
+	if _confirming != "delete " + name or now > _confirm_until:
+		_confirming = "delete " + name
+		_confirm_until = now + CONFIRM_MS
+		_menu.notify("Press A again to delete %s" % name)
+		return
+	_confirming = ""
+	if Core.delete_collection(name):
+		_menu.back()
+		_menu.refresh(_collection_rows())
+		_menu.notify("Deleted %s" % name)
+
+
+## Shows a collection's games: the collections view, at that collection.
+func _open_collection(name: String) -> void:
+	_menu.close()
+	view = "collections"
+	levels.clear()
+	var root = Core.browse(view, PackedStringArray(), 0, PAGE)
+	if root is Dictionary:
+		for item: Dictionary in root.listing.get("items", []):
+			if item.get("name") == name:
+				levels.append({ "path": PackedStringArray(), "listing": root.listing, "index": 0 })
+				if _go(PackedStringArray([item.id])):
+					return
+	_open_view(view)
+	_menu.notify("%s has no game on this box" % name)
 
 
 # --- Filtering a game list ----------------------------------------------------------------
@@ -764,28 +854,23 @@ func _bench() -> void:
 	# Select on a game: favourite on and off again, then its details.
 	_press("forma_select")
 	await _settle()
-	_press("ui_accept")
+	_menu.choose("Add to favourites")
 	await _settle()
-	_press("ui_accept")
+	_menu.choose("Remove from favourites")
 	await _settle()
-	_press("ui_down")
-	_press("ui_accept")
+	_menu.choose("Details")
 	await _settle()
 	_shot(shots, "details")
-	_press("forma_start")
+	_menu.close()
 	await _settle()
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
 	# Filter by the first letter offered, then Back clears it.
 	var before := games.size()
 	_press("forma_select")
 	await _settle()
-	_press("ui_down")
-	_press("ui_down")
-	_press("ui_accept")
+	_menu.choose("Filter")
 	await _settle()
-	_press("ui_down")
-	_press("ui_down")
-	_press("ui_accept")
+	_menu.choose("Letter")
 	await _settle()
 	_press("ui_down")
 	_press("ui_accept")
@@ -796,11 +881,9 @@ func _bench() -> void:
 	print("forma bench: filter %d → %d games (%s), back → %d" % [before, narrowed, _filter_summary(), games.size()])
 	_press("forma_select")
 	await _settle()
-	_press("ui_down")
-	_press("ui_down")
-	_press("ui_accept")
+	_menu.choose("Filter")
 	await _settle()
-	_press("ui_accept")
+	_menu.choose("Name contains")
 	await _settle()
 	for c in "zel":
 		var key := InputEventKey.new()
@@ -813,6 +896,18 @@ func _bench() -> void:
 	await _settle()
 	print("forma bench: name filter → %d games (%s)" % [games.size(), _filter_summary()])
 	_press("ui_cancel")
+	await _settle()
+	var game_name: String = games[game_index].name
+	var made: String = Core.create_collection("Bench list")
+	Core.set_in_collection(made, games[game_index].id, true)
+	_open_collection(made)
+	await _settle()
+	var listed := games.size()
+	Core.delete_collection(made)
+	print("forma bench: collection %s: %d game (%s), in it %s" % [made, listed, game_name, games[0].name if listed > 0 else "-"])
+	_open_view(Core.default_view())
+	await _settle()
+	_press("ui_accept")
 	await _settle()
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
 	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
