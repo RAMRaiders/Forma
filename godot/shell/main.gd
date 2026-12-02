@@ -107,8 +107,6 @@ func _unhandled_input(event: InputEvent) -> void:
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
 				_back()
-			elif event.is_action_pressed("forma_select"):
-				_open_game_menu()
 		Screen.GAMES:
 			if event.is_action_pressed("ui_down", true):
 				_select_game(game_index + 1)
@@ -123,6 +121,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					_game_info.text = "This game could not start."
 			elif event.is_action_pressed("ui_cancel"):
 				_back()
+			elif event.is_action_pressed("forma_select"):
+				_open_game_menu()
 
 
 # --- Building -----------------------------------------------------------------------------
@@ -279,7 +279,101 @@ func _game_rows(game: Dictionary) -> Array:
 			"run": _toggle_favourite.bind(game) },
 		{ "label": "Details", "detail": "Released, made by, played, what it is about",
 			"run": _game_details.bind(game.id) },
+		{ "heading": "This list", "label": "Filter", "detail": _filter_summary(),
+			"run": func() -> void: _menu.push("Filter", _filter_rows()) },
 	]
+
+
+# --- Filtering a game list ----------------------------------------------------------------
+
+## What a filter property is called, and the core's names for it in the filter and its options.
+const FILTERS := [
+	["Letter", "letter", "letters"],
+	["Genre", "genre", "genres"],
+	["Developer", "developer", "developers"],
+	["Publisher", "publisher", "publishers"],
+	["Region", "region", "regions"],
+	["Year", "year", "years"],
+	["Players", "players", "players"],
+]
+
+
+func _filter() -> Dictionary:
+	return levels[-1].get("filter", {})
+
+
+func _filter_summary() -> String:
+	var f := _filter()
+	if f.is_empty():
+		return "Every game: narrow the list down"
+	var bits: Array[String] = []
+	if f.get("favorites", false):
+		bits.append("favourites")
+	for property in FILTERS:
+		if f.has(property[1]):
+			bits.append("%s %s" % [String(property[0]).to_lower(), f[property[1]]])
+	return "Showing " + ", ".join(bits)
+
+
+func _filter_rows() -> Array:
+	var level: Dictionary = levels[-1]
+	var f := _filter()
+	var options = Core.filter_options(view, level.path, f)
+	if not options is Dictionary:
+		return []
+	var rows := [
+		{ "label": "Favourites only: %s" % ("on" if f.get("favorites", false) else "off"),
+			"detail": "Only the games marked with a star",
+			"run": func() -> void: _set_filter("favorites", not f.get("favorites", false)) },
+	]
+	for property in FILTERS:
+		var choices: Array = options.get(property[2], [])
+		if choices.is_empty() and not f.has(property[1]):
+			continue
+		var now = f.get(property[1])
+		rows.append({ "label": "%s: %s" % [property[0], now if now != null else "any"],
+			"detail": "%d to choose from" % choices.size(),
+			"run": func() -> void: _menu.push(property[0], _choice_rows(property[1], choices)) })
+	if not f.is_empty():
+		rows.append({ "label": "Clear the filter", "detail": "Every game in the list again",
+			"run": func() -> void: _apply_filter({}) })
+	rows[0]["heading"] = "%d of %d games" % [options.total, options.all]
+	return rows
+
+
+func _choice_rows(key: String, choices: Array) -> Array:
+	var rows := [{ "label": "Any", "detail": "Not filtered by this",
+		"run": func() -> void: _set_filter(key, null) }]
+	for choice: Dictionary in choices:
+		var value = int(choice.value) if key in ["year", "players"] else choice.value
+		rows.append({ "label": choice.value, "detail": "%d games" % choice.count,
+			"run": func() -> void: _set_filter(key, value) })
+	return rows
+
+
+func _set_filter(key: String, value) -> void:
+	var f := _filter().duplicate()
+	if value == null or (value is bool and not value):
+		f.erase(key)
+	else:
+		f[key] = value
+	_apply_filter(f)
+
+
+## Shows the list again through `filter`. One that would leave nothing is not set.
+func _apply_filter(filter: Dictionary) -> void:
+	var level: Dictionary = levels[-1]
+	var page = Core.browse_filtered(view, level.path, 0, PAGE, filter)
+	if not page is Dictionary or page.listing.get("items", []).is_empty():
+		_menu.notify("No game left with that")
+		return
+	level.listing = page.listing
+	level.filter = filter
+	level.index = 0
+	games = level.listing.items
+	_select_game(0, false)
+	_menu.close()
+	_menu.notify(_filter_summary())
 
 
 func _toggle_favourite(game: Dictionary) -> void:
@@ -470,6 +564,9 @@ func _show_level() -> void:
 ## Back: up a level. At the root of a try beside the current Forma
 ## (scripts/batocera/try-godot.sh), it closes the Godot UI.
 func _back() -> void:
+	if screen == Screen.GAMES and not _filter().is_empty():
+		_apply_filter({})
+		return
 	if levels.size() > 1:
 		levels.pop_back()
 		_show_level()
@@ -659,6 +756,24 @@ func _bench() -> void:
 	_press("forma_start")
 	await _settle()
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
+	# Filter by the first letter offered, then Back clears it.
+	var before := games.size()
+	_press("forma_select")
+	await _settle()
+	_press("ui_down")
+	_press("ui_down")
+	_press("ui_accept")
+	await _settle()
+	_press("ui_down")
+	_press("ui_accept")
+	await _settle()
+	_press("ui_down")
+	_press("ui_accept")
+	await _settle()
+	var narrowed := games.size()
+	_press("ui_cancel")
+	await _settle()
+	print("forma bench: filter %d → %d games (%s), back → %d" % [before, narrowed, _filter_summary(), games.size()])
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
 	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
 	if OS.get_environment("FORMA_LAUNCHER") == "mock":
@@ -670,11 +785,13 @@ func _bench() -> void:
 	get_tree().quit()
 
 
+## A press and its release, as a pad gives them: a second press of a held action is not one.
 func _press(action: String) -> void:
-	var event := InputEventAction.new()
-	event.action = action
-	event.pressed = true
-	Input.parse_input_event(event)
+	for pressed in [true, false]:
+		var event := InputEventAction.new()
+		event.action = action
+		event.pressed = pressed
+		Input.parse_input_event(event)
 
 
 func _settle() -> void:
