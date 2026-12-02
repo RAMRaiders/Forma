@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime};
 
+use forma_core::batocera::BatoceraSettings;
 use forma_core::bios::{self, BiosState, Table};
 use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
@@ -78,6 +79,8 @@ struct Core {
     system: Option<SystemSettings>,
     /// Batocera's emulator options; `None` off Batocera.
     options: Option<Options>,
+    /// batocera.conf's own keys (RetroAchievements, netplay…); `None` off Batocera.
+    batocera: Option<BatoceraSettings>,
 }
 
 impl Core {
@@ -396,6 +399,12 @@ impl FormaCore {
                 &paths.userdata,
             )
         });
+        let batocera = forma_core::host::on_batocera().then(|| {
+            BatoceraSettings::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths.batocera_conf(),
+            )
+        });
         self.core = Some(Core {
             paths,
             library,
@@ -405,6 +414,7 @@ impl FormaCore {
             bios: OnceLock::new(),
             system,
             options,
+            batocera,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -653,6 +663,84 @@ impl FormaCore {
             Ok(()) => GString::new(),
             Err(e) => GString::from(e.as_str()),
         }
+    }
+
+    /// batocera.conf's keys under `prefix`: `[{ key, value, kind, set, choices }]` (a secret's
+    /// value is null; `set` says whether one is saved). Empty off Batocera.
+    #[func]
+    fn batocera_settings(&self, prefix: GString) -> Variant {
+        let Some(batocera) = self.core.as_ref().and_then(|c| c.batocera.as_ref()) else {
+            return VarArray::new().to_variant();
+        };
+        serialised("batocera settings", Ok(batocera.get(&prefix.to_string())))
+    }
+
+    /// Sets a batocera.conf key. Empty when done, or why not.
+    #[func]
+    fn batocera_set(&self, key: GString, value: GString) -> GString {
+        let Some(batocera) = self.core.as_ref().and_then(|c| c.batocera.as_ref()) else {
+            return GString::from("Only on Batocera");
+        };
+        match batocera.set(&key.to_string(), &value.to_string()) {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
+    }
+
+    /// Signs in to RetroAchievements and saves the account and its token, as ES does:
+    /// `{ name }` as RetroAchievements spells it, or `{ error }`. Blocks while it asks.
+    #[func]
+    fn ra_login(&self, username: GString, password: GString) -> VarDictionary {
+        let mut out = VarDictionary::new();
+        let Some(batocera) = self.core.as_ref().and_then(|c| c.batocera.as_ref()) else {
+            out.set("error", "Only on Batocera");
+            return out;
+        };
+        let http = forma_core::net::UreqHttp::default();
+        match batocera.ra_login(&http, &username.to_string(), &password.to_string()) {
+            Ok(name) => out.set("name", name.as_str()),
+            Err(e) => out.set("error", e.to_string().as_str()),
+        }
+        out
+    }
+
+    /// Signs out of RetroAchievements. Empty when done, or why not.
+    #[func]
+    fn ra_logout(&self) -> GString {
+        let Some(batocera) = self.core.as_ref().and_then(|c| c.batocera.as_ref()) else {
+            return GString::from("Only on Batocera");
+        };
+        match batocera.ra_logout() {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(e.to_string().as_str()),
+        }
+    }
+
+    /// One of Forma's own settings (stored as JSON), or null.
+    #[func]
+    fn setting(&self, key: GString) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        match core.library.setting(&key.to_string()) {
+            Ok(Some(raw)) => {
+                to_variant(&serde_json::from_str(&raw).unwrap_or(serde_json::Value::String(raw)))
+            }
+            _ => Variant::nil(),
+        }
+    }
+
+    /// Sets one of Forma's own settings, or removes it with null.
+    #[func]
+    fn set_setting(&mut self, key: GString, value: Variant) -> bool {
+        let Some(core) = &mut self.core else {
+            return false;
+        };
+        let json = (!value.is_nil()).then(|| from_variant(&value).to_string());
+        core.library
+            .set_setting(&key.to_string(), json.as_deref())
+            .map_err(|e| godot_error!("forma: setting {key}: {e}"))
+            .is_ok()
     }
 
     /// The BIOS files of every system with games that lists some: `{ system, fullname,
