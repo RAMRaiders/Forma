@@ -7,9 +7,13 @@
 //! waits on the network or on decoding art.
 
 use std::path::PathBuf;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Instant, SystemTime};
 
 use forma_core::hierarchy::{Listing, Page, ViewCatalog, load_views};
+use forma_core::input::{self, InputHandle, InputOptions};
+use forma_core::launch::{self, LaunchRequest};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
 use forma_core::{Library, Paths};
 use godot::prelude::*;
@@ -28,9 +32,21 @@ mod entry {
 
 /// What is open once `start` succeeded.
 struct Core {
+    paths: Paths,
     library: Library,
     views: ViewCatalog,
     thumbnails: Thumbnailer,
+    /// The core's own gamepad reader. Godot moves the UI; this one knows the pads the way
+    /// Batocera's launcher wants them, and is paused while a game owns them.
+    input: Option<InputHandle>,
+}
+
+/// How a game session ended, handed from the game's thread to the next frame.
+struct Ended {
+    game_id: i64,
+    seconds: i64,
+    exit_code: i64,
+    error: String,
 }
 
 /// Forma's core, for Godot. Call `start()` once (the loading screen does), then ask.
@@ -39,10 +55,44 @@ struct Core {
 pub struct FormaCore {
     base: Base<Node>,
     core: Option<Core>,
+    playing: Arc<AtomicBool>,
+    ended: Arc<Mutex<Option<Ended>>>,
+}
+
+#[godot_api]
+impl INode for FormaCore {
+    /// A game that ended on its thread is announced here, on Godot's.
+    fn process(&mut self, _delta: f64) {
+        let ended = self
+            .ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(ended) = ended else { return };
+        if let Some(input) = self.core.as_ref().and_then(|c| c.input.as_ref()) {
+            input.set_paused(false);
+        }
+        self.playing.store(false, Ordering::SeqCst);
+        self.signals().game_ended().emit(
+            ended.game_id,
+            ended.seconds,
+            ended.exit_code,
+            &GString::from(ended.error.as_str()),
+        );
+    }
 }
 
 #[godot_api]
 impl FormaCore {
+    /// A game started: the UI steps aside until `game_ended`.
+    #[signal]
+    fn game_started(game_id: i64, name: GString);
+
+    /// The game closed. `exit_code` is -1 when it was killed, `error` empty unless the launch
+    /// failed. Its play time is already recorded.
+    #[signal]
+    fn game_ended(game_id: i64, seconds: i64, exit_code: i64, error: GString);
+
     /// Opens the library (reading it into memory first) and the thumbnail cache. On the first
     /// run, with nothing in the library yet, it imports the ROM folders once. False, with the
     /// reason printed, when it cannot.
@@ -68,10 +118,20 @@ impl FormaCore {
             thumbs::DEFAULT_MAX_BYTES,
         ));
         let views = load_views(&paths);
+        // Pads SDL's database does not list, as ES knows them: Batocera's file, then the user's.
+        let mappings = input::es_input::mappings_from(
+            &paths.systems_cfg.with_file_name("es_input.cfg"),
+            &paths.systems_overlay_dir().join("es_input.cfg"),
+        );
+        let input = input::spawn(InputOptions::default(), mappings, |_| {})
+            .map_err(|e| godot_warn!("forma: no gamepads for launches: {e}"))
+            .ok();
         self.core = Some(Core {
+            paths,
             library,
             views,
             thumbnails,
+            input,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -141,6 +201,85 @@ impl FormaCore {
             out.push(&d);
         }
         out
+    }
+
+    /// Starts a game through Batocera's launcher, on a thread of its own: `game_started` now,
+    /// `game_ended` when it closes, with its play time recorded and written back to the
+    /// gamelist. False, with the reason printed, when it cannot start (or one is running).
+    #[func]
+    fn launch(&mut self, game_id: i64) -> bool {
+        let Some(core) = &self.core else { return false };
+        if self.playing.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        let controllers = core
+            .input
+            .as_ref()
+            .map(InputHandle::controllers)
+            .unwrap_or_default();
+        let request = LaunchRequest::default();
+        let prepared =
+            match launch::prepare(&core.library, &core.paths, game_id, &request, &controllers) {
+                Ok(p) => p,
+                Err(e) => {
+                    godot_error!("forma: cannot launch {game_id}: {e}");
+                    self.playing.store(false, Ordering::SeqCst);
+                    return false;
+                }
+            };
+        // Never in the way of the game: at worst the emulator asks RetroAchievements as before.
+        let cache = forma_core::net::Cache::new(core.paths.cache_dir().join("http"));
+        if let Err(e) =
+            forma_core::ra_match::before_launch(&core.library, &core.paths, &cache, &prepared.game)
+        {
+            godot_warn!("forma: achievements setting for the launch: {e}");
+        }
+        if let Some(input) = &core.input {
+            input.set_paused(true);
+        }
+        let name = GString::from(prepared.game.name.as_str());
+        let paths = core.paths.clone();
+        let ended = self.ended.clone();
+        let spawned = std::thread::Builder::new()
+            .name("forma-game".into())
+            .spawn(move || {
+                let result = launch::launcher_from_env().run(&prepared.command);
+                let _ = forma_core::warm_library(&paths.database());
+                if let Err(e) = forma_core::ra_match::after_launch(&paths) {
+                    eprintln!("forma: achievements setting after the launch: {e}");
+                }
+                let end = match result {
+                    Ok(exit) => {
+                        let recorded = Library::open(&paths.database()).and_then(|mut lib| {
+                            launch::finish(&mut lib, game_id, &exit, SystemTime::now())?;
+                            lib.write_back_to_gamelist(&paths, game_id)
+                        });
+                        Ended {
+                            game_id,
+                            seconds: i64::try_from(exit.duration.as_secs()).unwrap_or(i64::MAX),
+                            exit_code: exit.code.map_or(-1, i64::from),
+                            error: recorded.err().map(|e| e.to_string()).unwrap_or_default(),
+                        }
+                    }
+                    Err(e) => Ended {
+                        game_id,
+                        seconds: 0,
+                        exit_code: -1,
+                        error: e.to_string(),
+                    },
+                };
+                *ended.lock().unwrap_or_else(PoisonError::into_inner) = Some(end);
+            });
+        if let Err(e) = spawned {
+            godot_error!("forma: no thread for the game: {e}");
+            if let Some(input) = &core.input {
+                input.set_paused(false);
+            }
+            self.playing.store(false, Ordering::SeqCst);
+            return false;
+        }
+        self.signals().game_started().emit(game_id, &name);
+        true
     }
 
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at
