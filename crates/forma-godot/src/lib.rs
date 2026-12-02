@@ -8,9 +8,10 @@
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime};
 
+use forma_core::bios::{self, BiosState, Table};
 use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
@@ -68,6 +69,16 @@ struct Core {
     /// The core's own gamepad reader. Godot moves the UI; this one knows the pads the way
     /// Batocera's launcher wants them, and is paused while a game owns them.
     input: Option<InputHandle>,
+    /// Batocera's list of BIOS files, read from its script the first time it is asked.
+    bios: OnceLock<Option<Table>>,
+}
+
+impl Core {
+    fn bios_table(&self) -> Option<&Table> {
+        self.bios
+            .get_or_init(|| Table::load(std::path::Path::new(bios::BATOCERA_SYSTEMS)))
+            .as_ref()
+    }
 }
 
 /// How a game session ended, handed from the game's thread to the next frame.
@@ -333,6 +344,7 @@ impl FormaCore {
             views,
             thumbnails,
             input,
+            bios: OnceLock::new(),
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -496,6 +508,55 @@ impl FormaCore {
             out.push(&d);
         }
         out
+    }
+
+    /// The BIOS files of every system with games that lists some: `{ system, fullname,
+    /// needed, missing, files: [{ file, md5, state }] }`. Empty off Batocera.
+    #[func]
+    fn bios(&self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Some(table) = core.bios_table() else {
+            return VarArray::new().to_variant();
+        };
+        let systems = core.library.systems_in_order().map(|systems| {
+            systems
+                .into_iter()
+                .filter(|s| s.game_count > 0)
+                .filter_map(|s| {
+                    let bios = table.check(&s.name, &core.paths.userdata)?;
+                    let mut value = serde_json::to_value(bios).ok()?;
+                    value["fullname"] = serde_json::Value::String(s.fullname);
+                    Some(value)
+                })
+                .collect::<Vec<_>>()
+        });
+        serialised("bios", systems)
+    }
+
+    /// The BIOS files `game_id` lacks to start (`{ file, md5, state }`): empty when it has them,
+    /// or its system needs none.
+    #[func]
+    fn bios_missing(&self, game_id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Ok(Some(game)) = core.library.game(game_id) else {
+            return VarArray::new().to_variant();
+        };
+        let missing: Vec<_> = core
+            .bios_table()
+            .and_then(|t| t.check(&game.system, &core.paths.userdata))
+            .filter(|b| b.missing)
+            .map(|b| {
+                b.files
+                    .into_iter()
+                    .filter(|f| f.state != BiosState::Ok)
+                    .collect()
+            })
+            .unwrap_or_default();
+        serialised("bios", Ok::<_, forma_core::Error>(missing))
     }
 
     /// Starts a game through Batocera's launcher, on a thread of its own: `game_started` now,
