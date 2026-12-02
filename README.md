@@ -9,10 +9,6 @@
   Fast on a Raspberry Pi 5, offline first, and themed any way you like.
 </p>
 
-<p align="center">
-  <img src="docs/assets/cyber-home.jpg" alt="Forma's home screen in the Cyber theme: consoles, handhelds, computers, engines, all games and magazines, with last played, favourites, collections and recommended below" width="800">
-</p>
-
 > **Status: early development.** Forma runs as the daily frontend on a Raspberry Pi 5 and is
 > being made to run flawlessly there and on PCs ([#316](https://github.com/RAMRaiders/Forma/issues/316)).
 > Its UI renderer is being measured against a Godot 4 alternative
@@ -48,6 +44,28 @@ one way: system, then games. Forma keeps everything Batocera already does well (
 It also brings its own controller and Bluetooth pages, network settings, Batocera updates,
 multiple users with their own saves, collections, magazines, menu music and a screensaver.
 
+## Forma compared with EmulationStation
+
+|                       | EmulationStation                               | Forma                                                                                                     |
+| --------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Themes**            | XML layouts over a fixed set of elements       | Any layout and animation; a public SDK gives themes the whole library and every feature                   |
+| **Look vs function**  | One program draws both                         | Forma owns menus and features, the theme owns the look: changing theme never loses a feature              |
+| **Browsing**          | System first, with collections beside it       | Any hierarchy: console, handheld, computer, maker, genre, year, or your own views in JSON                 |
+| **Identifying games** | The scraper looks each game up when it scrapes | Every file hashed once and kept, checked against No-Intro/Redump DATs; a game's regional versions grouped |
+| **Achievements**      | Account and progress in the menus              | Every game matched by hash, per-game progress and badges, and a card of what a session unlocked           |
+| **Internet**          | Features ask the network when used             | Offline first: stored answers serve at once, refreshed in the background when online                      |
+| **Users**             | One                                            | Several, each with their own favourites, history and saves                                                |
+| **Extending it**      | No add-ons                                     | Add-ons: scrapers, web radios, menu pages, sandboxed to what they declare                                 |
+
+Forma keeps what EmulationStation relies on: Batocera's systems, `gamelist.xml` and
+`emulatorlauncher`. Your scraped media and settings carry over, and EmulationStation stays
+available as a fallback.
+
+## The default theme: Cyber
+
+Forma ships with [Cyber](https://github.com/RAMRaiders/forma-theme-cyber), a neon theme built in
+its own repository on nothing but the SDK, like any theme could be.
+
 ## What it is not
 
 - **Not an emulator.** Batocera and its emulators run the games.
@@ -72,8 +90,7 @@ external disk.
 | `packages/theme-default` | The reference theme, built only on the SDK.                             |
 | `fixtures/userdata`      | A fake Batocera `/userdata` for tests and development.                  |
 
-The default theme, [Cyber](https://github.com/RAMRaiders/forma-theme-cyber), lives in its own
-repository. More in [docs/architecture.md](docs/architecture.md).
+More in [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
