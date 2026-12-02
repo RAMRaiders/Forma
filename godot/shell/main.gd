@@ -1,6 +1,7 @@
-# The first slice of Forma in Godot (#322): a loading screen while the core starts, a carousel of
-# systems, and a system's games with their box art. Everything moves on the GPU (tweens of
-# position, scale and opacity); art is decoded off the main thread, so a frame never waits on it.
+# Forma in Godot (#341): a loading screen while the core starts, then the library by any view
+# (systems, makers, genres, years, the user's own): its groups in a carousel, a group's games in a
+# list with their box art. Everything moves on the GPU (tweens of position, scale and opacity);
+# art is decoded off the main thread, so a frame never waits on it.
 extends Control
 
 const CARD := Vector2(360, 240)
@@ -17,12 +18,16 @@ const ACCENT := Color("4cc9f0")
 const TEXT := Color("e8ecf4")
 const DIM := Color("8a93a8")
 
-enum Screen { LOADING, SYSTEMS, GAMES, PLAYING }
+enum Screen { LOADING, GROUPS, GAMES, PLAYING }
 
 var screen := Screen.LOADING
-var systems: Array[Dictionary] = []
-var system_index := 0
-var games: Array[Dictionary] = []
+## The view being browsed, and where in it: one level per step down, the last on screen. A level
+## is { path: PackedStringArray, listing: Dictionary (the core's), index: int }.
+var view := ""
+var levels: Array[Dictionary] = []
+## The systems by name, for what a system's card says (maker, year).
+var systems := {}
+var games: Array = []
 var game_index := 0
 
 var _loading: Label
@@ -45,6 +50,8 @@ var _confirm_until := 0
 
 var _art_cache := {}
 var _art_wanted := -1
+## Decodes still running: waited for before this screen goes, so none ends on a freed one.
+var _decoding: Array[int] = []
 var _frame_times: PackedFloat32Array = []
 
 
@@ -61,10 +68,12 @@ func _ready() -> void:
 	if not Core.start():
 		_loading.text = "Forma could not open the library."
 		return
-	systems.assign(Core.systems())
+	for s: Dictionary in Core.systems():
+		systems[s.name] = s
+	view = Core.default_view()
 	await _warm_up()
-	print("forma: %d systems, ready in %d ms" % [systems.size(), Time.get_ticks_msec() - started])
-	_show_systems()
+	_open_view(view)
+	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
 
@@ -83,22 +92,21 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("forma_start") and screen in [Screen.SYSTEMS, Screen.GAMES]:
+	if event.is_action_pressed("forma_start") and screen in [Screen.GROUPS, Screen.GAMES]:
 		_menu.open("Menu", _start_rows())
 		return
 	if event.is_action_pressed("ui_page_up") or (event is InputEventKey and event.pressed and event.keycode == KEY_F3):
 		_hud.visible = not _hud.visible
 	match screen:
-		Screen.SYSTEMS:
+		Screen.GROUPS:
 			if event.is_action_pressed("ui_right", true):
-				_select_system(system_index + 1)
+				_select_group(levels[-1].index + 1)
 			elif event.is_action_pressed("ui_left", true):
-				_select_system(system_index - 1)
+				_select_group(levels[-1].index - 1)
 			elif event.is_action_pressed("ui_accept"):
-				_open_system()
-			elif event.is_action_pressed("ui_cancel") and OS.get_environment("FORMA_BESIDE") == "1":
-				# Tried beside the current Forma (scripts/batocera/try-godot.sh): Back closes it.
-				get_tree().quit()
+				_open_group()
+			elif event.is_action_pressed("ui_cancel"):
+				_back()
 		Screen.GAMES:
 			if event.is_action_pressed("ui_down", true):
 				_select_game(game_index + 1)
@@ -112,7 +120,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if not Core.launch(games[game_index].id):
 					_game_info.text = "This game could not start."
 			elif event.is_action_pressed("ui_cancel"):
-				_show_systems()
+				_back()
 
 
 # --- Building -----------------------------------------------------------------------------
@@ -200,7 +208,7 @@ func _build() -> void:
 	add_child(_hud)
 
 
-func _card(system: Dictionary) -> Control:
+func _card(item: Dictionary) -> Control:
 	var card := Panel.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = PANEL
@@ -210,7 +218,7 @@ func _card(system: Dictionary) -> Control:
 	card.size = CARD
 	card.pivot_offset = CARD / 2
 	var name := _label(34, TEXT)
-	name.text = system.fullname
+	name.text = _item_name(item)
 	name.position = Vector2(20, 0)
 	name.size = Vector2(CARD.x - 40, CARD.y)
 	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -228,6 +236,8 @@ const CONFIRM_MS := 3000
 
 func _start_rows() -> Array:
 	return [
+		{ "heading": "Library", "label": "Views", "detail": "Organise the library another way",
+			"run": func() -> void: _menu.push("Views", _view_rows()) },
 		{ "heading": "Power", "label": "Switch to ES",
 			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
 		{ "label": "Restart", "detail": "Restart the console. Press A twice",
@@ -235,6 +245,17 @@ func _start_rows() -> Array:
 		{ "label": "Shut down", "detail": "Turn the console off. Press A twice", "danger": true,
 			"run": _power.bind("shutdown") },
 	]
+
+
+func _view_rows() -> Array:
+	var rows := []
+	for v: Dictionary in Core.views():
+		var chosen := func() -> void:
+			_menu.close()
+			_open_view(v.id)
+		rows.append({ "label": ("● " if v.id == view else "") + v.name, "detail": v.description,
+			"run": chosen })
+	return rows
 
 
 func _power(action: String) -> void:
@@ -289,17 +310,20 @@ func _warm_up() -> void:
 	_cover.visible = true
 	_carousel.visible = true
 	_games_view.visible = true
-	for s in systems:
-		var card := _card(s)
-		_carousel.add_child(card)
-		_cards.append(card)
-	_select_system(0, false)
-	for card in _cards:
-		card.visible = true
-	if not systems.is_empty():
-		games.assign(Core.games(systems[0].name, 0, ROWS_SHOWN))
-		if not games.is_empty():
-			_select_game(0, false)
+	# A level of cards and a list of games, like the ones about to be shown.
+	var root = Core.browse(view, PackedStringArray(), 0, 60) if view != "" else null
+	if root is Dictionary:
+		_show_cards(root.listing.get("items", []))
+		for card in _cards:
+			card.visible = true
+	var some: Array = []
+	for s: String in systems:
+		some.append_array(Core.games(s, 0, ROWS_SHOWN))
+		if not some.is_empty():
+			break
+	games = some
+	if not games.is_empty():
+		_select_game(0, false)
 	var letters: Array[Label] = []
 	var text := ""
 	for c in range(32, 127):
@@ -317,7 +341,7 @@ func _warm_up() -> void:
 		label.queue_free()
 	_games_view.visible = false
 	_cover.visible = false
-	games.clear()
+	games = []
 	print("forma: warmed up in %d ms" % (Time.get_ticks_msec() - started))
 
 
@@ -330,25 +354,89 @@ func _show_loading() -> void:
 	_games_view.visible = false
 
 
-func _show_systems() -> void:
-	screen = Screen.SYSTEMS
-	_loading.visible = false
-	_games_view.visible = false
-	_carousel.visible = true
-	if systems.is_empty():
+## Browses `id` from its root.
+func _open_view(id: String) -> void:
+	view = id
+	levels.clear()
+	if not _go(PackedStringArray()):
+		_loading.visible = false
+		_games_view.visible = false
+		_carousel.visible = true
+		screen = Screen.GROUPS
+		_show_cards([])
 		_system_title.text = "No games yet"
-		return
-	_select_system(system_index, false)
+		_system_info.text = ""
 
 
-func _select_system(index: int, animate := true) -> void:
-	if systems.is_empty():
-		return
-	system_index = clampi(index, 0, systems.size() - 1)
+## Opens the level at `path`: groups in the carousel, games in the list. False when it is empty.
+func _go(path: PackedStringArray) -> bool:
+	var started := Time.get_ticks_usec()
+	var page = Core.browse(view, path, 0, PAGE)
+	if not page is Dictionary:
+		return false
+	var listing: Dictionary = page.listing
+	if listing.get("items", []).is_empty():
+		return false
+	print("forma: %s/%s: %d %s in %.1f ms" % [view, "/".join(path), listing.items.size(),
+		listing.kind, (Time.get_ticks_usec() - started) / 1000.0])
+	levels.append({ "path": path, "listing": listing, "index": 0 })
+	_show_level()
+	return true
+
+
+func _show_level() -> void:
+	var level: Dictionary = levels[-1]
+	_loading.visible = false
+	if level.listing.kind == "games":
+		screen = Screen.GAMES
+		_carousel.visible = false
+		_games_view.visible = true
+		_games_view.modulate.a = 0.0
+		_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
+		games = level.listing.items
+		_select_game(level.index, false)
+	else:
+		screen = Screen.GROUPS
+		_games_view.visible = false
+		_carousel.visible = true
+		_show_cards(level.listing.items)
+		_select_group(level.index, false)
+
+
+## Back: up a level. At the root of a try beside the current Forma
+## (scripts/batocera/try-godot.sh), it closes the Godot UI.
+func _back() -> void:
+	if levels.size() > 1:
+		levels.pop_back()
+		_show_level()
+	elif OS.get_environment("FORMA_BESIDE") == "1":
+		get_tree().quit()
+
+
+func _item_name(item: Dictionary) -> String:
+	if item.has("label"):
+		return item.label if item.label != "" else "Unknown"
+	return item.get("name", "")
+
+
+func _show_cards(items: Array) -> void:
+	for card in _cards:
+		card.queue_free()
+	_cards.clear()
+	for item: Dictionary in items:
+		var card := _card(item)
+		_carousel.add_child(card)
+		_cards.append(card)
+
+
+func _select_group(index: int, animate := true) -> void:
+	var level: Dictionary = levels[-1]
+	var items: Array = level.listing.items
+	level.index = clampi(index, 0, items.size() - 1)
 	var centre := Vector2(960 - CARD.x / 2, 360 - CARD.y / 2)
 	for i in _cards.size():
 		var card := _cards[i]
-		var offset := i - system_index
+		var offset: int = i - level.index
 		# Only the cards near the centre are drawn; the rest wait off screen.
 		card.visible = absi(offset) <= 4
 		if not card.visible:
@@ -367,36 +455,36 @@ func _select_system(index: int, animate := true) -> void:
 			card.position = target
 			card.scale = scale
 			card.modulate.a = alpha
-	var s := systems[system_index]
-	_system_title.text = s.fullname
+	var item: Dictionary = items[level.index]
+	_system_title.text = _item_name(item)
 	var bits: Array[String] = []
-	if s.maker != "":
-		bits.append(s.maker)
-	if s.year > 0:
-		bits.append(str(s.year))
-	bits.append("%d games" % s.games)
+	# A system's card says its maker and year.
+	if level.listing.get("groupBy", "") == "system" and systems.has(item.key):
+		var s: Dictionary = systems[item.key]
+		if s.maker != "":
+			bits.append(s.maker)
+		if s.year > 0:
+			bits.append(str(s.year))
+	if item.has("gameCount"):
+		bits.append("%d games" % item.gameCount)
+	elif item.get("description") is String:
+		bits.append(item.description)
 	_system_info.text = " · ".join(bits)
 
 
-func _open_system() -> void:
-	if systems.is_empty():
-		return
-	var started := Time.get_ticks_usec()
-	games.assign(Core.games(systems[system_index].name, 0, PAGE))
-	print("forma: %d games of %s in %.1f ms" % [games.size(), systems[system_index].name, (Time.get_ticks_usec() - started) / 1000.0])
-	if games.is_empty():
-		return
-	screen = Screen.GAMES
-	_carousel.visible = false
-	_games_view.visible = true
-	_games_view.modulate.a = 0.0
-	_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
-	game_index = 0
-	_select_game(0, false)
+func _open_group() -> void:
+	var level: Dictionary = levels[-1]
+	var item: Dictionary = level.listing.items[level.index]
+	var path: PackedStringArray = level.path.duplicate()
+	path.append(item.key if item.has("key") else item.id)
+	if not _go(path):
+		_menu.notify("Nothing in %s" % _item_name(item))
 
 
 func _select_game(index: int, animate := true) -> void:
 	game_index = clampi(index, 0, games.size() - 1)
+	if not levels.is_empty() and screen == Screen.GAMES:
+		levels[-1].index = game_index
 	var first := clampi(game_index - ROWS_SHOWN / 2, 0, maxi(games.size() - ROWS_SHOWN, 0))
 	for i in ROWS_SHOWN:
 		var at := first + i
@@ -408,12 +496,16 @@ func _select_game(index: int, animate := true) -> void:
 			.tween_property(_highlight, "position:y", y, MOVE * 0.6)
 	else:
 		_highlight.position.y = y
-	var g := games[game_index]
+	var g: Dictionary = games[game_index]
 	_game_title.text = g.name
 	var bits: Array[String] = []
-	for key in ["year", "genre", "players"]:
-		if g[key] != "":
-			bits.append(("%s players" % g[key]) if key == "players" else g[key])
+	var released = g.get("releaseDate")
+	if released is String and released.length() >= 4:
+		bits.append(released.substr(0, 4))
+	if g.get("genre") is String:
+		bits.append(g.genre)
+	if g.get("players") is String:
+		bits.append("%s players" % g.players)
 	_game_info.text = " · ".join(bits)
 	_show_art(g.id)
 
@@ -429,7 +521,13 @@ func _show_art(game_id: int) -> void:
 	var file: String = Core.art(game_id, "image", ART_WIDTH)
 	if file == "":
 		return
-	WorkerThreadPool.add_task(_decode.bind(game_id, file))
+	_decoding.append(WorkerThreadPool.add_task(_decode.bind(game_id, file)))
+
+
+func _exit_tree() -> void:
+	for task in _decoding:
+		WorkerThreadPool.wait_for_task_completion(task)
+	_decoding.clear()
 
 
 func _decode(game_id: int, file: String) -> void:
@@ -458,12 +556,14 @@ func _bench() -> void:
 	await _settle()
 	_shot(shots, "systems")
 	if shots != "":
+		# Start's menu, then its Views page: nothing there acts until a view is chosen.
 		_press("forma_start")
 		await _settle()
-		_press("ui_down")
+		_shot(shots, "menu")
 		_press("ui_accept")
 		await _settle()
-		_shot(shots, "menu")
+		_shot(shots, "views")
+		_press("ui_cancel")
 		_press("ui_cancel")
 		await _settle()
 	await _settle()
