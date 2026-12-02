@@ -15,7 +15,9 @@ use forma_core::bios::{self, BiosState, Table};
 use forma_core::hierarchy::{ListFilter, Listing, Page, ViewCatalog, load_views};
 use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
+use forma_core::options::{Options, Scope};
 use forma_core::system_settings::SystemSettings;
+use forma_core::systems::{System, load_systems};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
 use forma_core::{Library, Paths};
 use godot::classes::{
@@ -74,9 +76,48 @@ struct Core {
     bios: OnceLock<Option<Table>>,
     /// Batocera's system settings; `None` off Batocera.
     system: Option<SystemSettings>,
+    /// Batocera's emulator options; `None` off Batocera.
+    options: Option<Options>,
 }
 
 impl Core {
+    /// The options level: every game (`system` empty, `game_id` -1), a system, or a game; and
+    /// the system it needs (its emulators and cores).
+    fn options_scope(&self, system: &str, game_id: i64) -> Result<(Scope, Option<System>), String> {
+        let (scope, name) = if game_id >= 0 {
+            let game = self
+                .library
+                .game(game_id)
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| format!("no game {game_id}"))?;
+            // ES keys a game by its file name alone.
+            let file = std::path::Path::new(&game.path)
+                .file_name()
+                .and_then(|f| f.to_str())
+                .unwrap_or(&game.path)
+                .to_owned();
+            let name = game.system.clone();
+            (
+                Scope::Game {
+                    system: game.system,
+                    file,
+                },
+                name,
+            )
+        } else if !system.is_empty() {
+            (Scope::System(system.to_owned()), system.to_owned())
+        } else {
+            return Ok((Scope::Global, None));
+        };
+        let system = load_systems(&self.paths)
+            .map_err(|e| e.to_string())?
+            .systems
+            .into_iter()
+            .find(|s| s.name == name)
+            .ok_or_else(|| format!("no system `{name}`"))?;
+        Ok((scope, Some(system)))
+    }
+
     fn bios_table(&self) -> Option<&Table> {
         self.bios
             .get_or_init(|| Table::load(std::path::Path::new(bios::BATOCERA_SYSTEMS)))
@@ -347,6 +388,14 @@ impl FormaCore {
                 &paths.batocera_conf(),
             )
         });
+        let options = forma_core::host::on_batocera().then(|| {
+            Options::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths.batocera_conf(),
+                &paths.systems_cfg.with_file_name("es_features.cfg"),
+                &paths.userdata,
+            )
+        });
         self.core = Some(Core {
             paths,
             library,
@@ -355,6 +404,7 @@ impl FormaCore {
             input,
             bios: OnceLock::new(),
             system,
+            options,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -551,6 +601,57 @@ impl FormaCore {
         match system.set(&key.to_string(), value.as_deref()) {
             Ok(()) => GString::new(),
             Err(e) => GString::from(e.to_string().as_str()),
+        }
+    }
+
+    /// Emulator options at a level: every game (`system` empty, `game_id` -1), a system, or one
+    /// game. `{ options: [{ key, label, group, submenu, description, kind, choices, min, max,
+    /// step, default, value, inherited: { value, from } }], flags, cores: [{ emulator, core,
+    /// label, default }] }`; null off Batocera.
+    #[func]
+    fn emulator_options(&self, system: GString, game_id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Some(options) = &core.options else {
+            return Variant::nil();
+        };
+        match core.options_scope(&system.to_string(), game_id) {
+            Ok((scope, system)) => serialised("options", options.page(&scope, system.as_ref())),
+            Err(e) => {
+                godot_error!("forma: options: {e}");
+                Variant::nil()
+            }
+        }
+    }
+
+    /// Sets an emulator option at a level, or unsets it with null (the level then inherits).
+    /// Empty when done, or why not.
+    #[func]
+    fn set_emulator_option(
+        &self,
+        system: GString,
+        game_id: i64,
+        key: GString,
+        value: Variant,
+    ) -> GString {
+        let Some(core) = &self.core else {
+            return GString::from("Forma has not started");
+        };
+        let Some(options) = &core.options else {
+            return GString::from("Emulator options are only on Batocera");
+        };
+        let value = (!value.is_nil()).then(|| value.to_string());
+        let done = core
+            .options_scope(&system.to_string(), game_id)
+            .and_then(|(scope, system)| {
+                options
+                    .set(&scope, system.as_ref(), &key.to_string(), value.as_deref())
+                    .map_err(|e| e.to_string())
+            });
+        match done {
+            Ok(()) => GString::new(),
+            Err(e) => GString::from(e.as_str()),
         }
     }
 
