@@ -13,7 +13,9 @@ use super::{Cache, Fetched, Http, fetch, lenient};
 use crate::error::Result;
 use crate::library::Library;
 
-const LOBBY: &str = "https://lobby.libretro.com/list/";
+/// Over plain HTTP, as RetroArch reads it: the lobby's HTTPS stopped answering (timeouts from
+/// every box we tried, December 2026) while HTTP still does. It is a public list of rooms.
+const LOBBY: &str = "http://lobby.libretro.com/list/";
 /// Rooms come and go quickly.
 const MAX_AGE: Duration = Duration::from_secs(30);
 
