@@ -46,6 +46,16 @@ const READY_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let paths = Paths::from_env();
+    // The library into memory before anything else reads the disk (see `warm_library`).
+    let since = std::time::Instant::now();
+    match forma_core::warm_library(&paths.database()) {
+        Ok(bytes) => eprintln!(
+            "forma: library read into memory: {} MB in {} ms",
+            bytes >> 20,
+            since.elapsed().as_millis()
+        ),
+        Err(e) => eprintln!("forma: library not read ahead: {e}"),
+    }
     let library = Library::open(&paths.database())?;
     let bundled_themes = bundled_theme_dirs(app.handle());
     let themes = discover(&bundled_themes, &paths);
