@@ -809,6 +809,12 @@ export interface EventMap {
    * Forma's shell shows them, unless the theme draws them (`"draws": ["achievements"]`).
    */
   'ra:unlocked': RaSession;
+  /**
+   * `forma.ra.game()` answers from what Forma stored, at once; when that copy was old and the
+   * box is online, Forma fetches it again in the background and sends this if it changed. Draw
+   * the game's achievements again if it is still the one shown. Since 1.49.0.
+   */
+  'ra:game': RaGameRefreshed;
   'library:changed': LibraryChanged;
   /**
    * Another user entered (or the one in was removed): who is in now. `library:changed` follows
@@ -917,6 +923,13 @@ export interface SettingsChanged {
 }
 
 /** An answer from an online service, and whether it is fresh. */
+/** `ra:game`: a game's achievements, newer than the copy given before. */
+export interface RaGameRefreshed {
+  /** Forma's game id. */
+  gameId: number;
+  game: Fetched<RaGame>;
+}
+
 export interface Fetched<T> {
   data: T;
   /** Served from Forma's cache because the service could not be reached. */

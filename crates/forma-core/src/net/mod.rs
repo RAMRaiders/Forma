@@ -82,6 +82,51 @@ pub trait Http: Send + Sync {
     }
 }
 
+/// A client that does not try when the box is offline: every request fails at once, so a
+/// caller falls back to what it stored instead of waiting out a timeout. `online` is asked
+/// before each request (Forma's status check; "unknown" counts as online).
+pub struct Gated<H> {
+    inner: H,
+    online: Box<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl<H: Http> Gated<H> {
+    pub fn new(inner: H, online: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            inner,
+            online: Box::new(online),
+        }
+    }
+
+    fn check(&self) -> std::result::Result<(), HttpError> {
+        if (self.online)() {
+            Ok(())
+        } else {
+            Err(HttpError {
+                status: None,
+                message: "offline".into(),
+            })
+        }
+    }
+}
+
+impl<H: Http> Http for Gated<H> {
+    fn get(&self, url: &str) -> std::result::Result<Vec<u8>, HttpError> {
+        self.check()?;
+        self.inner.get(url)
+    }
+
+    fn download(&self, url: &str, limit: u64) -> std::result::Result<Vec<u8>, HttpError> {
+        self.check()?;
+        self.inner.download(url, limit)
+    }
+
+    fn send(&self, request: &HttpRequest) -> std::result::Result<Vec<u8>, HttpError> {
+        self.check()?;
+        self.inner.send(request)
+    }
+}
+
 /// The real client: rustls with bundled root certificates, so it works on a Batocera image
 /// whatever certificates the system has.
 pub struct UreqHttp {
@@ -409,6 +454,28 @@ mod tests {
         let mut http = FakeHttp::default();
         http.routes.insert("example", Ok(body.as_bytes().to_vec()));
         http
+    }
+
+    #[test]
+    fn offline_a_gated_client_fails_at_once_without_asking() {
+        let gated = Gated::new(answering("7"), || false);
+        let err = gated.get("https://example.org/x").unwrap_err();
+        assert_eq!((err.status, err.message.as_str()), (None, "offline"));
+        assert_eq!(gated.inner.calls(), 0);
+        let online = Gated::new(answering("7"), || true);
+        assert_eq!(online.get("https://example.org/x").unwrap(), b"7");
+    }
+
+    #[test]
+    fn offline_the_stored_answer_is_served_stale() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::new(dir.path().to_path_buf());
+        let url = "https://example.org/x";
+        fetch(&answering("7"), &cache, "k", url, Duration::ZERO, parse_num).unwrap();
+        let gated = Gated::new(answering("8"), || false);
+        let got = fetch(&gated, &cache, "k", url, Duration::ZERO, parse_num).unwrap();
+        assert_eq!((got.data, got.stale), (7, true));
+        assert_eq!(gated.inner.calls(), 0);
     }
 
     #[test]

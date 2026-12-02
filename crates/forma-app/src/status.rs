@@ -70,6 +70,16 @@ pub fn status_get(state: State<'_, AppState>) -> Status {
 }
 
 /// Watches controllers and the connection, and tells themes when either changes.
+/// Whether the internet answers, as last looked at. Unknown (not a Batocera box, or not looked
+/// at yet) counts as yes: only a known "no" stops Forma from trying.
+pub fn internet() -> bool {
+    NETWORK
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_none_or(|link| link.internet)
+}
+
 pub fn start<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let mut last: Option<Status> = None;
