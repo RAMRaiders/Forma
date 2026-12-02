@@ -607,6 +607,58 @@ impl FormaCore {
         true
     }
 
+    /// A game's saves: `{ battery, states, latest }`.
+    #[func]
+    fn saves(&self, id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let saves = core.library.game(id).map(|game| {
+            game.map(|g| {
+                forma_core::saves::of(&core.paths.userdata.join("saves"), &g.system, &g.path)
+            })
+            .unwrap_or_default()
+        });
+        serialised("saves", saves)
+    }
+
+    /// A game picked at random, from `system` when not empty; -1 when there is none.
+    #[func]
+    fn random_game(&self, system: GString) -> i64 {
+        let Some(core) = &self.core else {
+            return -1;
+        };
+        let system = system.to_string();
+        let system = (!system.is_empty()).then_some(system.as_str());
+        core.library
+            .random_games(&[], 1, false, system)
+            .ok()
+            .and_then(|games| games.first().map(|g| g.id))
+            .unwrap_or(-1)
+    }
+
+    /// Deletes a game's files from the box and takes it out of the list. Empty when done, or
+    /// why it could not.
+    #[func]
+    fn delete_game(&mut self, id: i64) -> GString {
+        let Some(core) = &mut self.core else {
+            return GString::from("Forma has not started");
+        };
+        let target = match core.library.launch_target(id) {
+            Ok(Some(target)) => target,
+            Ok(None) => return GString::from("That game is not in the library"),
+            Err(e) => return GString::from(e.to_string().as_str()),
+        };
+        let (game, system) = target;
+        if let Err(e) = forma_core::delete::delete_game(&core.paths, &game, &system) {
+            return GString::from(e.as_str());
+        }
+        if let Err(e) = core.library.mark_gone(id) {
+            godot_warn!("forma: deleted game {id} stays listed until the next refresh: {e}");
+        }
+        GString::new()
+    }
+
     /// The user's collections: `{ name, games }`.
     #[func]
     fn collections(&self) -> Variant {

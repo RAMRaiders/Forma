@@ -294,6 +294,13 @@ func _game_rows(game: Dictionary) -> Array:
 			"run": func() -> void: _menu.push("Collections", _game_collection_rows(game)) },
 		{ "heading": "This list", "label": "Filter", "detail": _filter_summary(),
 			"run": func() -> void: _menu.push("Filter", _filter_rows()) },
+		{ "label": "Random game", "detail": "Jump to any game in this list",
+			"run": func() -> void:
+				_menu.close()
+				_select_game(randi() % games.size()) },
+		{ "heading": "Delete", "label": "Delete this game",
+			"detail": "Its files go from the box, saves kept. Press A twice", "danger": true,
+			"run": _delete_game.bind(game) },
 	]
 
 
@@ -496,6 +503,46 @@ func _toggle_favourite(game: Dictionary) -> void:
 	_menu.notify("Added to favourites" if on else "Removed from favourites")
 
 
+func _delete_game(game: Dictionary) -> void:
+	var now := Time.get_ticks_msec()
+	if _confirming != "delete game %d" % game.id or now > _confirm_until:
+		_confirming = "delete game %d" % game.id
+		_confirm_until = now + CONFIRM_MS
+		_menu.notify("Press A again to delete %s" % game.name)
+		return
+	_confirming = ""
+	var error: String = Core.delete_game(game.id)
+	if error != "":
+		_menu.notify("Could not delete it: %s" % error)
+		return
+	_menu.close()
+	_menu.notify("Deleted %s" % game.name)
+	var at := games.find(game)
+	if at >= 0:
+		games.remove_at(at)
+	if games.is_empty():
+		_back()
+	else:
+		_select_game(mini(game_index, games.size() - 1), false)
+
+
+## "Battery save and 3 save states, the latest on 2026-12-01".
+func _saves_line(id: int) -> String:
+	var saves = Core.saves(id)
+	if not saves is Dictionary or (not saves.get("battery", false) and saves.get("states", 0) == 0):
+		return "None yet"
+	var bits: Array[String] = []
+	if saves.battery:
+		bits.append("battery save")
+	if saves.states > 0:
+		bits.append("%d save state%s" % [saves.states, "" if saves.states == 1 else "s"])
+	var line := " and ".join(bits)
+	line = line[0].to_upper() + line.substr(1)
+	if saves.get("latest") is String:
+		line += ", the latest on %s" % String(saves.latest).left(10)
+	return line
+
+
 func _game_details(id: int) -> void:
 	var g = Core.game(id)
 	if not g is Dictionary:
@@ -518,6 +565,7 @@ func _game_details(id: int) -> void:
 	if g.get("gameTime", 0) > 0:
 		lines.append("Time played: %dh %02dm" % [g.gameTime / 3600, (g.gameTime / 60) % 60])
 	add.call("Last played", g.get("lastPlayed"))
+	lines.append("Saves: %s" % _saves_line(id))
 	add.call("File", g.get("path"))
 	var text := "\n".join(lines)
 	if g.get("description") is String and g.description != "":
@@ -864,6 +912,7 @@ func _bench() -> void:
 	_menu.close()
 	await _settle()
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
+	print("forma bench: saves %s, random game id %d" % [_saves_line(games[game_index].id), Core.random_game("")])
 	# Filter by the first letter offered, then Back clears it.
 	var before := games.size()
 	_press("forma_select")
