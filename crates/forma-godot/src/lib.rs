@@ -607,6 +607,77 @@ impl FormaCore {
         true
     }
 
+    /// The user's collections: `{ name, games }`.
+    #[func]
+    fn collections(&self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        serialised("collections", core.library.collections())
+    }
+
+    /// The names of the collections `game_id` is in.
+    #[func]
+    fn collections_of(&self, game_id: i64) -> PackedStringArray {
+        let Some(core) = &self.core else {
+            return PackedStringArray::new();
+        };
+        core.library
+            .collections_of(game_id)
+            .unwrap_or_default()
+            .iter()
+            .map(|n| GString::from(n.as_str()))
+            .collect()
+    }
+
+    /// Makes a collection; its name as kept (made safe for a file name). Empty, with the
+    /// reason printed, when it could not.
+    #[func]
+    fn create_collection(&mut self, name: GString) -> GString {
+        let Some(core) = &mut self.core else {
+            return GString::new();
+        };
+        match core
+            .library
+            .create_collection(&core.paths, &name.to_string())
+        {
+            Ok(name) => {
+                core.views = load_views(&core.paths);
+                GString::from(name.as_str())
+            }
+            Err(e) => {
+                godot_error!("forma: new collection: {e}");
+                GString::new()
+            }
+        }
+    }
+
+    /// Deletes a collection (its games stay in the library).
+    #[func]
+    fn delete_collection(&mut self, name: GString) -> bool {
+        let Some(core) = &mut self.core else {
+            return false;
+        };
+        let done = core
+            .library
+            .delete_collection(&core.paths, &name.to_string());
+        core.views = load_views(&core.paths);
+        done.map_err(|e| godot_error!("forma: delete collection: {e}"))
+            .is_ok()
+    }
+
+    /// Puts a game in a collection (`member`), or takes it out.
+    #[func]
+    fn set_in_collection(&mut self, name: GString, game_id: i64, member: bool) -> bool {
+        let Some(core) = &mut self.core else {
+            return false;
+        };
+        core.library
+            .set_in_collection(&core.paths, &name.to_string(), game_id, member)
+            .map_err(|e| godot_error!("forma: collection {name}: {e}"))
+            .is_ok()
+    }
+
     /// `restart` or `shutdown` the console (only on Batocera). Empty when done, else why not.
     #[func]
     fn power(&self, action: GString) -> GString {
