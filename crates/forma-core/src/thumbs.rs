@@ -29,8 +29,13 @@ use crate::error::{Error, Result};
 /// The widths thumbnails are made at; a request snaps up to the next one.
 pub const WIDTHS: &[u32] = &[160, 320, 480, 640, 960, 1280];
 
-/// Default cap on the cache, in bytes.
-pub const DEFAULT_MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// Default cap on the cache, in bytes. At 512 MB a Pi's library filled it, and each list
+/// opened pushed out thumbnails the next one made again: 1,869 remade in 10 minutes of nothing.
+pub const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
+/// A thumbnail shown is marked used at most this often, so eviction keeps what is looked at
+/// without a write on every view.
+const USED_EVERY: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
 
 const JPEG_QUALITY: u8 = 82;
 /// Eviction scans the folder, so it runs every this many writes rather than on each.
@@ -87,11 +92,12 @@ impl Thumbs {
         if self.dir.join(format!("{key}.orig")).exists() {
             return Some(Cached::UseOriginal);
         }
-        ["jpg", "png"]
+        let file = ["jpg", "png"]
             .into_iter()
             .map(|ext| self.dir.join(format!("{key}.{ext}")))
-            .find(|f| f.is_file())
-            .map(Cached::Thumbnail)
+            .find(|f| f.is_file())?;
+        mark_used(&file);
+        Some(Cached::Thumbnail(file))
     }
 
     /// Makes (or remembers not to make) the thumbnail. Slow: call it off the UI thread.
@@ -162,7 +168,8 @@ impl Thumbs {
         Ok(file)
     }
 
-    /// Removes the oldest files until the cache is under 90% of its cap.
+    /// Removes the least recently used files (see [`mark_used`]) until the cache is under 90%
+    /// of its cap.
     pub fn evict(&self) {
         let Ok(entries) = std::fs::read_dir(&self.dir) else {
             return;
@@ -189,6 +196,21 @@ impl Thumbs {
                 total -= len;
             }
         }
+    }
+}
+
+/// Eviction goes by modification time: a thumbnail served is brought forward, so the ones in
+/// use stay and the ones nobody looks at go first. At most once a [`USED_EVERY`].
+fn mark_used(file: &Path) {
+    let now = std::time::SystemTime::now();
+    let Ok(modified) = std::fs::metadata(file).and_then(|m| m.modified()) else {
+        return;
+    };
+    if now.duration_since(modified).unwrap_or_default() < USED_EVERY {
+        return;
+    }
+    if let Ok(f) = std::fs::File::options().write(true).open(file) {
+        let _ = f.set_modified(now);
     }
 }
 
@@ -486,6 +508,44 @@ mod tests {
             .collect();
         assert_eq!(left.len(), 4, "down to 90% of the cap: {left:?}");
         assert!(left.contains(&"9.jpg".to_owned()), "the newest stay");
+    }
+
+    #[test]
+    fn a_thumbnail_in_use_outlives_newer_ones_nobody_looks_at() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = opaque(dir.path(), "box.png", 1200, 900);
+        let cache = dir.path().join("cache");
+        let thumbs = Thumbs::new(cache.clone(), 5000);
+        let Cached::Thumbnail(used) = thumbs.generate(&source, 320).unwrap() else {
+            panic!("a thumbnail");
+        };
+        let size = std::fs::metadata(&used).unwrap().len();
+        // Made two days ago; then newer files fill the cache past its cap.
+        let two_days = std::time::SystemTime::now() - Duration::from_secs(2 * 86_400);
+        std::fs::File::options()
+            .write(true)
+            .open(&used)
+            .unwrap()
+            .set_modified(two_days)
+            .unwrap();
+        for i in 0..6 {
+            let f = cache.join(format!("{i}.jpg"));
+            std::fs::write(&f, vec![0u8; 1000]).unwrap();
+            let day_ago = std::time::SystemTime::now() - Duration::from_secs(86_400 + i * 60);
+            std::fs::File::options()
+                .write(true)
+                .open(&f)
+                .unwrap()
+                .set_modified(day_ago)
+                .unwrap();
+        }
+        // Shown again: brought forward, so it is not the one to go.
+        assert_eq!(
+            thumbs.cached(&source, 320),
+            Some(Cached::Thumbnail(used.clone()))
+        );
+        Thumbs::new(cache, 5000 + size).evict();
+        assert!(used.exists(), "the one in use stays");
     }
 
     #[test]
