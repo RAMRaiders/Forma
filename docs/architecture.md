@@ -70,8 +70,10 @@ follows changes:
 Themes ask for images at the width they show them (`?w=480`). Forma snaps that up to one of a
 few sizes (160–1280 px), makes a resized copy on a single background thread (JPEG, or PNG when
 the art has transparency), and serves the original until the copy exists. Copies are keyed by
-the source's path, size and modification time, capped at 512 MB with the oldest evicted, and
-live in `/userdata/system/forma/cache/thumbs`, safe to delete. WebP would be smaller, but the
+the source's path, size and modification time, and live in `/userdata/system/forma/cache/thumbs`,
+safe to delete. The cache is capped at 2 GB, and a copy served is marked used (at most once a
+day), so eviction removes the least recently used: at 512 MB with the oldest-made evicted, a Pi's
+library thrashed, each list pushing out copies the next one made again. WebP would be smaller, but the
 pure-Rust encoder only writes lossless WebP, which is larger than JPEG for box art.
 
 ### Measured
