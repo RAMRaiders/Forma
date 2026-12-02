@@ -83,6 +83,19 @@ func push(title: String, rows: Array) -> void:
 	_draw_page()
 
 
+## A page of text to read, such as a game's description; up and down scroll it.
+func push_text(title: String, text: String) -> void:
+	_pages.append({ "title": title, "rows": [], "index": 0, "text": text })
+	_draw_page()
+
+
+## Redraws the current page with `rows`, keeping the selection: after a row changed.
+func refresh(rows: Array) -> void:
+	if is_open():
+		_pages[-1].rows = rows
+		_draw_page()
+
+
 func back() -> void:
 	_pages.pop_back()
 	if _pages.is_empty():
@@ -112,6 +125,20 @@ func _unhandled_input(event: InputEvent) -> void:
 	if not is_open():
 		return
 	var page: Dictionary = _pages[-1]
+	if page.has("text"):
+		var text: Label = page.label
+		if event.is_action_pressed("ui_down", true):
+			text.position.y = maxf(text.position.y - 120, minf(0.0, _list.size.y - text.size.y))
+		elif event.is_action_pressed("ui_up", true):
+			text.position.y = minf(text.position.y + 120, 0.0)
+		elif event.is_action_pressed("ui_cancel"):
+			back()
+		elif event.is_action_pressed("forma_start"):
+			close()
+		else:
+			return
+		get_viewport().set_input_as_handled()
+		return
 	if event.is_action_pressed("ui_down", true):
 		_select(page.index + 1)
 	elif event.is_action_pressed("ui_up", true):
@@ -145,6 +172,16 @@ func _draw_page() -> void:
 		_list.remove_child(child)
 		if child != _highlight:
 			child.queue_free()
+	if page.has("text"):
+		var text := _label(26, TEXT)
+		text.clip_text = false
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.text = page.text
+		text.position = Vector2(48, 0)
+		text.size = Vector2(WIDTH - 96, 0)
+		_list.add_child(text)
+		page["label"] = text
+		return
 	_list.add_child(_highlight)
 	var y := 0.0
 	page["tops"] = []

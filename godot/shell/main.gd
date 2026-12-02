@@ -107,6 +107,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
 				_back()
+			elif event.is_action_pressed("forma_select"):
+				_open_game_menu()
 		Screen.GAMES:
 			if event.is_action_pressed("ui_down", true):
 				_select_game(game_index + 1)
@@ -256,6 +258,68 @@ func _view_rows() -> Array:
 		rows.append({ "label": ("● " if v.id == view else "") + v.name, "detail": v.description,
 			"run": chosen })
 	return rows
+
+
+# --- Select's menu on a game ---------------------------------------------------------------
+
+func _game_line(game: Dictionary) -> String:
+	return ("★ " if game.get("favorite", false) else "") + String(game.name)
+
+
+func _open_game_menu() -> void:
+	var game: Dictionary = games[game_index]
+	_menu.open(game.name, _game_rows(game))
+
+
+func _game_rows(game: Dictionary) -> Array:
+	var favourite: bool = game.get("favorite", false)
+	return [
+		{ "label": "Remove from favourites" if favourite else "Add to favourites",
+			"detail": "Favourites show a star, and can be listed alone",
+			"run": _toggle_favourite.bind(game) },
+		{ "label": "Details", "detail": "Released, made by, played, what it is about",
+			"run": _game_details.bind(game.id) },
+	]
+
+
+func _toggle_favourite(game: Dictionary) -> void:
+	var on: bool = not game.get("favorite", false)
+	if not Core.set_favorite(game.id, on):
+		_menu.notify("Could not change the favourite")
+		return
+	game.favorite = on
+	_select_game(game_index, false)
+	_menu.refresh(_game_rows(game))
+	_menu.notify("Added to favourites" if on else "Removed from favourites")
+
+
+func _game_details(id: int) -> void:
+	var g = Core.game(id)
+	if not g is Dictionary:
+		return
+	var lines: Array[String] = []
+	var add := func(label: String, value) -> void:
+		if value is String and value != "":
+			lines.append("%s: %s" % [label, value])
+		elif (value is int or value is float) and value > 0:
+			lines.append("%s: %s" % [label, value])
+	add.call("Released", g.get("releaseDate"))
+	add.call("Developer", g.get("developer"))
+	add.call("Publisher", g.get("publisher"))
+	add.call("Genre", g.get("genre"))
+	add.call("Players", g.get("players"))
+	add.call("Region", g.get("region"))
+	if g.get("rating") is float and g.rating > 0:
+		lines.append("Rating: %d%%" % roundi(g.rating * 100))
+	add.call("Played", g.get("playCount"))
+	if g.get("gameTime", 0) > 0:
+		lines.append("Time played: %dh %02dm" % [g.gameTime / 3600, (g.gameTime / 60) % 60])
+	add.call("Last played", g.get("lastPlayed"))
+	add.call("File", g.get("path"))
+	var text := "\n".join(lines)
+	if g.get("description") is String and g.description != "":
+		text += "\n\n" + g.description
+	_menu.push_text("Details", text)
 
 
 func _power(action: String) -> void:
@@ -488,7 +552,7 @@ func _select_game(index: int, animate := true) -> void:
 	var first := clampi(game_index - ROWS_SHOWN / 2, 0, maxi(games.size() - ROWS_SHOWN, 0))
 	for i in ROWS_SHOWN:
 		var at := first + i
-		_rows[i].text = games[at].name if at < games.size() else ""
+		_rows[i].text = _game_line(games[at]) if at < games.size() else ""
 		_rows[i].add_theme_color_override("font_color", ACCENT if at == game_index else TEXT)
 	var y := (game_index - first) * ROW_HEIGHT
 	if animate:
@@ -581,6 +645,20 @@ func _bench() -> void:
 		_press("ui_down")
 		await get_tree().create_timer(0.08).timeout
 	var list := _stats()
+	# Select on a game: favourite on and off again, then its details.
+	_press("forma_select")
+	await _settle()
+	_press("ui_accept")
+	await _settle()
+	_press("ui_accept")
+	await _settle()
+	_press("ui_down")
+	_press("ui_accept")
+	await _settle()
+	_shot(shots, "details")
+	_press("forma_start")
+	await _settle()
+	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
 	print("forma bench: carousel %s · list %s · %s" % [carousel, list, RenderingServer.get_video_adapter_name()])
 	# With the pretend launcher (FORMA_LAUNCHER=mock, a two-second game): the whole round trip.
 	if OS.get_environment("FORMA_LAUNCHER") == "mock":

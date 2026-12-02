@@ -491,6 +491,36 @@ impl FormaCore {
         true
     }
 
+    /// Everything known about a game, as the core's `Game`; nil when there is none.
+    #[func]
+    fn game(&self, id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        match core.library.game(id) {
+            Ok(Some(game)) => serialised("game", Ok::<_, forma_core::Error>(game)),
+            Ok(None) => Variant::nil(),
+            Err(e) => serialised("game", Err::<(), _>(e)),
+        }
+    }
+
+    /// Marks a game a favourite or not, and writes it back to Batocera's gamelist. False, with
+    /// the reason printed, when it could not.
+    #[func]
+    fn set_favorite(&mut self, id: i64, favorite: bool) -> bool {
+        let Some(core) = &mut self.core else {
+            return false;
+        };
+        if let Err(e) = core.library.set_favorite(id, favorite) {
+            godot_error!("forma: favourite {id}: {e}");
+            return false;
+        }
+        if let Err(e) = core.library.write_back_to_gamelist(&core.paths, id) {
+            godot_warn!("forma: gamelist write-back: {e}");
+        }
+        true
+    }
+
     /// `restart` or `shutdown` the console (only on Batocera). Empty when done, else why not.
     #[func]
     fn power(&self, action: GString) -> GString {
