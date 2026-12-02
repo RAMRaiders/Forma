@@ -2,8 +2,9 @@
 
 A modern frontend for [Batocera](https://batocera.org/), built to replace EmulationStation.
 
-> **Status: early development.** Milestone 1 (Core MVP) is in progress. Track it on the
-> [Forma Roadmap](https://github.com/orgs/RAMRaiders/projects/5).
+> **Status: early development.** The current focus is running flawlessly on a Raspberry Pi 5
+> and on PCs (#316), and offline first. The UI's renderer is being measured against a Godot 4
+> alternative (#322). Track it on the [Forma Roadmap](https://github.com/orgs/RAMRaiders/projects/5).
 
 ## Why
 
@@ -18,6 +19,8 @@ its systems, `gamelist.xml` metadata and `emulatorlauncher` — and replaces the
 - **Your own hierarchy.** Browse by manufacturer → system, genre, year, collections, or a view
   you define in JSON — not only system → games.
 - **RetroAchievements and netplay** as first-class parts of the frontend.
+- **Offline first.** Everything works without the internet; nothing waits on the network, and
+  online features are added when there is a connection.
 
 ## What it is not
 
