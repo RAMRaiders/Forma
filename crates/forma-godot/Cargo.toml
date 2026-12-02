@@ -1,0 +1,23 @@
+[package]
+name = "forma-godot"
+description = "Forma's core as a Godot 4 extension: the library, art and actions for Forma's Godot UI."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+forma-core.workspace = true
+godot = { version = "0.5.6", features = ["api-4-7"] }
+
+# The workspace forbids unsafe code; registering an extension needs one `unsafe impl`, so here
+# it is denied instead, and allowed on that line alone.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
