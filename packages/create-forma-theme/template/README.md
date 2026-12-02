@@ -6,11 +6,11 @@ It is a small web app: Forma shows it full screen and gives it the library throu
 
 ## Develop
 
-The SDK comes from GitHub Packages. Sign in to it once, with a GitHub token that has
-`read:packages`:
+The SDK is in `vendor/`, packed from Forma when this theme was created; nothing to sign in to.
+To move to a newer SDK, run `npm pack --workspace @ramraiders/forma-sdk` in a Forma checkout,
+put the `.tgz` in `vendor/` and `npm install file:vendor/<file>.tgz`.
 
 ```sh
-npm login --scope=@ramraiders --registry=https://npm.pkg.github.com
 npm install
 npm run dev      # opens in a browser, on the SDK's mock library
 npm test         # drives the theme like a gamepad, against the mock
