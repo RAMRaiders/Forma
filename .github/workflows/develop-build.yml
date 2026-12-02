@@ -165,6 +165,10 @@ jobs:
         with:
           key: godot
 
+      # The core's gamepad support (gilrs) links libudev.
+      - name: System libraries (gamepads)
+        run: sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
+
       - name: Build the extension
         run: cargo build --release -p forma-godot
 
