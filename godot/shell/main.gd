@@ -337,6 +337,9 @@ func _start_rows() -> Array:
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
+		{ "heading": "Play", "label": "Achievements",
+			"detail": "Your RetroAchievements account and how achievements work",
+			"run": func() -> void: _menu.push("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows()) },
 		{ "heading": "Settings", "label": "Emulator options",
 			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
 			"run": _open_options.bind("", -1, "Emulator options") },
@@ -1043,6 +1046,17 @@ func _bench() -> void:
 	print("forma bench: menu shown after close and open: %s" % _menu.visible)
 	print("forma bench: emulator options %d rows; %s: %d rows, first %s" % [option_rows,
 		games[game_index].get("system", ""), _menu._pages[-1].rows.size(), _menu._pages[-1].rows[0].detail])
+	_menu.close()
+	await _settle()
+	_menu.open("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows())
+	await _settle()
+	_shot(shots, "achievements")
+	print("forma bench: achievements %d rows, first %s" % [_menu._pages[-1].rows.size(), _menu._pages[-1].rows[0].label])
+	if test_library:
+		Core.set_setting("bench.check", { "a": 1 })
+		var back = Core.setting("bench.check")
+		Core.set_setting("bench.check", null)
+		print("forma bench: setting round trip %s, then %s" % [back, Core.setting("bench.check")])
 	_menu.close()
 	await _settle()
 	if test_library:
