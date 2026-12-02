@@ -191,6 +191,19 @@ pub fn game(
     game_as_of(http, cache, account, ra_game_id, media, MAX_AGE)
 }
 
+/// [`game`], from what is stored whatever its age: no wait on the network when anything is
+/// stored. Only a game never fetched goes to the network. Refresh with [`game`] after, off the
+/// UI's way.
+pub fn game_stored_first(
+    http: &dyn Http,
+    cache: &Cache,
+    account: &Account,
+    ra_game_id: i64,
+    media: &str,
+) -> Result<Fetched<RaGame>> {
+    game_as_of(http, cache, account, ra_game_id, media, Duration::MAX)
+}
+
 /// What a play session earned: the achievements unlocked since it started.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -761,6 +774,33 @@ mod tests {
         FakeHttp::default()
             .fixture("API_GetUserSummary", "ra-user.json")
             .fixture("API_GetGameInfoAndUserProgress", "ra-game.json")
+    }
+
+    #[test]
+    fn stored_first_answers_from_an_old_copy_without_asking() {
+        let (_lib, account) = configured();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::new(dir.path().into());
+        let mut http = http();
+        let first = game(&http, &cache, &account, 1, PREFIX).unwrap();
+        // A day old: past MAX_AGE, so `game` would ask again.
+        for f in std::fs::read_dir(dir.path()).unwrap().flatten() {
+            let day_ago = std::time::SystemTime::now() - Duration::from_secs(86_400);
+            std::fs::File::options()
+                .write(true)
+                .open(f.path())
+                .unwrap()
+                .set_modified(day_ago)
+                .unwrap();
+        }
+        http.routes.clear();
+        let calls = http.calls();
+        let stored = game_stored_first(&http, &cache, &account, 1, PREFIX).unwrap();
+        assert_eq!(stored.data, first.data);
+        assert!(!stored.stale);
+        assert_eq!(http.calls(), calls, "nothing asked");
+        // The refresh asks, finds nothing, and keeps the stored copy, marked stale.
+        assert!(game(&http, &cache, &account, 1, PREFIX).unwrap().stale);
     }
 
     #[test]

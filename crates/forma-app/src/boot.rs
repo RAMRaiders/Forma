@@ -71,14 +71,21 @@ pub fn start(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         bundled_themes,
         current_theme: RwLock::new(current.clone()),
         launcher: launcher_from_env(),
-        http: Box::new(forma_core::net::UreqHttp::default()),
+        // Offline, nothing waits on the network: requests fail at once and stored answers serve.
+        http: Box::new(forma_core::net::Gated::new(
+            forma_core::net::UreqHttp::default(),
+            crate::status::internet,
+        )),
         network: Network::new(Box::new(SystemShell), &paths),
         bluetooth: forma_core::bluetooth::Bluetooth::new(Box::new(SystemShell), &paths),
         batocera: BatoceraSettings::new(Box::new(SystemShell), &paths.batocera_conf()),
         store: forma_core::store::Store::default(),
         tasks: Default::default(),
         scraper: crate::scraper::Scraping::new(
-            std::sync::Arc::new(forma_core::net::UreqHttp::default()),
+            std::sync::Arc::new(forma_core::net::Gated::new(
+                forma_core::net::UreqHttp::default(),
+                crate::status::internet,
+            )),
             std::sync::Arc::new(forma_core::host::SystemShell),
         ),
         system_settings: SystemSettings::new(Box::new(SystemShell), &paths.batocera_conf()),

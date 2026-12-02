@@ -1124,6 +1124,7 @@ pub async fn ra_game<R: Runtime>(
     app: AppHandle<R>,
     id: i64,
 ) -> ApiResult<Fetched<achievements::RaGame>> {
+    let app_for_refresh = app.clone();
     off_thread(app, move |state| {
         let (ra_id, account) = {
             let lib = state.library();
@@ -1138,15 +1139,72 @@ pub async fn ra_game<R: Runtime>(
             })?;
             (ra_id, achievements::account(&lib, &state.paths)?)
         };
-        Ok(achievements::game(
+        let stored = achievements::game_stored_first(
             &*state.http,
             &state.http_cache(),
             &account,
             ra_id,
             RA_MEDIA_PREFIX,
-        )?)
+        )?;
+        refresh_ra_game(&app_for_refresh, id, ra_id, account, &stored.fetched_at);
+        Ok(stored)
     })
     .await
+}
+
+/// A game's achievements came in newer than the copy the UI was given.
+pub const EVENT_RA_GAME: &str = "ra:game";
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RaGameRefreshed {
+    game_id: i64,
+    game: Fetched<achievements::RaGame>,
+}
+
+/// Games whose achievements are being fetched now, so a held direction asks once per game.
+static RA_REFRESHING: std::sync::Mutex<Vec<i64>> = std::sync::Mutex::new(Vec::new());
+
+/// Off the UI's way: the stored copy brought up to date when it is old (and the box online),
+/// then `ra:game` when the answer differs from what was shown.
+fn refresh_ra_game<R: Runtime>(
+    app: &AppHandle<R>,
+    game_id: i64,
+    ra_id: i64,
+    account: achievements::Account,
+    shown_at: &str,
+) {
+    {
+        let mut busy = RA_REFRESHING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if busy.contains(&ra_id) {
+            return;
+        }
+        busy.push(ra_id);
+    }
+    let app = app.clone();
+    let shown_at = shown_at.to_owned();
+    std::thread::spawn(move || {
+        let state = app.state::<AppState>();
+        let fresh = achievements::game(
+            &*state.http,
+            &state.http_cache(),
+            &account,
+            ra_id,
+            RA_MEDIA_PREFIX,
+        );
+        RA_REFRESHING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|&id| id != ra_id);
+        if let Ok(game) = fresh
+            && !game.stale
+            && game.fetched_at != shown_at
+        {
+            let _ = app.emit(EVENT_RA_GAME, RaGameRefreshed { game_id, game });
+        }
+    });
 }
 
 /// Open netplay rooms, joinable first, matched to local games where possible.
