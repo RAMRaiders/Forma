@@ -118,8 +118,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("ui_left", true):
 				_select_game(game_index - ROWS_SHOWN)
 			elif event.is_action_pressed("ui_accept"):
-				if not Core.launch(games[game_index].id):
-					_game_info.text = "This game could not start."
+				_play(games[game_index])
 			elif event.is_action_pressed("ui_cancel"):
 				_back()
 			elif event.is_action_pressed("forma_select"):
@@ -240,12 +239,76 @@ func _card(item: Dictionary) -> Control:
 const CONFIRM_MS := 3000
 
 
+# --- Playing, and BIOS files ------------------------------------------------------------------
+
+## Starts a game; first asks, when its system lacks a BIOS it needs, whether to start it anyway.
+func _play(game: Dictionary) -> void:
+	var missing = Core.bios_missing(game.id)
+	if missing is Array and not missing.is_empty():
+		var rows := [{ "label": "Start anyway", "detail": "It may not start, or not play right",
+			"run": func() -> void:
+				_menu.close()
+				_launch(game) }]
+		for f: Dictionary in missing:
+			rows.append({ "heading": "Missing" if rows.size() == 1 else "", "label": f.file,
+				"detail": _bios_state(f) })
+		_menu.open("%s needs a BIOS" % game.name, rows)
+		return
+	_launch(game)
+
+
+func _launch(game: Dictionary) -> void:
+	if not Core.launch(game.id):
+		_game_info.text = "This game could not start."
+
+
+func _bios_state(f: Dictionary) -> String:
+	match f.get("state"):
+		"ok":
+			return "There and right"
+		"wrong":
+			return "There, but not the file expected (MD5 %s)" % f.get("md5", "")
+	return "Not there: put it in /userdata/bios"
+
+
+func _bios_summary() -> String:
+	var all = Core.bios()
+	if not all is Array or all.is_empty():
+		return "Batocera lists none for your systems"
+	var lacking: Array = all.filter(func(b: Dictionary) -> bool: return b.missing and b.needed)
+	if lacking.is_empty():
+		return "Every system with games has what it needs"
+	return "%d system%s cannot start without one" % [lacking.size(), "" if lacking.size() == 1 else "s"]
+
+
+func _bios_rows() -> Array:
+	var all = Core.bios()
+	if not all is Array or all.is_empty():
+		return [{ "label": "Nothing to check", "detail": "Batocera lists no BIOS for your systems" }]
+	var rows := []
+	for b: Dictionary in all:
+		var ok: int = (b.files as Array).filter(func(f: Dictionary) -> bool: return f.state == "ok").size()
+		var detail := "%d of %d files" % [ok, b.files.size()]
+		if b.missing:
+			detail += " · needs one to start" if b.needed else " · some games want one"
+		rows.append({ "label": ("✓ " if not b.missing else "") + b.fullname, "detail": detail,
+			"danger": b.missing and b.needed,
+			"run": func() -> void:
+				var files := []
+				for f: Dictionary in b.files:
+					files.append({ "label": f.file, "detail": _bios_state(f) })
+				_menu.push(b.fullname, files) })
+	return rows
+
+
 func _start_rows() -> Array:
 	return [
 		{ "heading": "Library", "label": "Collections", "detail": "Your own lists of games",
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
+		{ "heading": "System", "label": "BIOS files", "detail": _bios_summary(),
+			"run": func() -> void: _menu.push("BIOS files", _bios_rows()) },
 		{ "heading": "Power", "label": "Switch to ES",
 			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
 		{ "label": "Restart", "detail": "Restart the console. Press A twice",
@@ -913,6 +976,7 @@ func _bench() -> void:
 	await _settle()
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
 	print("forma bench: saves %s, random game id %d" % [_saves_line(games[game_index].id), Core.random_game("")])
+	print("forma bench: bios: %s; %d systems listed" % [_bios_summary(), _bios_rows().size()])
 	# Filter by the first letter offered, then Back clears it.
 	var before := games.size()
 	_press("forma_select")
