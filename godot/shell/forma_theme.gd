@@ -129,6 +129,18 @@ func show_trail(_labels: Array) -> void:
 	pass
 
 
+## How long the player rests on a game before its video is asked for (`video_area`), in seconds.
+func video_wait() -> float:
+	return 1.5
+
+
+## The buttons that do something here and what (`[{ button, label }]`, see FormaHints), each
+## time they change: a theme that draws them itself answers true (a FormaHints in its own
+## fonts and colours, say); otherwise Forma draws its own bar at the bottom right.
+func show_hints(_hints: Array) -> bool:
+	return false
+
+
 ## The view this theme shows the library best in, used where the user chose none: a view's
 ## id (`kind-system`, `systems`…), or "" for Forma's default.
 func suggested_view() -> String:

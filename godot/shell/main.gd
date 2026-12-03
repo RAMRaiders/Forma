@@ -43,6 +43,7 @@ var _hud: Label
 var _song: Label
 ## A scraper run's progress, bottom right; the page that sets it up.
 var _jobs: JobCards
+var _hints: FormaHints
 var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
@@ -227,6 +228,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				_back()
 			elif event.is_action_pressed("forma_select"):
 				_open_game_menu()
+			elif event.is_action_pressed("forma_north") and not games.is_empty():
+				_toggle_favourite(games[game_index])
 
 
 # --- Building -----------------------------------------------------------------------------
@@ -328,6 +331,9 @@ func _build() -> void:
 	add_child(_song)
 	move_child(_song, _menu.get_index())
 	# Forma's background work, a card each at the top: over the menus too.
+	_hints = FormaHints.new()
+	_hints.visible = false
+	add_child(_hints)
 	_jobs = JobCards.new()
 	add_child(_jobs)
 
@@ -1048,6 +1054,7 @@ func _apply_filter(filter: Dictionary) -> void:
 	games = level.listing.items
 	_theme.show_games(games)
 	_select_game(0, false)
+	_show_hints()
 	_menu.close()
 	_menu.notify(_filter_summary())
 
@@ -1165,10 +1172,6 @@ func _watch_music() -> void:
 
 # --- A game's video ----------------------------------------------------------------------------
 
-## How long the selection rests on a game before its video plays.
-const VIDEO_REST := 1.5
-
-
 ## The backdrop everywhere but `hole` (screen pixels); an empty one closes it.
 func _set_hole(hole: Rect2) -> void:
 	var size := get_viewport_rect().size
@@ -1204,7 +1207,7 @@ func _see_through(on: bool) -> void:
 func _rest_on_game() -> void:
 	_stop_video()
 	var rest := _video_rest
-	await get_tree().create_timer(VIDEO_REST).timeout
+	await get_tree().create_timer(_theme.video_wait()).timeout
 	if rest != _video_rest or screen != Screen.GAMES or _menu.is_open() or games.is_empty():
 		return
 	var area := _theme.video_area()
@@ -1285,6 +1288,7 @@ func _on_game_started(_game_id: int, name: String) -> void:
 	_stop_video()
 	_theme.show_screen("")
 	_status.visible = false
+	_show_hints()
 	_loading.text = "Starting %s…" % name
 	_loading.visible = true
 	await get_tree().create_timer(STEP_ASIDE).timeout
@@ -1301,6 +1305,7 @@ func _on_game_ended(game_id: int, seconds: int, _exit_code: int, error: String) 
 	screen = Screen.GAMES
 	_theme.show_screen("games")
 	_select_game(game_index, false)
+	_show_hints()
 	if _stale:
 		_on_library_changed(PackedStringArray(["while playing"]))
 	if error != "":
@@ -1524,6 +1529,33 @@ func _show_level() -> void:
 		_theme.show_groups(level.listing.items, level.listing.get("groupBy", ""))
 		_theme.show_screen("groups")
 		_select_group(level.index, false)
+	_show_hints()
+
+
+## What the buttons do here, for the theme to show (or Forma's bar, if it does not).
+func _show_hints() -> void:
+	var list := []
+	var in_games := screen == Screen.GAMES
+	if in_games:
+		list = [{ "button": "pad:v", "label": "Game" }, { "button": "A", "label": "Play" },
+			{ "button": "Y", "label": "Favourite" }]
+	elif screen == Screen.GROUPS:
+		list = [{ "button": "pad:h", "label": "Browse" }, { "button": "A", "label": "Open" }]
+	else:
+		_hints.visible = false
+		_theme.show_hints([])
+		return
+	if in_games and not _filter().is_empty():
+		list.append({ "button": "B", "label": "All" })
+	elif levels.size() > 1:
+		list.append({ "button": "B", "label": "Back" })
+	if in_games:
+		list.append({ "button": "Select", "label": "Options" })
+	list.append({ "button": "Start", "label": "Menu" })
+	var drawn: bool = _theme.show_hints(list)
+	_hints.visible = not drawn
+	if not drawn:
+		_hints.show_hints(list)
 
 
 ## Back: up a level. At the root of a try beside the current Forma
