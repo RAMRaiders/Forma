@@ -129,46 +129,47 @@ func _ready() -> void:
 const BANDS_TOP := 0.30
 const BANDS_HEIGHT := 0.56
 const BANDS_PICTURE := Vector2i(1024, 256)
-var _bands: TextureRect
+## Gradient and moving bands, drawn small for each frame; null at light.
+var _sky: SubViewport
 var _bands_material: ShaderMaterial
 var _time := 0.0
 var _video_on := false
-## The bands standing still with a video's hole in them: while a video shows.
-var _bands_hole: ShaderMaterial
 var _resting := false
 
 
-## Draws the background off screen, small, once. At `light` (a Pi 4) the bands are in it, still;
-## above it, the gradient alone, and the bands move over it every frame (bands.gdshader).
+## Draws the background off screen, small. At `light` (a Pi 4) once, the bands in it, still.
+## Above it, the gradient is drawn once and the bands move over it: the two are drawn together,
+## small, for each frame (`_sky`), and shown as the background, scaled up as it always was.
 func _paint_background() -> void:
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader",
 		{ "band_strength": 0.0 if moving else 1.0 })
-	if gradient != null:
-		_background.texture = ImageTexture.create_from_image(gradient)
+	if gradient == null:
+		return
 	if not moving:
+		_background.texture = ImageTexture.create_from_image(gradient)
 		return
 	var picture := await _paint(BANDS_PICTURE, "res://themes/plain/bands_bake.gdshader", {})
 	if picture == null:
+		_background.texture = ImageTexture.create_from_image(gradient)
 		return
+	_sky = SubViewport.new()
+	_sky.size = BACKGROUND_SIZE
+	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var behind := TextureRect.new()
+	behind.texture = ImageTexture.create_from_image(gradient)
+	behind.size = Vector2(BACKGROUND_SIZE)
+	_sky.add_child(behind)
 	_bands_material = ShaderMaterial.new()
 	_bands_material.shader = load("res://themes/plain/bands.gdshader")
-	var texture := ImageTexture.create_from_image(picture)
-	_bands_material.set_shader_parameter("bands", texture)
-	_bands_hole = ShaderMaterial.new()
-	_bands_hole.shader = load("res://themes/plain/bands_holed.gdshader")
-	_bands_hole.set_shader_parameter("bands", texture)
-	_bands = TextureRect.new()
-	# Its own picture is the strip's size; the shader draws over all of it.
-	_bands.texture = PlaceholderTexture2D.new()
-	_bands.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bands.stretch_mode = TextureRect.STRETCH_SCALE
-	_bands.position = Vector2(0, BANDS_TOP * 1080)
-	_bands.size = Vector2(1920, BANDS_HEIGHT * 1080)
-	_bands.material = _bands_material
-	_bands.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_bands)
-	move_child(_bands, _background.get_index() + 1)
+	_bands_material.set_shader_parameter("bands", ImageTexture.create_from_image(picture))
+	var strip := ColorRect.new()
+	strip.position = Vector2(0, BANDS_TOP * BACKGROUND_SIZE.y)
+	strip.size = Vector2(BACKGROUND_SIZE.x, BANDS_HEIGHT * BACKGROUND_SIZE.y)
+	strip.material = _bands_material
+	_sky.add_child(strip)
+	add_child(_sky)
+	_background.texture = _sky.get_texture()
 
 
 ## `shader` drawn once at `size`, off screen, as a picture.
@@ -193,11 +194,12 @@ func _paint(size: Vector2i, shader: String, parameters: Dictionary) -> Image:
 
 ## The bands move on: a frame drawn each time, only while something shows and nothing rests.
 func _process(delta: float) -> void:
-	if _bands == null or _resting or _video_on or not _clock.visible or not is_visible_in_tree():
+	if _sky == null or _resting or _video_on or not _clock.visible or not is_visible_in_tree():
 		return
 	_time += delta
 	_bands_material.set_shader_parameter("time", _time)
-	_bands.queue_redraw()
+	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_background.queue_redraw()
 
 
 func _label(size: int, color: Color) -> Label:
@@ -508,13 +510,7 @@ func video_shown(on: bool) -> void:
 	if on:
 		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
 	_hole.set_shader_parameter("hole", hole)
-	if _bands != null:
-		# The bands stand still over the video, where they were, with its hole.
-		if on:
-			_bands_hole.set_shader_parameter("time", _time)
-			_bands_hole.set_shader_parameter("hole", Vector4(hole.x, (hole.y - BANDS_TOP) / BANDS_HEIGHT,
-				hole.z, hole.w / BANDS_HEIGHT))
-		_bands.material = _bands_hole if on else _bands_material
+	# The bands stand still meanwhile: the last picture of them stays, with the hole.
 
 
 func show_message(text: String) -> void:
