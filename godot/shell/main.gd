@@ -1,19 +1,12 @@
 # Forma in Godot (#341): a loading screen while the core starts, then the library by any view
-# (systems, makers, genres, years, the user's own): its groups in a carousel, a group's games in a
-# list with their box art. Everything moves on the GPU (tweens of position, scale and opacity);
-# art is decoded off the main thread, so a frame never waits on it.
+# (systems, makers, genres, years, the user's own): a level of groups, then a group's games. This
+# keeps where the user is, the pad, Forma's menus and launching; the theme in use (FormaTheme,
+# ThemeStore) draws the browsing.
 extends Control
 
-const CARD := Vector2(360, 240)
-const CARD_GAP := 48.0
-const ROW_HEIGHT := 56.0
-const ROWS_SHOWN := 13
-const ART_WIDTH := 480
 const PAGE := 500
-const MOVE := 0.18
 
 const BG := Color("0b0d14")
-const PANEL := Color("161a26")
 const ACCENT := Color("4cc9f0")
 const TEXT := Color("e8ecf4")
 const DIM := Color("8a93a8")
@@ -31,17 +24,8 @@ var games: Array = []
 var game_index := 0
 
 var _loading: Label
-var _carousel: Control
-var _cards: Array[Control] = []
-var _system_title: Label
-var _system_info: Label
-var _games_view: Control
-var _list: Control
-var _rows: Array[Label] = []
-var _highlight: ColorRect
-var _art: TextureRect
-var _game_title: Label
-var _game_info: Label
+var _theme: FormaTheme
+var _theme_id := ""
 var _hud: Label
 var _cover: ColorRect
 var _menu: Menu
@@ -50,10 +34,6 @@ var _system_settings: SettingsPages
 var _confirming := ""
 var _confirm_until := 0
 
-var _art_cache := {}
-var _art_wanted := -1
-## Decodes still running: waited for before this screen goes, so none ends on a freed one.
-var _decoding: Array[int] = []
 var _frame_times: PackedFloat32Array = []
 
 
@@ -73,6 +53,8 @@ func _ready() -> void:
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
 	view = Core.default_view()
+	if not _use_theme(ThemeStore.chosen()):
+		_use_theme(ThemeStore.themes()[0])
 	await _warm_up()
 	_open_view(view)
 	# More than the admin: who plays is asked first (B keeps the one in last).
@@ -119,9 +101,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("ui_up", true):
 				_select_game(game_index - 1)
 			elif event.is_action_pressed("ui_right", true):
-				_select_game(game_index + ROWS_SHOWN)
+				_select_game(game_index + _theme.page_size())
 			elif event.is_action_pressed("ui_left", true):
-				_select_game(game_index - ROWS_SHOWN)
+				_select_game(game_index - _theme.page_size())
 			elif event.is_action_pressed("ui_accept"):
 				_play(games[game_index])
 			elif event.is_action_pressed("ui_cancel"):
@@ -148,54 +130,6 @@ func _build() -> void:
 	_loading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_loading)
 
-	_carousel = Control.new()
-	_carousel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_carousel)
-	_system_title = _label(56, TEXT)
-	_system_title.position = Vector2(0, 720)
-	_system_title.size = Vector2(1920, 80)
-	_system_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_carousel.add_child(_system_title)
-	_system_info = _label(28, DIM)
-	_system_info.position = Vector2(0, 800)
-	_system_info.size = Vector2(1920, 40)
-	_system_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_carousel.add_child(_system_info)
-
-	_games_view = Control.new()
-	_games_view.set_anchors_preset(Control.PRESET_FULL_RECT)
-	add_child(_games_view)
-	_list = Control.new()
-	_list.position = Vector2(96, 120)
-	_list.size = Vector2(900, ROW_HEIGHT * ROWS_SHOWN)
-	_list.clip_contents = true
-	_games_view.add_child(_list)
-	_highlight = ColorRect.new()
-	_highlight.color = PANEL
-	_highlight.size = Vector2(900, ROW_HEIGHT)
-	_list.add_child(_highlight)
-	for i in ROWS_SHOWN:
-		var row := _label(30, TEXT)
-		row.position = Vector2(24, i * ROW_HEIGHT)
-		row.size = Vector2(852, ROW_HEIGHT)
-		row.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		_list.add_child(row)
-		_rows.append(row)
-	_art = TextureRect.new()
-	_art.position = Vector2(1100, 120)
-	_art.size = Vector2(720, 640)
-	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_games_view.add_child(_art)
-	_game_title = _label(40, TEXT)
-	_game_title.position = Vector2(1100, 800)
-	_game_title.size = Vector2(720, 56)
-	_games_view.add_child(_game_title)
-	_game_info = _label(26, DIM)
-	_game_info.position = Vector2(1100, 860)
-	_game_info.size = Vector2(720, 40)
-	_games_view.add_child(_game_info)
-
 	# Over everything while the loading screen shows, so what is drawn behind it is not seen.
 	_cover = ColorRect.new()
 	_cover.color = BG
@@ -219,26 +153,6 @@ func _build() -> void:
 	_hud.size = Vector2(600, 32)
 	_hud.visible = OS.get_environment("FORMA_HUD") == "1"
 	add_child(_hud)
-
-
-func _card(item: Dictionary) -> Control:
-	var card := Panel.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL
-	style.set_corner_radius_all(20)
-	style.border_color = ACCENT
-	card.add_theme_stylebox_override("panel", style)
-	card.size = CARD
-	card.pivot_offset = CARD / 2
-	var name := _label(34, TEXT)
-	name.text = _item_name(item)
-	name.position = Vector2(20, 0)
-	name.size = Vector2(CARD.x - 40, CARD.y)
-	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	card.add_child(name)
-	return card
 
 
 # --- Start's menu ------------------------------------------------------------------------------
@@ -267,7 +181,7 @@ func _play(game: Dictionary) -> void:
 
 func _launch(game: Dictionary) -> void:
 	if not Core.launch(game.id):
-		_game_info.text = "This game could not start."
+		_theme.show_message("This game could not start.")
 
 
 ## Emulator options at a level: every game (`system` empty, `game_id` -1), a system, a game.
@@ -336,7 +250,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Emulator options", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Emulator options", "Theme", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -388,6 +302,8 @@ func _all_start_rows() -> Array:
 		{ "heading": "Settings", "label": "Emulator options",
 			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
 			"run": _open_options.bind("", -1, "Emulator options") },
+		{ "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
+			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
@@ -422,14 +338,6 @@ func _view_rows() -> Array:
 # --- Select's menu on a game ---------------------------------------------------------------
 
 ## "1 player", "2 players", "1-4 players".
-func _players(players: String) -> String:
-	return "%s player%s" % [players, "" if players == "1" else "s"]
-
-
-func _game_line(game: Dictionary) -> String:
-	return ("★ " if game.get("favorite", false) else "") + String(game.name)
-
-
 func _open_game_menu() -> void:
 	var game: Dictionary = games[game_index]
 	_menu.open(game.name, _game_rows(game))
@@ -794,7 +702,7 @@ const STEP_ASIDE := 3.0
 
 func _on_game_started(_game_id: int, name: String) -> void:
 	screen = Screen.PLAYING
-	_games_view.visible = false
+	_theme.show_screen("")
 	_loading.text = "Starting %s…" % name
 	_loading.visible = true
 	await get_tree().create_timer(STEP_ASIDE).timeout
@@ -808,10 +716,10 @@ func _on_game_ended(_game_id: int, seconds: int, _exit_code: int, error: String)
 	_loading.visible = false
 	_loading.text = "Forma"
 	screen = Screen.GAMES
-	_games_view.visible = true
+	_theme.show_screen("games")
 	_select_game(game_index, false)
 	if error != "":
-		_game_info.text = "The game did not start: %s" % error
+		_theme.show_message("The game did not start: %s" % error)
 
 
 # --- Warming up ---------------------------------------------------------------------------
@@ -822,22 +730,15 @@ func _on_game_ended(_game_id: int, seconds: int, _exit_code: int, error: String)
 func _warm_up() -> void:
 	var started := Time.get_ticks_msec()
 	_cover.visible = true
-	_carousel.visible = true
-	_games_view.visible = true
-	# A level of cards and a list of games, like the ones about to be shown.
+	# A level of groups and a list of games, like the ones about to be shown.
 	var root = Core.browse(view, PackedStringArray(), 0, 60) if view != "" else null
-	if root is Dictionary:
-		_show_cards(root.listing.get("items", []))
-		for card in _cards:
-			card.visible = true
+	var groups: Array = root.listing.get("items", []) if root is Dictionary else []
 	var some: Array = []
 	for s: String in systems:
-		some.append_array(Core.games(s, 0, ROWS_SHOWN))
+		some.append_array(Core.games(s, 0, 13))
 		if not some.is_empty():
 			break
-	games = some
-	if not games.is_empty():
-		_select_game(0, false)
+	# Every letter at every size the menus use, drawn once.
 	var letters: Array[Label] = []
 	var text := ""
 	for c in range(32, 127):
@@ -847,16 +748,114 @@ func _warm_up() -> void:
 		var label := _label(size, TEXT)
 		label.clip_text = false
 		label.text = text
-		_carousel.add_child(label)
+		add_child(label)
+		move_child(label, 0)
 		letters.append(label)
-	for i in 3:
+	await _theme.warm_up(groups, some)
+	for i in 2:
 		await get_tree().process_frame
 	for label in letters:
 		label.queue_free()
-	_games_view.visible = false
+	_theme.show_screen("")
 	_cover.visible = false
-	games = []
 	print("forma: warmed up in %d ms" % (Time.get_ticks_msec() - started))
+
+
+# --- Themes ----------------------------------------------------------------------------------
+
+func _quality_line() -> String:
+	var set_to = Core.setting(ThemeStore.QUALITY_SETTING)
+	return "Quality %s" % (set_to if set_to in ThemeStore.QUALITIES else "auto (%s)" % ThemeStore.auto_quality())
+
+
+## Every theme (A opens its page: use it, remove it), then the quality level.
+func _theme_rows() -> Array:
+	var out := []
+	for theme: Dictionary in ThemeStore.themes():
+		var bits := [theme.get("version", "")]
+		if theme.get("author", "") != "":
+			bits.append(theme.author)
+		if theme.get("description", "") != "":
+			bits.append(theme.description)
+		out.append({ "heading": "Themes" if out.is_empty() else "",
+			"label": ("● " if theme.id == _theme_id else "") + theme.get("name", theme.id),
+			"detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
+			"run": func() -> void: _menu.push(theme.get("name", theme.id), _one_theme_rows(theme)) })
+	var level = Core.setting(ThemeStore.QUALITY_SETTING)
+	var choices := [["auto", "Auto: %s for this box" % ThemeStore.auto_quality()],
+		["light", "Light: least drawing (Pi 4)"], ["normal", "Normal (Pi 5)"], ["full", "Full (a PC)"]]
+	for i in choices.size():
+		var c: Array = choices[i]
+		var on: bool = c[0] == level or (c[0] == "auto" and not level in ThemeStore.QUALITIES)
+		out.append({ "heading": "Quality" if i == 0 else "", "label": ("● " if on else "") + c[1],
+			"detail": "How much a theme draws: less is smoother on a small box",
+			"run": func() -> void:
+				Core.set_setting(ThemeStore.QUALITY_SETTING, null if c[0] == "auto" else c[0])
+				_theme.quality = ThemeStore.quality()
+				_reshow_theme()
+				_menu.refresh(_theme_rows()) })
+	return out
+
+
+func _one_theme_rows(theme: Dictionary) -> Array:
+	var out := [{ "label": "Use it", "detail": "In use now" if theme.id == _theme_id else "Browse with it from now on",
+		"run": func() -> void:
+			_menu.back()
+			if theme.id == _theme_id:
+				return
+			if not _use_theme(theme):
+				_menu.notify("%s could not start: see Forma's log" % theme.get("name", theme.id))
+				return
+			Core.set_setting(ThemeStore.THEME_SETTING, theme.id)
+			await _theme.warm_up([], [])
+			_reshow_theme()
+			_menu.refresh(_theme_rows())
+			_menu.notify("%s in use" % theme.get("name", theme.id)) }]
+	if not theme.built_in:
+		out.append({ "label": "Remove", "danger": true,
+			"detail": "Takes it off the box. Press A twice",
+			"run": func() -> void:
+				var now := Time.get_ticks_msec()
+				if _confirming != "theme " + theme.id or now > _confirm_until:
+					_confirming = "theme " + theme.id
+					_confirm_until = now + CONFIRM_MS
+					_menu.notify("Press A again to remove %s" % theme.get("name", theme.id))
+					return
+				_confirming = ""
+				if theme.id == _theme_id:
+					_use_theme(ThemeStore.themes()[0])
+					Core.set_setting(ThemeStore.THEME_SETTING, null)
+					await _theme.warm_up([], [])
+					_reshow_theme()
+				var error := ThemeStore.remove(theme)
+				_menu.back()
+				_menu.refresh(_theme_rows())
+				_menu.notify("Could not remove it: %s" % error if error != "" else "%s removed" % theme.get("name", theme.id)) })
+	return out
+
+
+## The theme draws where the user is again: after a new theme or quality.
+func _reshow_theme() -> void:
+	if screen in [Screen.GROUPS, Screen.GAMES] and not levels.is_empty():
+		_show_level()
+
+
+## Puts theme `theme` in (from ThemeStore.themes()): behind Forma's menus, warmed up behind the
+## loading cover, then showing where the user is. False when it cannot be made.
+func _use_theme(theme: Dictionary) -> bool:
+	var made := ThemeStore.instance(theme)
+	if made == null:
+		return false
+	if _theme:
+		_theme.queue_free()
+	_theme = made
+	_theme_id = theme.id
+	_theme.quality = ThemeStore.quality()
+	_theme.systems = systems
+	add_child(_theme)
+	move_child(_theme, 0)
+	print("forma: theme %s %s at %s" % [theme.id, theme.get("version", ""), _theme.quality])
+	return true
 
 
 # --- Screens ------------------------------------------------------------------------------
@@ -864,8 +863,6 @@ func _warm_up() -> void:
 func _show_loading() -> void:
 	screen = Screen.LOADING
 	_loading.visible = true
-	_carousel.visible = false
-	_games_view.visible = false
 
 
 ## Browses `id` from its root.
@@ -874,12 +871,10 @@ func _open_view(id: String) -> void:
 	levels.clear()
 	if not _go(PackedStringArray()):
 		_loading.visible = false
-		_games_view.visible = false
-		_carousel.visible = true
 		screen = Screen.GROUPS
-		_show_cards([])
-		_system_title.text = "No games yet"
-		_system_info.text = ""
+		_theme.show_groups([], "")
+		_theme.show_screen("groups")
+		_theme.show_message("No games yet")
 
 
 ## Opens the level at `path`: groups in the carousel, games in the list. False when it is empty.
@@ -903,17 +898,14 @@ func _show_level() -> void:
 	_loading.visible = false
 	if level.listing.kind == "games":
 		screen = Screen.GAMES
-		_carousel.visible = false
-		_games_view.visible = true
-		_games_view.modulate.a = 0.0
-		_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
 		games = level.listing.items
+		_theme.show_games(games)
+		_theme.show_screen("games")
 		_select_game(level.index, false)
 	else:
 		screen = Screen.GROUPS
-		_games_view.visible = false
-		_carousel.visible = true
-		_show_cards(level.listing.items)
+		_theme.show_groups(level.listing.items, level.listing.get("groupBy", ""))
+		_theme.show_screen("groups")
 		_select_group(level.index, false)
 
 
@@ -930,63 +922,10 @@ func _back() -> void:
 		get_tree().quit()
 
 
-func _item_name(item: Dictionary) -> String:
-	if item.has("label"):
-		return item.label if item.label != "" else "Unknown"
-	return item.get("name", "")
-
-
-func _show_cards(items: Array) -> void:
-	for card in _cards:
-		card.queue_free()
-	_cards.clear()
-	for item: Dictionary in items:
-		var card := _card(item)
-		_carousel.add_child(card)
-		_cards.append(card)
-
-
 func _select_group(index: int, animate := true) -> void:
 	var level: Dictionary = levels[-1]
-	var items: Array = level.listing.items
-	level.index = clampi(index, 0, items.size() - 1)
-	var centre := Vector2(960 - CARD.x / 2, 360 - CARD.y / 2)
-	for i in _cards.size():
-		var card := _cards[i]
-		var offset: int = i - level.index
-		# Only the cards near the centre are drawn; the rest wait off screen.
-		card.visible = absi(offset) <= 4
-		if not card.visible:
-			continue
-		var target := centre + Vector2(offset * (CARD.x + CARD_GAP), 0)
-		var scale := Vector2.ONE * (1.15 if offset == 0 else 0.85)
-		var alpha := 1.0 if offset == 0 else 0.55
-		var style: StyleBoxFlat = card.get_theme_stylebox("panel")
-		style.border_width_bottom = 6 if offset == 0 else 0
-		if animate:
-			var tween := card.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			tween.tween_property(card, "position", target, MOVE)
-			tween.tween_property(card, "scale", scale, MOVE)
-			tween.tween_property(card, "modulate:a", alpha, MOVE)
-		else:
-			card.position = target
-			card.scale = scale
-			card.modulate.a = alpha
-	var item: Dictionary = items[level.index]
-	_system_title.text = _item_name(item)
-	var bits: Array[String] = []
-	# A system's card says its maker and year.
-	if level.listing.get("groupBy", "") == "system" and systems.has(item.key):
-		var s: Dictionary = systems[item.key]
-		if s.maker != "":
-			bits.append(s.maker)
-		if s.year > 0:
-			bits.append(str(s.year))
-	if item.has("gameCount"):
-		bits.append("%d games" % item.gameCount)
-	elif item.get("description") is String:
-		bits.append(item.description)
-	_system_info.text = " · ".join(bits)
+	level.index = clampi(index, 0, level.listing.items.size() - 1)
+	_theme.select_group(level.index, animate)
 
 
 func _open_group() -> void:
@@ -995,74 +934,14 @@ func _open_group() -> void:
 	var path: PackedStringArray = level.path.duplicate()
 	path.append(item.key if item.has("key") else item.id)
 	if not _go(path):
-		_menu.notify("Nothing in %s" % _item_name(item))
+		_menu.notify("Nothing in %s" % FormaTheme.item_name(item))
 
 
 func _select_game(index: int, animate := true) -> void:
 	game_index = clampi(index, 0, games.size() - 1)
 	if not levels.is_empty() and screen == Screen.GAMES:
 		levels[-1].index = game_index
-	var first := clampi(game_index - ROWS_SHOWN / 2, 0, maxi(games.size() - ROWS_SHOWN, 0))
-	for i in ROWS_SHOWN:
-		var at := first + i
-		_rows[i].text = _game_line(games[at]) if at < games.size() else ""
-		_rows[i].add_theme_color_override("font_color", ACCENT if at == game_index else TEXT)
-	var y := (game_index - first) * ROW_HEIGHT
-	if animate:
-		_highlight.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
-			.tween_property(_highlight, "position:y", y, MOVE * 0.6)
-	else:
-		_highlight.position.y = y
-	var g: Dictionary = games[game_index]
-	_game_title.text = g.name
-	var bits: Array[String] = []
-	var released = g.get("releaseDate")
-	if released is String and released.length() >= 4:
-		bits.append(released.substr(0, 4))
-	if g.get("genre") is String:
-		bits.append(g.genre)
-	if g.get("players") is String:
-		bits.append(_players(g.players))
-	_game_info.text = " · ".join(bits)
-	_show_art(g.id)
-
-
-# --- Art, decoded off the main thread -----------------------------------------------------
-
-func _show_art(game_id: int) -> void:
-	_art_wanted = game_id
-	if _art_cache.has(game_id):
-		_art.texture = _art_cache[game_id]
-		return
-	_art.texture = null
-	var file: String = Core.art(game_id, "image", ART_WIDTH)
-	if file == "":
-		return
-	_decoding.append(WorkerThreadPool.add_task(_decode.bind(game_id, file)))
-
-
-func _exit_tree() -> void:
-	for task in _decoding:
-		WorkerThreadPool.wait_for_task_completion(task)
-	_decoding.clear()
-
-
-func _decode(game_id: int, file: String) -> void:
-	var image := Image.load_from_file(file)
-	if image == null:
-		return
-	_decoded.call_deferred(game_id, image)
-
-
-func _decoded(game_id: int, image: Image) -> void:
-	var texture := ImageTexture.create_from_image(image)
-	if _art_cache.size() > 64:
-		_art_cache.clear()
-	_art_cache[game_id] = texture
-	if game_id == _art_wanted:
-		_art.texture = texture
-		_art.modulate.a = 0.0
-		_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
+	_theme.select_game(game_index, animate)
 
 
 # --- Bench: FORMA_BENCH=1 walks the UI by itself and prints frame times, the measure #322 and
@@ -1172,6 +1051,20 @@ func _bench() -> void:
 	_shot(shots, "network")
 	print("forma bench: network %d rows, first %s · %s" % [_menu._pages[-1].rows.size(),
 		_menu._pages[-1].rows[0].label, _menu._pages[-1].rows[0].get("detail", "")])
+	var themes := ThemeStore.themes()
+	print("forma bench: themes %s; in use %s at %s; %d rows" % [", ".join(themes.map(func(t: Dictionary) -> String: return t.id)),
+		_theme_id, _theme.quality, _theme_rows().size()])
+	if test_library:
+		# Each installed theme in turn, drawing where the user is, then Plain again.
+		for theme: Dictionary in themes.slice(1):
+			var used := _use_theme(theme)
+			await _theme.warm_up([], [])
+			_reshow_theme()
+			await _settle()
+			print("forma bench: theme %s used %s, now %s" % [theme.id, used, _theme_id])
+		_use_theme(themes[0])
+		await _theme.warm_up([], [])
+		_reshow_theme()
 	var users := UsersPage.new(_menu, _keyboard)
 	print("forma bench: users: %s in, manage %d rows" % [UsersPage.current().name, users.manage_rows().size()])
 	if test_library:
