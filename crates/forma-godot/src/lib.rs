@@ -92,6 +92,8 @@ struct Core {
     video: Arc<forma_core::video::VideoPlayer>,
     /// Magazines' and manuals' pages, made into pictures (Batocera's bsdtar and pdftoppm).
     pages: Arc<forma_core::magazines::Reader>,
+    /// The scraper: its sources (add-ons among them), settings and the run.
+    scraper: Arc<forma_core::scraper::service::Scraping>,
 }
 
 impl Core {
@@ -597,6 +599,10 @@ impl FormaCore {
             &paths,
             Box::new(forma_core::magazines::HostTools),
         ));
+        let scraper = Arc::new(forma_core::scraper::service::Scraping::new(
+            Arc::new(forma_core::net::UreqHttp::default()),
+            Arc::new(forma_core::host::SystemShell),
+        ));
         self.core = Some(Core {
             paths,
             library,
@@ -612,6 +618,7 @@ impl FormaCore {
             music,
             video,
             pages,
+            scraper,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1972,6 +1979,122 @@ impl FormaCore {
                 Ok(problems) => serde_json::json!({ "problems": problems }),
                 Err(e) => serde_json::json!({ "error": e.to_string() }),
             }
+        })
+    }
+
+    /// The scraper, the admin's. `action`: `settings` (the core's `ScraperSettings`), `status`
+    /// (`RunStatus`), `stop` (after the game it is on), `configure` with the fields to change
+    /// (`sources`, `replace`, `skipScraped`, `ownRegion`, `regions`, `manuals`, `nameStyle`,
+    /// `namePrefixes`), `credential` with `{ source, key, value }` (no value clears it).
+    /// Answers the settings (or the status), or `{ error }`.
+    #[func]
+    fn scraper(&mut self, action: GString, args: VarDictionary) -> Variant {
+        let Some(core) = &mut self.core else {
+            return Variant::nil();
+        };
+        let args = from_variant(&args.to_variant());
+        let service = core.scraper.clone();
+        let paths = core.paths.clone();
+        let library = &mut core.library;
+        let admin = library.current_user().is_ok_and(|u| u.admin);
+        let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let done: forma_core::Result<serde_json::Value> = (|| {
+            if !admin {
+                return Err(forma_core::Error::Invalid(
+                    "Only the admin can scrape".into(),
+                ));
+            }
+            let settings = |library: &Library| {
+                service
+                    .settings(&paths, library, None, None)
+                    .map(|s| serde_json::to_value(s).unwrap_or_default())
+            };
+            match action.to_string().as_str() {
+                "settings" => settings(library),
+                "status" => Ok(serde_json::to_value(service.status()).unwrap_or_default()),
+                "stop" => {
+                    service.stop();
+                    Ok(serde_json::to_value(service.status()).unwrap_or_default())
+                }
+                "configure" => {
+                    let change = serde_json::from_value(args.clone())
+                        .map_err(|e| forma_core::Error::Invalid(e.to_string()))?;
+                    service.configure(&paths, library, change)?;
+                    settings(library)
+                }
+                "credential" => {
+                    service.set_credential(
+                        &paths,
+                        library,
+                        &text("source").unwrap_or_default(),
+                        &text("key").unwrap_or_default(),
+                        text("value").as_deref(),
+                    )?;
+                    settings(library)
+                }
+                other => Err(forma_core::Error::Invalid(format!(
+                    "no scraper action `{other}`"
+                ))),
+            }
+        })();
+        match done {
+            Ok(value) => to_variant(&value),
+            Err(e) => to_variant(&serde_json::json!({ "error": e.to_string() })),
+        }
+    }
+
+    /// A scraper run over `scope` (`{ kind: game, id }`, `{ kind: system, name }`, `{ kind:
+    /// systems, names }` or `{ kind: all }`), as a task: each progress message is the run's
+    /// status as JSON; the answer its last status, or `{ error }` (one run at a time). The
+    /// systems it wrote are read into the library again as it ends. The admin's only.
+    #[func]
+    fn scrape(&mut self, scope: VarDictionary) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let scope: Result<forma_core::scraper::service::Scope, _> =
+            serde_json::from_value(from_variant(&scope.to_variant()));
+        let begun = match (admin, scope) {
+            (false, _) => Err("Only the admin can scrape".to_owned()),
+            (true, Err(e)) => Err(format!("what to scrape: {e}")),
+            (true, Ok(scope)) => core
+                .scraper
+                .begin(&core.library, &scope)
+                .map_err(|e| e.to_string()),
+        };
+        let (service, paths) = (core.scraper.clone(), core.paths.clone());
+        self.spawn_task(move |say| {
+            let ids = match begun {
+                Ok((_, ids)) => ids,
+                Err(e) => return serde_json::json!({ "error": e }),
+            };
+            struct Hooks<'a> {
+                say: &'a dyn Fn(&str),
+                paths: &'a forma_core::paths::Paths,
+            }
+            impl forma_core::scraper::service::RunHooks for Hooks<'_> {
+                fn progress(&mut self, status: &forma_core::scraper::service::RunStatus) {
+                    (self.say)(&serde_json::to_string(status).unwrap_or_default());
+                }
+                fn refresh(&mut self, system: &str) {
+                    let refreshed =
+                        Library::open(&self.paths.database()).and_then(|mut library| {
+                            library.refresh_systems(self.paths, &[system.to_owned()])
+                        });
+                    if let Err(e) = refreshed {
+                        eprintln!("forma: {system} not read again: {e}");
+                    }
+                }
+            }
+            let http = forma_core::net::UreqHttp::default();
+            service.run(
+                &http,
+                &paths,
+                || Library::open(&paths.database()).map(Box::new),
+                None,
+                &ids,
+                &mut Hooks { say, paths: &paths },
+            );
+            serde_json::to_value(service.status()).unwrap_or_default()
         })
     }
 
