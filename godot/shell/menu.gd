@@ -86,9 +86,13 @@ func open(title: String, rows: Array) -> void:
 	_slide.tween_property(_panel, "position:x", 1920 - WIDTH, MOVE)
 
 
-## A page over the current one; B comes back.
-func push(title: String, rows: Array) -> void:
-	_pages.append({ "title": title, "rows": rows, "index": 0 })
+## A page over the current one; B comes back. `leave`, if given, is asked first when B or
+## Start would leave it, and answers whether to go (it may push a page to ask the user).
+func push(title: String, rows: Array, leave := Callable()) -> void:
+	var page := { "title": title, "rows": rows, "index": 0 }
+	if leave.is_valid():
+		page.leave = leave
+	_pages.append(page)
 	_draw_page()
 
 
@@ -172,9 +176,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		if row.has("run"):
 			row.run.call()
 	elif event.is_action_pressed("ui_cancel"):
-		back()
+		# A page with something unsaved asks first (`leave` answers whether to go).
+		if page.has("leave") and not page.leave.call():
+			pass
+		else:
+			back()
 	elif event.is_action_pressed("forma_start"):
-		close()
+		if not page.has("leave") or page.leave.call():
+			close()
 	elif event.is_action_pressed("ui_left", true) or event.is_action_pressed("ui_right", true) \
 			or event.is_action_pressed("ui_page_up", true) or event.is_action_pressed("ui_page_down", true):
 		# Nothing here, but not the list behind either: it moved a page under the menu.
