@@ -250,6 +250,10 @@ func _build() -> void:
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
 	_screensaver = Screensaver.new()
+	# While it shows, the theme rests: whatever moves by itself stops.
+	_screensaver.visibility_changed.connect(func() -> void:
+		if _theme:
+			_theme.rest(_screensaver.visible))
 	_screensaver.hooks = {
 		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open() or _viewer.is_open(),
 		"active": func(on: bool) -> void:

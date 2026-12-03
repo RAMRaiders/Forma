@@ -125,23 +125,55 @@ func _ready() -> void:
 	_games_view.add_child(_art)
 
 
-## Draws the background once, off screen, and keeps the picture.
+## How often the bands move, and how far each time: a whole turn in about a minute, in steps
+## too small to see apart. Between steps nothing is drawn.
+const DRIFT_STEP := 0.2
+const DRIFT_PER_STEP := TAU / 300.0
+var _waves: ShaderMaterial
+var _painter: SubViewport
+var _phase := 0.6
+var _resting := false
+
+
+## Draws the background off screen, small. At `light` (a Pi 4) once, kept as a picture; above
+## it, the bands drift: drawn again a few times a second and shown as drawn.
 func _paint_background() -> void:
-	var viewport := SubViewport.new()
-	viewport.size = BACKGROUND_SIZE
-	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_painter = SubViewport.new()
+	_painter.size = BACKGROUND_SIZE
+	_painter.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var paint := ColorRect.new()
 	paint.size = Vector2(BACKGROUND_SIZE)
-	var waves := ShaderMaterial.new()
-	waves.shader = load("res://themes/plain/waves.gdshader")
-	paint.material = waves
-	viewport.add_child(paint)
-	add_child(viewport)
+	_waves = ShaderMaterial.new()
+	_waves.shader = load("res://themes/plain/waves.gdshader")
+	_waves.set_shader_parameter("phase", _phase)
+	paint.material = _waves
+	_painter.add_child(paint)
+	add_child(_painter)
+	if quality != "light":
+		_background.texture = _painter.get_texture()
+		var drift := Timer.new()
+		drift.wait_time = DRIFT_STEP
+		drift.timeout.connect(_drift)
+		add_child(drift)
+		drift.start()
+		return
 	await RenderingServer.frame_post_draw
-	var image := viewport.get_texture().get_image()
-	viewport.queue_free()
+	var image := _painter.get_texture().get_image()
+	_painter.queue_free()
+	_painter = null
 	if image != null and not image.is_empty():
 		_background.texture = ImageTexture.create_from_image(image)
+
+
+## One step of the bands: painted again, and the screen drawn with it.
+func _drift() -> void:
+	# Nothing shown (a game, the loading screen): nothing moves.
+	if not is_visible_in_tree() or not _clock.visible or _resting:
+		return
+	_phase = fmod(_phase + DRIFT_PER_STEP, TAU)
+	_waves.set_shader_parameter("phase", _phase)
+	_painter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_background.queue_redraw()
 
 
 func _label(size: int, color: Color) -> Label:
@@ -259,6 +291,10 @@ func _put_logo(label: Label, system: String) -> void:
 	label.add_child(logo)
 	# The name is still the label's (for a theme reading it), only not drawn.
 	label.self_modulate.a = 0.0
+
+
+func rest(on: bool) -> void:
+	_resting = on
 
 
 func show_trail(labels: Array) -> void:
