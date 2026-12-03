@@ -96,6 +96,16 @@ func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
 
 
+## Where Batocera keeps its systems' logos (its Carbon theme's, on every box), as SVG.
+const SYSTEM_LOGOS := "/usr/share/emulationstation/themes/es-theme-carbon/art/logos"
+
+
+## A system's logo as Batocera has it, an SVG file; "" where there is none (or off Batocera).
+static func system_logo_file(system: String) -> String:
+	var file := SYSTEM_LOGOS.path_join(system + ".svg")
+	return file if system != "" and FileAccess.file_exists(file) else ""
+
+
 ## A game's year, genre and players, as words: ["1991", "Platform", "1-2 players"].
 static func game_facts(game: Dictionary) -> Array[String]:
 	var out: Array[String] = []
