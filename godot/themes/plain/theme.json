@@ -1,7 +1,7 @@
 {
   "name": "Plain",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Forma",
-  "description": "Forma's own look: cards for the groups, a list beside the box art",
+  "description": "Forma's own look: the groups across, a group's games down, on drifting bands of light",
   "main": "res://themes/plain/plain.gd"
 }

@@ -1,106 +1,140 @@
-# Plain: Forma's own look, built in, the one every box starts with. Groups as cards in a
-# carousel; a group's games in a list beside the selected game's box art. Only position, scale
+# Plain: Forma's own look, built in, the one every box starts with. A cross: the groups run
+# across a band near the top, the selected one standing at a fixed column; a group's games run
+# down that column, the selected one at a fixed row, its art to the right. Under it all a deep
+# blue background with soft bands of light that drift (still at `light`). Only position, scale
 # and opacity move, on the GPU.
 extends FormaTheme
 
-const CARD := Vector2(360, 240)
-const CARD_GAP := 48.0
-const ROW_HEIGHT := 56.0
-const ROWS_SHOWN := 13
-const ART_WIDTH := 480
-const MOVE := 0.18
+## The column the selected group and the games stand in, and the band's height.
+const COLUMN_X := 560.0
+const BAR_Y := 300.0
+const BAR_Y_GAMES := 120.0
+const GROUP_GAP := 330.0
+const GROUP_SIZE := Vector2(440, 110)
+const GROUPS_SHOWN := 5
+const OTHER_SCALE := 0.62
 
-const PANEL := Color("161a26")
-const ACCENT := Color("4cc9f0")
-const TEXT := Color("e8ecf4")
-const DIM := Color("8a93a8")
+const LIST_X := 340.0
+const ROW_WIDTH := 640.0
+const SELECTED_Y := 430.0
+const ROW_HEIGHT := 62.0
+const ROWS_ABOVE := 3
+const ROWS_BELOW := 7
+## Under the selected game, its facts: the rows after it start this much lower.
+const FACTS_GAP := 46.0
+const ART := Rect2(1180, 260, 660, 500)
+const ART_WIDTH := 660
+const MOVE := 0.2
 
-var _carousel: Control
-var _cards: Array[Control] = []
+const TEXT := Color("f4f7ff")
+const DIM := Color(0.85, 0.9, 1.0, 0.6)
+
+var _background: ColorRect
+var _waves: ShaderMaterial
+var _clock: Label
+
+var _bar: Control
+var _groups: Array[Label] = []
 var _items: Array = []
 var _group_by := ""
-var _system_title: Label
-var _system_info: Label
+var _group_index := 0
+var _group_info: Label
+
 var _games_view: Control
 var _list: Control
 var _rows: Array[Label] = []
-var _highlight: ColorRect
+var _facts: Label
 var _art: TextureRect
-var _game_title: Label
-var _game_info: Label
 var _games: Array = []
+var _game_index := -1
 var _art_wanted := -1
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_carousel = Control.new()
-	_carousel.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_carousel.visible = false
-	add_child(_carousel)
-	_system_title = _label(56, TEXT)
-	_system_title.position = Vector2(0, 720)
-	_system_title.size = Vector2(1920, 80)
-	_system_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_carousel.add_child(_system_title)
-	_system_info = _label(28, DIM)
-	_system_info.position = Vector2(0, 800)
-	_system_info.size = Vector2(1920, 40)
-	_system_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_carousel.add_child(_system_info)
+	_background = ColorRect.new()
+	_background.position = Vector2.ZERO
+	_background.size = Vector2(1920, 1080)
+	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_waves = ShaderMaterial.new()
+	_waves.shader = load("res://themes/plain/waves.gdshader")
+	_background.material = _waves
+	add_child(_background)
+
+	_clock = _label(34, TEXT)
+	_clock.position = Vector2(1480, 48)
+	_clock.size = Vector2(380, 50)
+	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	add_child(_clock)
+	var tick := Timer.new()
+	tick.wait_time = 10.0
+	tick.timeout.connect(_tick)
+	add_child(tick)
+	tick.start()
+	_tick()
+
+	_bar = Control.new()
+	_bar.position = Vector2(0, BAR_Y)
+	_bar.visible = false
+	add_child(_bar)
+	_group_info = _label(28, DIM)
+	_group_info.position = Vector2(COLUMN_X - 300, GROUP_SIZE.y / 2 + 70)
+	_group_info.size = Vector2(600, 40)
+	_group_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_bar.add_child(_group_info)
 
 	_games_view = Control.new()
-	_games_view.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_games_view.visible = false
 	add_child(_games_view)
 	_list = Control.new()
-	_list.position = Vector2(96, 120)
-	_list.size = Vector2(900, ROW_HEIGHT * ROWS_SHOWN)
-	_list.clip_contents = true
 	_games_view.add_child(_list)
-	_highlight = ColorRect.new()
-	_highlight.color = PANEL
-	_highlight.size = Vector2(900, ROW_HEIGHT)
-	_list.add_child(_highlight)
-	for i in ROWS_SHOWN:
-		var row := _label(30, TEXT)
-		row.position = Vector2(24, i * ROW_HEIGHT)
-		row.size = Vector2(852, ROW_HEIGHT)
+	for i in ROWS_ABOVE + 1 + ROWS_BELOW:
+		var row := _label(32, TEXT)
+		row.size = Vector2(ROW_WIDTH, ROW_HEIGHT)
 		row.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		row.pivot_offset = Vector2(0, ROW_HEIGHT / 2)
 		_list.add_child(row)
 		_rows.append(row)
+	_facts = _label(26, DIM)
+	_facts.position = Vector2(LIST_X, SELECTED_Y + ROW_HEIGHT - 6)
+	_facts.size = Vector2(ROW_WIDTH, 40)
+	_games_view.add_child(_facts)
 	_art = TextureRect.new()
-	_art.position = Vector2(1100, 120)
-	_art.size = Vector2(720, 640)
+	_art.position = ART.position
+	_art.size = ART.size
 	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_games_view.add_child(_art)
-	_game_title = _label(40, TEXT)
-	_game_title.position = Vector2(1100, 800)
-	_game_title.size = Vector2(720, 56)
-	_games_view.add_child(_game_title)
-	_game_info = _label(26, DIM)
-	_game_info.position = Vector2(1100, 860)
-	_game_info.size = Vector2(720, 40)
-	_games_view.add_child(_game_info)
+
+
+func _process(_delta: float) -> void:
+	# The bands drift slowly; at `light` they stay still (a Pi 4 draws less).
+	if quality != "light":
+		_waves.set_shader_parameter("phase", Time.get_ticks_msec() / 1000.0 * 0.12)
 
 
 func _label(size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
+	label.add_theme_color_override("font_shadow_color", Color(0, 0.05, 0.2, 0.55))
+	label.add_theme_constant_override("shadow_offset_y", 2)
 	label.clip_text = true
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return label
 
 
+func _tick() -> void:
+	var now := Time.get_datetime_dict_from_system()
+	_clock.text = "%d/%d  %02d:%02d" % [now.day, now.month, now.hour, now.minute]
+
+
 func warm_up(groups: Array, games: Array) -> void:
-	_carousel.visible = true
+	_bar.visible = true
 	_games_view.visible = true
 	show_groups(groups, "")
-	for card in _cards:
-		card.visible = true
+	select_group(0, false)
 	if not games.is_empty():
 		show_games(games)
 		select_game(0, false)
@@ -111,77 +145,49 @@ func warm_up(groups: Array, games: Array) -> void:
 
 
 func show_screen(which: String) -> void:
-	_carousel.visible = which == "groups"
 	var games := which == "games"
+	_bar.visible = which != ""
+	_clock.visible = which != ""
+	# In a group the band moves up, its neighbours fade, and the games come in below.
+	var tween := _bar.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_bar, "position:y", BAR_Y_GAMES if games else BAR_Y, MOVE)
+	_group_info.visible = not games
 	if games and not _games_view.visible:
 		_games_view.modulate.a = 0.0
 		_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
 	_games_view.visible = games
+	_place_groups(_group_index, true)
 
 
 func show_groups(items: Array, group_by: String) -> void:
 	_items = items
 	_group_by = group_by
-	for card in _cards:
-		card.queue_free()
-	_cards.clear()
+	for label in _groups:
+		label.queue_free()
+	_groups.clear()
 	for item: Dictionary in items:
-		var card := _card(item)
-		_carousel.add_child(card)
-		_cards.append(card)
-	_system_title.text = ""
-	_system_info.text = ""
-
-
-func _card(item: Dictionary) -> Control:
-	var card := Panel.new()
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL
-	style.set_corner_radius_all(20)
-	style.border_color = ACCENT
-	card.add_theme_stylebox_override("panel", style)
-	card.size = CARD
-	card.pivot_offset = CARD / 2
-	var name := _label(34, TEXT)
-	name.text = item_name(item)
-	name.position = Vector2(20, 0)
-	name.size = Vector2(CARD.x - 40, CARD.y)
-	name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	name.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	name.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	card.add_child(name)
-	return card
+		var label := _label(40, TEXT)
+		label.text = item_name(item)
+		label.size = GROUP_SIZE
+		label.pivot_offset = GROUP_SIZE / 2
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.clip_text = true
+		label.visible = false
+		_bar.add_child(label)
+		_groups.append(label)
+	_group_info.text = ""
 
 
 func select_group(index: int, animate: bool) -> void:
-	var centre := Vector2(960 - CARD.x / 2, 360 - CARD.y / 2)
-	for i in _cards.size():
-		var card := _cards[i]
-		var offset: int = i - index
-		# Only the cards near the centre are drawn; the rest wait off screen.
-		card.visible = absi(offset) <= 4
-		if not card.visible:
-			continue
-		var target := centre + Vector2(offset * (CARD.x + CARD_GAP), 0)
-		var scale := Vector2.ONE * (1.15 if offset == 0 else 0.85)
-		var alpha := 1.0 if offset == 0 else 0.55
-		var style: StyleBoxFlat = card.get_theme_stylebox("panel")
-		style.border_width_bottom = 6 if offset == 0 else 0
-		if animate:
-			var tween := card.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			tween.tween_property(card, "position", target, MOVE)
-			tween.tween_property(card, "scale", scale, MOVE)
-			tween.tween_property(card, "modulate:a", alpha, MOVE)
-		else:
-			card.position = target
-			card.scale = scale
-			card.modulate.a = alpha
+	_group_index = index
+	_place_groups(index, animate)
 	if index < 0 or index >= _items.size():
 		return
 	var item: Dictionary = _items[index]
-	_system_title.text = item_name(item)
 	var bits: Array[String] = []
-	# A system's card says its maker and year.
+	# A system says its maker and year.
 	var system := system_of(item, _group_by)
 	if system.get("maker", "") != "":
 		bits.append(system.maker)
@@ -191,34 +197,70 @@ func select_group(index: int, animate: bool) -> void:
 		bits.append("%d games" % item.gameCount)
 	elif item.get("description") is String:
 		bits.append(item.description)
-	_system_info.text = " · ".join(bits)
+	_group_info.text = " · ".join(bits)
+
+
+## The groups along the band: the selected one at the column, full size; the rest smaller and
+## fainter, fainter still while a group's games show. Only those near are drawn.
+func _place_groups(index: int, animate: bool) -> void:
+	var in_games := _games_view.visible
+	for i in _groups.size():
+		var label := _groups[i]
+		var offset: int = i - index
+		var near := offset >= -2 and offset <= GROUPS_SHOWN
+		if not near:
+			label.visible = false
+			continue
+		var target := Vector2(COLUMN_X - GROUP_SIZE.x / 2 + offset * GROUP_GAP, -GROUP_SIZE.y / 2)
+		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
+		var alpha := 1.0 if offset == 0 else (0.25 if in_games else 0.55) / (1.0 + 0.25 * absi(offset))
+		if animate and label.visible:
+			var tween := label.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(label, "position", target, MOVE)
+			tween.tween_property(label, "scale", scale, MOVE)
+			tween.tween_property(label, "modulate:a", alpha, MOVE)
+		else:
+			label.position = target
+			label.scale = scale
+			label.modulate.a = alpha
+		label.visible = true
 
 
 func show_games(games: Array) -> void:
 	_games = games
+	_game_index = -1
 
 
 func page_size() -> int:
-	return ROWS_SHOWN
+	return ROWS_BELOW + 1
 
 
 func select_game(index: int, animate: bool) -> void:
 	if _games.is_empty():
 		return
-	var first := clampi(index - ROWS_SHOWN / 2, 0, maxi(_games.size() - ROWS_SHOWN, 0))
-	for i in ROWS_SHOWN:
-		var at := first + i
-		_rows[i].text = _line(_games[at]) if at < _games.size() else ""
-		_rows[i].add_theme_color_override("font_color", ACCENT if at == index else TEXT)
-	var y := (index - first) * ROW_HEIGHT
-	if animate:
-		_highlight.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
-			.tween_property(_highlight, "position:y", y, MOVE * 0.6)
+	var moved := index - _game_index if _game_index >= 0 else 0
+	_game_index = index
+	for i in _rows.size():
+		var at := index - ROWS_ABOVE + i
+		var row := _rows[i]
+		var offset := i - ROWS_ABOVE
+		row.visible = at >= 0 and at < _games.size()
+		if not row.visible:
+			continue
+		row.text = _line(_games[at])
+		var y := SELECTED_Y + offset * ROW_HEIGHT + (FACTS_GAP if offset > 0 else 0.0)
+		row.position = Vector2(LIST_X, y)
+		row.scale = Vector2.ONE * (1.25 if offset == 0 else 1.0)
+		row.modulate.a = 1.0 if offset == 0 else maxf(0.18, 0.7 - 0.12 * absi(offset))
+	# The list slides by the rows moved (one at most, so a page does not fly).
+	if animate and moved != 0:
+		_list.position.y = clampf(moved, -1, 1) * ROW_HEIGHT
+		_list.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
+			.tween_property(_list, "position:y", 0.0, MOVE * 0.7)
 	else:
-		_highlight.position.y = y
+		_list.position.y = 0
 	var g: Dictionary = _games[index]
-	_game_title.text = g.name
-	_game_info.text = " · ".join(game_facts(g))
+	_facts.text = " · ".join(game_facts(g))
 	_art_wanted = g.id
 	_art.texture = null
 	request_art(g.id, "image", ART_WIDTH, _art_ready)
@@ -233,19 +275,22 @@ func _art_ready(game_id: int, texture: Texture2D) -> void:
 
 
 func video_area() -> Rect2:
-	return Rect2(_art.position, _art.size)
+	return ART
 
 
 func video_shown(on: bool) -> void:
 	_art.visible = not on
+	var hole := Vector4.ZERO
+	if on:
+		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
+	_waves.set_shader_parameter("hole", hole)
 
 
 func show_message(text: String) -> void:
-	if _carousel.visible:
-		_system_title.text = text
-		_system_info.text = ""
+	if _games_view.visible:
+		_facts.text = text
 	else:
-		_game_info.text = text
+		_group_info.text = text
 
 
 func _line(game: Dictionary) -> String:
