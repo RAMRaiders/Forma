@@ -175,6 +175,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		back()
 	elif event.is_action_pressed("forma_start"):
 		close()
+	elif event.is_action_pressed("ui_left", true) or event.is_action_pressed("ui_right", true) \
+			or event.is_action_pressed("ui_page_up", true) or event.is_action_pressed("ui_page_down", true):
+		# Nothing here, but not the list behind either: it moved a page under the menu.
+		pass
 	else:
 		return
 	get_viewport().set_input_as_handled()
