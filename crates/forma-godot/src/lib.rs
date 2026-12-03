@@ -90,6 +90,8 @@ struct Core {
     music: Arc<forma_core::music::Player>,
     /// Games' videos, in a second mpv under Forma's window.
     video: Arc<forma_core::video::VideoPlayer>,
+    /// Magazines' and manuals' pages, made into pictures (Batocera's bsdtar and pdftoppm).
+    pages: Arc<forma_core::magazines::Reader>,
 }
 
 impl Core {
@@ -247,6 +249,25 @@ impl FormaCore {
 
 /// The core's answers, as Godot values: objects become Dictionaries, arrays Arrays, whole
 /// numbers ints. One conversion for everything serialisable the core returns.
+/// Forma's setting holding where the user is in each magazine: `{ id: page }` (the same as
+/// the current Forma's).
+const READING_SETTING: &str = "magazines.reading";
+
+fn reading(library: &Library) -> std::collections::BTreeMap<String, usize> {
+    library
+        .setting(READING_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+/// What the reader opens: a magazine by its id, or a file (a game's manual).
+enum Document {
+    Magazine(String),
+    File(PathBuf),
+}
+
 /// Whether the user in now is the admin (said in the log when not, for a refused change).
 fn is_admin(library: &Library) -> bool {
     let admin = library.current_user().is_ok_and(|u| u.admin);
@@ -569,6 +590,10 @@ impl FormaCore {
         let video = Arc::new(forma_core::video::VideoPlayer::new(Box::new(
             forma_core::music::Mpv::video(run.join("video.sock")),
         )));
+        let pages = Arc::new(forma_core::magazines::Reader::new(
+            &paths,
+            Box::new(forma_core::magazines::HostTools),
+        ));
         self.core = Some(Core {
             paths,
             library,
@@ -583,6 +608,7 @@ impl FormaCore {
             saves,
             music,
             video,
+            pages,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1776,6 +1802,171 @@ impl FormaCore {
                 library.refresh_systems(&paths, std::slice::from_ref(&system.name))
             }) {
                 Ok(_) => serde_json::json!({}),
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
+    /// The document `kind` (`magazine` or `manual`) and `id` name.
+    fn document(&self, kind: &str, id: &str) -> forma_core::Result<Document> {
+        let missing = || forma_core::Error::Invalid(format!("no {kind} `{id}`"));
+        match kind {
+            "magazine" => Ok(Document::Magazine(id.to_owned())),
+            "manual" => {
+                let core = self.core.as_ref().ok_or_else(missing)?;
+                let game_id: i64 = id.parse().map_err(|_| missing())?;
+                core.library
+                    .game(game_id)?
+                    .and_then(|g| g.media.get("manual").map(PathBuf::from))
+                    .ok_or_else(missing)
+                    .map(Document::File)
+            }
+            _ => Err(missing()),
+        }
+    }
+
+    /// The magazines in `<userdata>/magazines`: `{ id, title, folder, format, page }`, `page`
+    /// where the user left it (from 0), when they opened it before.
+    #[func]
+    fn magazines(&self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let at = reading(&core.library);
+        let list: Vec<serde_json::Value> = forma_core::magazines::scan(&core.paths)
+            .into_iter()
+            .map(|m| {
+                let mut value = serde_json::to_value(&m).unwrap_or_default();
+                value["page"] = at.get(&m.id).copied().into();
+                value
+            })
+            .collect();
+        to_variant(&serde_json::Value::Array(list))
+    }
+
+    /// Remembers the page the user is on in a magazine, to open there next time.
+    #[func]
+    fn set_magazine_page(&mut self, id: GString, page: i64) {
+        let Some(core) = &mut self.core else { return };
+        let mut at = reading(&core.library);
+        at.insert(id.to_string(), usize::try_from(page.max(0)).unwrap_or(0));
+        // Gone magazines drop out, so the setting does not grow forever.
+        let known: std::collections::HashSet<String> = forma_core::magazines::scan(&core.paths)
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+        at.retain(|id, _| known.contains(id));
+        let value = serde_json::to_string(&at).unwrap_or_else(|_| "{}".into());
+        if let Err(e) = core.library.set_setting(READING_SETTING, Some(&value)) {
+            godot_error!("forma: magazine page: {e}");
+        }
+    }
+
+    /// How many pages a document has, as a task: `kind` `magazine` (`id` its id) or `manual`
+    /// (`id` the game's). Answers the count, or `{ error }`. A big archive takes a moment the
+    /// first time.
+    #[func]
+    fn document_pages(&mut self, kind: GString, id: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let document = self.document(&kind.to_string(), &id.to_string());
+        let pages = core.pages.clone();
+        self.spawn_task(move |_| {
+            answer(document.and_then(|d| match d {
+                Document::Magazine(id) => pages.page_count(&id),
+                Document::File(file) => pages.file_page_count(&file),
+            }))
+        })
+    }
+
+    /// One page of a document (see `document_pages`), from 0, made into a picture about `width`
+    /// pixels wide, as a task: answers its file, or `{ error }`.
+    #[func]
+    fn document_page(&mut self, kind: GString, id: GString, index: i64, width: i64) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let document = self.document(&kind.to_string(), &id.to_string());
+        let pages = core.pages.clone();
+        let index = usize::try_from(index.max(0)).unwrap_or(0);
+        let width = u32::try_from(width.clamp(200, 2560)).unwrap_or(1280);
+        self.spawn_task(move |_| {
+            answer(document.and_then(|d| match d {
+                Document::Magazine(id) => pages.page(&id, index, width),
+                Document::File(file) => pages.file_page(&file, index, width),
+            }))
+        })
+    }
+
+    /// Turns a game's picture of `kind` half round (a spine scanned upside down), as a task.
+    /// The admin's only. Answers `{}` or `{ error }`.
+    #[func]
+    fn turn_media(&mut self, game_id: i64, kind: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let target = core.library.launch_target(game_id);
+        let kind: Option<forma_core::scraper::MediaKind> =
+            serde_json::from_value(serde_json::json!(kind.to_string())).ok();
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can change a game" });
+            }
+            let Some(kind) = kind else {
+                return serde_json::json!({ "error": "No such picture" });
+            };
+            match target {
+                Ok(Some((game, system))) => {
+                    match forma_core::scraper::pick::turn_media(&game, &system, kind) {
+                        Ok(()) => serde_json::json!({}),
+                        Err(e) => serde_json::json!({ "error": e }),
+                    }
+                }
+                Ok(None) => serde_json::json!({ "error": "This game is gone" }),
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
+    /// Takes a game's picture of `kind` off it and deletes its file (unless another game of
+    /// the system shows it too), then reads the system again; as a task. The admin's only.
+    /// Answers `{ problems: [...] }` or `{ error }`.
+    #[func]
+    fn remove_media(&mut self, game_id: i64, kind: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let target = core.library.launch_target(game_id);
+        let paths = core.paths.clone();
+        let kind: Option<forma_core::scraper::MediaKind> =
+            serde_json::from_value(serde_json::json!(kind.to_string())).ok();
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can change a game" });
+            }
+            let Some(kind) = kind else {
+                return serde_json::json!({ "error": "No such picture" });
+            };
+            let (game, system) = match target {
+                Ok(Some(found)) => found,
+                Ok(None) => return serde_json::json!({ "error": "This game is gone" }),
+                Err(e) => return serde_json::json!({ "error": e.to_string() }),
+            };
+            let removed = Library::open(&paths.database()).and_then(|mut library| {
+                // A file another game shows too stays.
+                let shared = library
+                    .games(&system.name)?
+                    .into_iter()
+                    .filter(|g| g.id != game_id)
+                    .flat_map(|g| g.media.into_values())
+                    .collect();
+                let problems = forma_core::scraper::pick::remove_media(
+                    &paths,
+                    &game,
+                    &system,
+                    &[kind],
+                    &shared,
+                )?;
+                library.refresh_systems(&paths, std::slice::from_ref(&system.name))?;
+                Ok(problems)
+            });
+            match removed {
+                Ok(problems) => serde_json::json!({ "problems": problems }),
                 Err(e) => serde_json::json!({ "error": e.to_string() }),
             }
         })

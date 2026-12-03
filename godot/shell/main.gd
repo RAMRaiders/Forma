@@ -34,6 +34,7 @@ var _video_on := false
 var _video_rest := 0
 var _theme: FormaTheme
 var _screensaver: Screensaver
+var _viewer: Viewer
 var _theme_id := ""
 var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
@@ -170,22 +171,22 @@ func _build() -> void:
 	add_child(_keyboard)
 	_screensaver = Screensaver.new()
 	_screensaver.hooks = {
-		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open(),
+		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open() or _viewer.is_open(),
 		"active": func(on: bool) -> void:
 			# The theme's video goes while it shows, and comes back after.
 			if on:
 				_stop_video()
 			elif screen == Screen.GAMES:
 				_rest_on_game(),
-		"see_through": func(on: bool) -> void:
-			_set_hole(get_viewport_rect() if on else Rect2())
-			_theme.visible = not on
-			_menu.visible = not on,
+		"see_through": _see_through,
 		"system": _shown_system,
 		"launch": _launch,
 		"art": func(id: int, kind: String, width: int, done: Callable) -> void:
 			_theme.request_art(id, kind, width, done),
 	}
+	_viewer = Viewer.new()
+	_viewer.hooks = { "see_through": _see_through }
+	add_child(_viewer)
 	add_child(_screensaver)
 	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
 		func(key: String, value) -> String:
@@ -347,6 +348,8 @@ func _all_start_rows() -> Array:
 	return [
 		{ "heading": "Library", "label": "Collections", "detail": "Your own lists of games",
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
+		{ "label": "Magazines", "detail": "Scanned magazines, read page by page",
+			"run": func() -> void: _menu.push("Magazines", _magazine_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
 		{ "heading": "Play", "label": "Achievements",
@@ -438,6 +441,15 @@ func _game_rows(game: Dictionary, same := []) -> Array:
 			"run": _delete_game.bind(game) },
 	]
 	var at := 2
+	var full = Core.game(game.id)
+	var media: Dictionary = full.get("media", {}) if full is Dictionary else {}
+	var shown := _media_to_show(media)
+	if not shown.is_empty():
+		rows.insert(at, { "label": "Media", "detail": " · ".join(shown.map(func(k: Array) -> String: return k[1])),
+			"run": _show_media.bind(game.id, game.name, "") })
+	if media.has("manual"):
+		rows.insert(at, { "label": "Manual", "detail": "Read it: Left and Right turn pages, A and X zoom in and out",
+			"run": _read_manual.bind(game) })
 	if same.size() > 1:
 		rows.insert(at, { "label": "Sibling games",
 			"detail": "Only it and its %s (other versions, other names) in the list; B shows every game again" \
@@ -501,6 +513,122 @@ func _game_collection_rows(game: Dictionary) -> Array:
 	return rows
 
 
+# --- The viewer: a game's media and manual, magazines ---------------------------------------
+
+## Media kinds in words, in the order they are shown; the manual is read, not shown.
+const MEDIA := [
+	["video", "Video"], ["image", "Screenshot"], ["titleshot", "Title screen"], ["thumbnail", "Box"],
+	["boxart", "Box art"], ["boxback", "Box back"], ["boxside", "Box spine"], ["boxfull", "Whole box"],
+	["cartridge", "Cartridge"], ["fanart", "Fan art"], ["marquee", "Marquee"], ["wheel", "Logo"],
+	["banner", "Banner"], ["flyer", "Flyer"], ["cabinet", "Cabinet"], ["map", "Map"], ["mix", "Mix"],
+	["bezel", "Bezel"],
+]
+
+
+## The media a game has to show, in order, with their names: [[kind, label]].
+func _media_to_show(media: Dictionary) -> Array:
+	return MEDIA.filter(func(k: Array) -> bool: return media.has(k[0]))
+
+
+## A game's media in the viewer, from `first` (a kind; empty: the first).
+func _show_media(id: int, name: String, first: String) -> void:
+	var g = Core.game(id)
+	if not g is Dictionary:
+		return
+	var shown := _media_to_show(g.get("media", {}))
+	if shown.is_empty():
+		return
+	var kinds := shown.map(func(k: Array) -> String: return k[0])
+	_stop_video()
+	_viewer.open({ "title": name, "count": shown.size(), "start": maxi(kinds.find(first), 0),
+		"labels": shown.map(func(k: Array) -> String: return k[1]),
+		"page": func(at: int, width: int) -> String: return Core.art(id, kinds[at], width),
+		"video": func(at: int) -> int: return id if kinds[at] == "video" else -1 })
+
+
+func _read_manual(game: Dictionary) -> void:
+	_menu.notify("Opening the manual…")
+	var count = await Core.task(Core.document_pages("manual", str(game.id)))
+	if not count is int and not count is float or count <= 0:
+		_menu.notify("This manual cannot be read")
+		return
+	_stop_video()
+	_viewer.open({ "title": "%s: manual" % game.name, "count": int(count), "page": _document_page.bind("manual", str(game.id)) })
+
+
+func _document_page(at: int, width: int, kind: String, id: String) -> String:
+	var file = await Core.task(Core.document_page(kind, id, at, width))
+	return file if file is String else ""
+
+
+## Start → Magazines: every magazine, by folder; A opens it where the user left it.
+func _magazine_rows() -> Array:
+	var all = Core.magazines()
+	var rows := []
+	var folder := "-"
+	for m: Dictionary in (all if all is Array else []):
+		var page = m.get("page")
+		rows.append({ "heading": (m.folder if m.folder != "" else "Magazines") if m.folder != folder else "",
+			"label": m.title, "detail": "Page %d" % (int(page) + 1) if page != null else "Not opened yet",
+			"run": _read_magazine.bind(m) })
+		folder = m.folder
+	if rows.is_empty():
+		rows.append({ "label": "No magazines yet",
+			"detail": "Put scanned magazines (PDF, CBZ, CBR or a folder of pictures) in /userdata/magazines" })
+	return rows
+
+
+func _read_magazine(m: Dictionary) -> void:
+	_menu.notify("Opening %s…" % m.title)
+	var count = await Core.task(Core.document_pages("magazine", m.id))
+	if not count is int and not count is float or count <= 0:
+		_menu.notify("This magazine cannot be read")
+		return
+	var page = m.get("page")
+	_viewer.open({ "title": m.title, "count": int(count), "start": int(page) if page != null else 0,
+		"page": _document_page.bind("magazine", m.id),
+		"on_page": func(at: int) -> void: Core.set_magazine_page(m.id, at) })
+	await _viewer.closed
+	if _menu.showing() == "Magazines":
+		_menu.refresh(_magazine_rows())
+
+
+## Edit details → a picture: show it, turn a spine half round, remove it.
+func _picture_rows(id: int, kind: String, label: String) -> Array:
+	var name: String = Core.game(id).get("name", "")
+	var rows := [{ "label": "Show it", "detail": "Full screen", "run": _show_media.bind(id, name, kind) }]
+	if kind == "boxside":
+		rows.append({ "label": "Turn half round", "detail": "When its title shows upside down",
+			"run": func() -> void:
+				_menu.notify("Turning…")
+				var got = await Core.task(Core.turn_media(id, kind))
+				if got is Dictionary and got.has("error"):
+					_menu.notify("Could not: %s" % got.error)
+					return
+				_theme.forget_art(id)
+				if screen == Screen.GAMES:
+					_select_game(game_index, false)
+				_menu.notify("Spine turned") })
+	rows.append({ "label": "Remove and delete", "danger": true, "detail": "Off the game, its file deleted",
+		"run": func() -> void: _menu.push("Delete its %s?" % label.to_lower(), [
+			{ "label": "Keep it", "detail": "Nothing is deleted", "run": _menu.back },
+			{ "label": "Delete for good", "danger": true, "detail": "%s's %s" % [name, label.to_lower()],
+				"run": func() -> void:
+					var got = await Core.task(Core.remove_media(id, kind))
+					_menu.back()
+					_menu.back()
+					if got is Dictionary and got.has("error"):
+						_menu.notify("Could not: %s" % got.error)
+						return
+					_theme.forget_art(id)
+					_reload_games(id)
+					_menu.refresh(_edit_rows(id))
+					var problems: Array = got.get("problems", []) if got is Dictionary else []
+					_menu.notify(" · ".join(problems) if not problems.is_empty() else "Deleted its %s" % label.to_lower()) },
+		]) })
+	return rows
+
+
 ## The details the admin can type, in order: field, label, how (for those it matters for).
 const EDITABLE := [
 	["name", "Name", ""], ["description", "Description", ""], ["developer", "Developer", ""],
@@ -541,6 +669,12 @@ func _edit_rows(id: int) -> Array:
 				_reload_games(id)
 				if _menu.showing().begins_with("Edit "):
 					_menu.refresh(_edit_rows(id)) })
+	var pictures := _media_to_show(g.get("media", {})).filter(func(k: Array) -> bool: return k[0] != "video")
+	for i in pictures.size():
+		var kind: String = pictures[i][0]
+		var label: String = pictures[i][1]
+		rows.append({ "heading": "Pictures" if i == 0 else "", "label": label, "detail": "Show, turn or remove it",
+			"run": func() -> void: _menu.push(label, _picture_rows(id, kind, label)) })
 	return rows
 
 
@@ -860,6 +994,14 @@ func _set_hole(hole: Rect2) -> void:
 
 ## The selection moved to a game: what played stops, and after a rest its video plays where
 ## the theme wants it, unless the selection moved again, a menu opened or the screen changed.
+## A video full screen (the screensaver's, the viewer's): Forma's backdrop opens all the way
+## and nothing of the theme or the menus covers it.
+func _see_through(on: bool) -> void:
+	_set_hole(get_viewport_rect() if on else Rect2())
+	_theme.visible = not on
+	_menu.visible = not on
+
+
 func _rest_on_game() -> void:
 	_stop_video()
 	var rest := _video_rest
@@ -1324,6 +1466,21 @@ func _bench() -> void:
 		_reload_games(game.id)
 		var after = Core.game(game.id).get("developer")
 		await Core.task(Core.edit_game(game.id, "developer", before))
+		var pictured: Dictionary = game
+		for each: Dictionary in games:
+			var found = Core.game(each.id)
+			if found is Dictionary and not _media_to_show(found.get("media", {})).is_empty():
+				pictured = each
+				break
+		var pictures: Array = _edit_rows(pictured.id).filter(func(r: Dictionary) -> bool: return r.get("detail", "") == "Show, turn or remove it")
+		_show_media(pictured.id, pictured.name, "")
+		await get_tree().create_timer(0.5).timeout
+		var viewer_open := _viewer.is_open()
+		var viewer_status := _viewer._status.text
+		_viewer.close()
+		var manual_pages = await Core.task(Core.document_pages("manual", str(game.id)))
+		print("forma bench: viewer: %d pictures to edit, open %s (%s), magazines %d rows, manual %s" % [
+			pictures.size(), viewer_open, viewer_status, _magazine_rows().size(), manual_pages])
 		print("forma bench: game page: same game %s, edit %s → developer %s, edit rows %d" % [
 			same, edited, after, _edit_rows(game.id).size()])
 	print("forma bench: saves %s, random game id %d" % [_saves_line(games[game_index].id), Core.random_game("")])
