@@ -118,7 +118,7 @@ func _icon(name: String, svg: String, colour: String, height: int) -> TextureRec
 	var key := "%s %s %d" % [name, colour, height]
 	if not _icons.has(key):
 		var image := Image.new()
-		var source := svg.replace("currentColor", colour).replace('"BG"', '"%s"' % BG)
+		var source := svg.replace("currentColor", colour if colour.begins_with("#") else "#" + colour).replace('"BG"', '"%s"' % BG)
 		var view_height := 24.0
 		image.load_svg_from_string(source, height / view_height)
 		_icons[key] = ImageTexture.create_from_image(image)
