@@ -1,6 +1,6 @@
-// Plain's bands of light, moving, over their strip of screen: drawn every frame, so nothing
-// costly here (no discard: a tiled GPU pays for it on every pixel). While a video shows they
-// stand still, drawn by bands_holed.gdshader instead.
+// Plain's bands of light, moving, over their strip of the small background picture redrawn for
+// each frame (see plain.gd): nothing costly here. While a video shows they stand still, the last
+// picture kept.
 shader_type canvas_item;
 render_mode blend_add;
 
