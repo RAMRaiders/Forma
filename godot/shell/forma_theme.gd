@@ -129,6 +129,13 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, done)))
 
 
+## A game's art changed (turned, removed): what is kept of it goes, so it is read again.
+func forget_art(game_id: int) -> void:
+	for key: String in _art_cache.keys():
+		if key.begins_with("%d/" % game_id):
+			_art_cache.erase(key)
+
+
 func _decode(key: String, game_id: int, file: String, done: Callable) -> void:
 	var image := Image.load_from_file(file)
 	if image != null:
