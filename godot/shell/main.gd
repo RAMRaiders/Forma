@@ -433,9 +433,9 @@ func _game_rows(game: Dictionary) -> Array:
 	]
 	if UsersPage.current().admin:
 		return rows
-	# Another user's: their list, not the pool, nor the emulators.
+	# Another user's: their list, not the pool, the emulators nor the collections.
 	rows = rows.filter(func(r: Dictionary) -> bool:
-		return not r.label.begins_with("For ") and r.label != "Delete this game")
+		return not r.label.begins_with("For ") and not r.label in ["Delete this game", "Collections"])
 	rows.append({ "heading": "My list", "label": "Remove from my list",
 		"detail": "It stays in the library: Start → Add games puts it back",
 		"run": func() -> void:
@@ -446,16 +446,25 @@ func _game_rows(game: Dictionary) -> Array:
 
 # --- Collections ---------------------------------------------------------------------------
 
+## Every collection; the admin's to change (others open them).
 func _collection_rows() -> Array:
 	var rows := []
 	var all = Core.collections()
+	var admin: bool = UsersPage.current().admin
 	for c: Dictionary in (all if all is Array else []):
+		if not admin:
+			rows.append({ "label": c.name, "detail": "%d games" % c.games, "run": _open_collection.bind(c.name) })
+			continue
 		rows.append({ "label": c.name, "detail": "%d games" % c.games,
 			"run": func() -> void: _menu.push(c.name, [
 				{ "label": "Open", "detail": "Its games, as a list", "run": _open_collection.bind(c.name) },
 				{ "label": "Delete", "detail": "The list goes; its games stay. Press A twice",
 					"danger": true, "run": _delete_collection.bind(c.name) },
 			]) })
+	if not admin:
+		if rows.is_empty():
+			rows.append({ "label": "No collections yet", "detail": "The admin makes them" })
+		return rows
 	rows.append({ "heading": "New" if not rows.is_empty() else "", "label": "New collection",
 		"detail": "Name it with the keyboard", "run": _new_collection.bind(-1) })
 	return rows
@@ -1327,6 +1336,9 @@ func _bench() -> void:
 		var off := Core.set_listed(games[game_index].id, false)
 		var unlisted: int = Core.unlisted(system).size()
 		var user_rows := _start_rows()
+		var refused: bool = Core.create_collection("Not theirs") == "" \
+			and _collection_rows().all(func(r: Dictionary) -> bool: return r.label != "New collection")
+		print("forma bench: users: collections refused to a user %s" % refused)
 		var put_back := Core.set_listed(games[game_index].id, true)
 		var back: String = Core.user_enter(1, "")
 		var removed: String = Core.manage_user("remove", bench_id, "")

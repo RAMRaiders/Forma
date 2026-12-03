@@ -247,6 +247,15 @@ impl FormaCore {
 
 /// The core's answers, as Godot values: objects become Dictionaries, arrays Arrays, whole
 /// numbers ints. One conversion for everything serialisable the core returns.
+/// Whether the user in now is the admin (said in the log when not, for a refused change).
+fn is_admin(library: &Library) -> bool {
+    let admin = library.current_user().is_ok_and(|u| u.admin);
+    if !admin {
+        godot_warn!("forma: only the admin can change that");
+    }
+    admin
+}
+
 fn to_variant(value: &serde_json::Value) -> Variant {
     use serde_json::Value;
     match value {
@@ -1191,12 +1200,16 @@ impl FormaCore {
     }
 
     /// Makes a collection; its name as kept (made safe for a file name). Empty, with the
-    /// reason printed, when it could not.
+    /// reason printed, when it could not. Collections are the admin's to change, as in the
+    /// current Forma.
     #[func]
     fn create_collection(&mut self, name: GString) -> GString {
         let Some(core) = &mut self.core else {
             return GString::new();
         };
+        if !is_admin(&core.library) {
+            return GString::new();
+        }
         match core
             .library
             .create_collection(&core.paths, &name.to_string())
@@ -1218,6 +1231,9 @@ impl FormaCore {
         let Some(core) = &mut self.core else {
             return false;
         };
+        if !is_admin(&core.library) {
+            return false;
+        }
         let done = core
             .library
             .delete_collection(&core.paths, &name.to_string());
@@ -1232,6 +1248,9 @@ impl FormaCore {
         let Some(core) = &mut self.core else {
             return false;
         };
+        if !is_admin(&core.library) {
+            return false;
+        }
         core.library
             .set_in_collection(&core.paths, &name.to_string(), game_id, member)
             .map_err(|e| godot_error!("forma: collection {name}: {e}"))
