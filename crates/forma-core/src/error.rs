@@ -34,6 +34,10 @@ pub enum Error {
     #[error("{0}")]
     Unsupported(String),
 
+    /// Something that runs one at a time is running already (the scraper).
+    #[error("{0}")]
+    Busy(String),
+
     /// Something asked for by name or id that is not there (a collection, a game).
     #[error("{0}")]
     NotFound(String),

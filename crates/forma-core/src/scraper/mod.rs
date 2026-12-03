@@ -13,6 +13,7 @@ pub(crate) use text::title_key;
 pub mod pick;
 pub mod platforms;
 pub mod regions;
+pub mod service;
 mod sources;
 pub(crate) mod text;
 

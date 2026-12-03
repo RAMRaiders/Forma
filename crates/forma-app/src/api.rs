@@ -44,6 +44,7 @@ impl From<forma_core::Error> for ApiError {
             E::Launch(_) => ErrorCode::Launch,
             E::View(_) | E::Invalid(_) => ErrorCode::Invalid,
             E::NotFound(_) => ErrorCode::NotFound,
+            E::Busy(_) => ErrorCode::Busy,
             E::Unsupported(_) => ErrorCode::Unsupported,
             E::Network(_) => ErrorCode::Network,
             E::NotConfigured(_) => ErrorCode::NotConfigured,
