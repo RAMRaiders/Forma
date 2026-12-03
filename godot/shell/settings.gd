@@ -20,6 +20,13 @@ var _keyboard: Keyboard
 var _load: Callable
 var _save: Callable
 var _default_label: String
+## Rows put at the top of the main page, after the core (the shader, in emulator options).
+var top_rows := Callable()
+## `note(setting) -> String`: a setting that cannot be changed here now, said instead of its row
+## (Bezel while koko-aio draws its own); "" for the usual row.
+var note := Callable()
+## Keys never listed (the shader set: the shader row is the one place to choose it).
+var hidden: Array = []
 
 
 func _init(menu: Menu, keyboard: Keyboard, load: Callable, save: Callable,
@@ -83,11 +90,13 @@ func rows(submenu := "") -> Array:
 	var one_core_row: bool = submenu == "" and not cores.is_empty() \
 		and items.any(func(o: Dictionary) -> bool: return o.key == "emulator")
 	var here := items.filter(func(o: Dictionary) -> bool:
-		return _submenu_of(o) == submenu \
+		return _submenu_of(o) == submenu and not o.key in hidden \
 			and not (one_core_row and (o.key == "emulator" or o.key == "core")))
 	var out := []
 	if one_core_row:
 		out.append(_core_row(cores))
+	if submenu == "" and top_rows.is_valid():
+		out.append_array(top_rows.call())
 	# Ungrouped first, in Batocera's order; then each group under its heading.
 	var groups := [""]
 	for o: Dictionary in here:
@@ -98,7 +107,10 @@ func rows(submenu := "") -> Array:
 		for o: Dictionary in here:
 			if _group_of(o) != group:
 				continue
-			var row := { "label": sentence(o.label), "detail": _detail(o), "run": _open.bind(o.key) }
+			var said: String = note.call(o) if note.is_valid() else ""
+			var row := { "label": sentence(o.label), "detail": said if said != "" else _detail(o) }
+			if said == "":
+				row["run"] = _open.bind(o.key)
 			if first and group != "":
 				row["heading"] = sentence(group)
 			first = false
@@ -111,7 +123,7 @@ func rows(submenu := "") -> Array:
 				pages.append(name)
 		for i in pages.size():
 			var name: String = pages[i]
-			var inside := items.filter(func(o: Dictionary) -> bool: return _submenu_of(o) == name)
+			var inside := items.filter(func(o: Dictionary) -> bool: return _submenu_of(o) == name and not o.key in hidden)
 			var set_here := inside.filter(func(o: Dictionary) -> bool: return o.value != null).size()
 			var row := { "label": sentence(name) + "…",
 				"detail": "%d set here" % set_here if set_here > 0 else "%d options" % inside.size(),

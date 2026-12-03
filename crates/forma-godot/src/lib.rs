@@ -80,6 +80,9 @@ struct Core {
     system: Option<SystemSettings>,
     /// Batocera's emulator options; `None` off Batocera.
     options: Option<Options>,
+    /// How games look: the shader at each level (koko-aio or Batocera's sets); `None` off
+    /// Batocera.
+    shaders: Option<Arc<forma_core::shaders::Shaders>>,
     /// batocera.conf's own keys (RetroAchievements, netplay…); `None` off Batocera.
     batocera: Option<BatoceraSettings>,
     /// Wi-Fi and Ethernet through connman, shared by tasks; `None` off Batocera.
@@ -556,6 +559,22 @@ impl FormaCore {
                 &paths.userdata,
             )
         });
+        let shaders = forma_core::host::on_batocera().then(|| {
+            let shaders = Arc::new(forma_core::shaders::Shaders::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths.batocera_conf(),
+                &paths.userdata,
+            ));
+            // Batocera's shader keys from before Forma owned them, as Forma's choices from now
+            // on: once, off the first screen's way.
+            let adopting = shaders.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = adopting.adopt() {
+                    eprintln!("forma: shader keys: {e}");
+                }
+            });
+            shaders
+        });
         let batocera = forma_core::host::on_batocera().then(|| {
             BatoceraSettings::new(
                 Box::new(forma_core::host::SystemShell),
@@ -614,6 +633,7 @@ impl FormaCore {
             bios: OnceLock::new(),
             system,
             options,
+            shaders,
             batocera,
             network,
             saves,
@@ -818,6 +838,60 @@ impl FormaCore {
             Ok(()) => GString::new(),
             Err(e) => GString::from(e.to_string().as_str()),
         }
+    }
+
+    /// The shader at a level (as `emulator_options`): the core's `ShaderPage` (`available`,
+    /// `enabled`, `shader: { value, inherited, choices }`, `essentials`, `sections`,
+    /// `drawsBezel`); null off Batocera.
+    #[func]
+    fn shaders(&self, system: GString, game_id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Some(shaders) = &core.shaders else {
+            return Variant::nil();
+        };
+        match core.options_scope(&system.to_string(), game_id) {
+            Ok((scope, _)) => serialised("shaders", shaders.page(&scope)),
+            Err(e) => {
+                godot_error!("forma: shaders: {e}");
+                Variant::nil()
+            }
+        }
+    }
+
+    /// Changes the shader at a level, the admin's: `choice` set (`none`, `crt:<preset>`,
+    /// `set:<name>`, or "" for the level above's), or with `key` one of koko-aio's settings set
+    /// to `value` (nil: the level above's). Answers `""` or why not.
+    #[func]
+    fn set_shader(
+        &mut self,
+        system: GString,
+        game_id: i64,
+        key: GString,
+        value: Variant,
+    ) -> GString {
+        let Some(core) = &self.core else {
+            return GString::new();
+        };
+        if !is_admin(&core.library) {
+            return "Only the admin can change that".into();
+        }
+        let Some(shaders) = &core.shaders else {
+            return "Only on Batocera".into();
+        };
+        let done = core
+            .options_scope(&system.to_string(), game_id)
+            .map_err(forma_core::Error::Invalid)
+            .and_then(|(scope, _)| {
+                if key == "choice" {
+                    let choice = value.try_to::<GString>().ok().map(|c| c.to_string());
+                    shaders.choose(&scope, choice.as_deref().filter(|c| !c.is_empty()))
+                } else {
+                    shaders.set(&scope, &key.to_string(), value.try_to::<f64>().ok())
+                }
+            });
+        GString::from(&done.err().map(|e| e.to_string()).unwrap_or_default())
     }
 
     /// Emulator options at a level: every game (`system` empty, `game_id` -1), a system, or one

@@ -279,6 +279,13 @@ func _open_options(system: String, game_id: int, title: String) -> void:
 	var pages := SettingsPages.new(_menu, _keyboard,
 		func(): return Core.emulator_options(system, game_id),
 		func(key: String, value) -> String: return Core.set_emulator_option(system, game_id, key, value))
+	# How games look, at the top: the shader is the one place to choose Batocera's set too.
+	var shader := ShaderRows.new(_menu, _keyboard, system, game_id, func() -> void:
+		if _menu.showing() == title:
+			_menu.refresh(pages.rows()))
+	pages.top_rows = shader.rows
+	pages.note = shader.bezel_note
+	pages.hidden = ["shaderset"]
 	if _menu.is_open():
 		_menu.push(title, pages.rows())
 	else:
