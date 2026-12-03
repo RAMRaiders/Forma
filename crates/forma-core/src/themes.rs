@@ -14,6 +14,7 @@ use crate::SDK_API_VERSION;
 use crate::paths::Paths;
 
 pub mod catalogue;
+pub mod godot;
 
 /// Privileged capabilities a theme must declare in `permissions` before using them.
 pub const PERMISSIONS: &[(&str, &str)] = &[

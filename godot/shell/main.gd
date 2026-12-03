@@ -781,6 +781,10 @@ func _theme_rows() -> Array:
 			"label": ("● " if theme.id == _theme_id else "") + theme.get("name", theme.id),
 			"detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
 			"run": func() -> void: _menu.push(theme.get("name", theme.id), _one_theme_rows(theme)) })
+	out.append({ "label": "Get themes…", "detail": "From Forma's catalogue, each checked before it is installed",
+		"run": func() -> void: _menu.push("Get themes", await _catalogue_rows()) })
+	out.append({ "label": "From a link…", "detail": "A theme pack anyone made: you are asked first",
+		"run": func() -> void: _menu.push("From a link", _link_rows()) })
 	var level = Core.setting(ThemeStore.QUALITY_SETTING)
 	var choices := [["auto", "Auto: %s for this box" % ThemeStore.auto_quality()],
 		["light", "Light: least drawing (Pi 4)"], ["normal", "Normal (Pi 5)"], ["full", "Full (a PC)"]]
@@ -795,6 +799,73 @@ func _theme_rows() -> Array:
 				_reshow_theme()
 				_menu.refresh(_theme_rows()) })
 	return out
+
+
+func _catalogue_rows() -> Array:
+	_menu.notify("Asking the catalogue…")
+	var got = await Core.task(Core.theme_catalogue())
+	if not got is Dictionary or got.has("error"):
+		return [{ "label": "The catalogue does not answer",
+			"detail": "%s. A: try again" % (got.error if got is Dictionary else "No answer"),
+			"run": func() -> void: _menu.refresh(await _catalogue_rows()) }]
+	var installed := {}
+	for theme: Dictionary in ThemeStore.themes():
+		installed[theme.id] = theme
+	var out := []
+	if got.stale:
+		out.append({ "label": "Offline: the catalogue from a moment ago" })
+	for entry: Dictionary in got.themes:
+		var have: Dictionary = installed.get(entry.id, {})
+		var state := ""
+		if not entry.runsHere:
+			state = "Needs another Forma"
+		elif have.is_empty():
+			state = "A to install"
+		elif have.get("version", "") == entry.version:
+			state = "Installed"
+		else:
+			state = "A to update from %s" % have.get("version", "?")
+		var bits := [entry.version, entry.get("author") if entry.get("author") is String else "", state]
+		out.append({ "label": entry.name, "detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
+			"run": func() -> void:
+				if not entry.runsHere or state == "Installed":
+					return
+				_menu.notify("Installing %s…" % entry.name)
+				var done = await Core.task(Core.theme_install(entry.id))
+				_installed(entry.name, done, not have.is_empty())
+				if _menu.showing() == "Get themes":
+					_menu.refresh(await _catalogue_rows()) })
+	if got.themes.is_empty():
+		out.append({ "label": "No themes in the catalogue yet" })
+	return out
+
+
+## Anyone's theme: what it can do is said first, and Cancel is where A lands.
+func _link_rows() -> Array:
+	return [
+		{ "label": "Cancel", "detail": "Nothing is installed", "run": _menu.back },
+		{ "label": "I trust it: type the link", "danger": true,
+			"detail": "A theme runs its own code on this box, and nobody has checked this one",
+			"run": func() -> void:
+				var url = await _keyboard.ask("The theme's link (https://…/<id>.pck)", "https://")
+				if not url is String or url.strip_edges() in ["", "https://"]:
+					return
+				_menu.notify("Downloading…")
+				var done = await Core.task(Core.theme_install_link(url.strip_edges()))
+				_menu.back()
+				_installed("The theme", done, false) },
+	]
+
+
+## Says how an install went; a theme in use, or already loaded, changes at Forma's next start.
+func _installed(name: String, done, update: bool) -> void:
+	if done is Dictionary and done.has("error"):
+		_menu.notify("Could not install it: %s" % done.error)
+		return
+	_menu.notify("%s updated: the new version is used from Forma's next start" % name if update \
+		else "%s installed: choose it in Theme" % name)
+	if _menu.showing() == "Theme":
+		_menu.refresh(_theme_rows())
 
 
 func _one_theme_rows(theme: Dictionary) -> Array:
@@ -1054,6 +1125,8 @@ func _bench() -> void:
 	var themes := ThemeStore.themes()
 	print("forma bench: themes %s; in use %s at %s; %d rows" % [", ".join(themes.map(func(t: Dictionary) -> String: return t.id)),
 		_theme_id, _theme.quality, _theme_rows().size()])
+	var shop := await _catalogue_rows()
+	print("forma bench: catalogue %d rows, first %s · %s" % [shop.size(), shop[0].label, shop[0].get("detail", "")])
 	if test_library:
 		# Each installed theme in turn, drawing where the user is, then Plain again.
 		for theme: Dictionary in themes.slice(1):
