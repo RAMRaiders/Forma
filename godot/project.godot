@@ -8,6 +8,7 @@ config/name="Forma"
 config/description="A modern frontend for Batocera."
 run/main_scene="res://shell/main.tscn"
 run/flush_stdout_on_print=true
+run/low_processor_mode=true
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
 [autoload]
