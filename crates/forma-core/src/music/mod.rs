@@ -16,6 +16,63 @@ use crate::error::{Error, Result};
 pub use mpv::Mpv;
 pub use sources::{Library, Playable, RADIOS_FILE, Radio, Source, SourceKind};
 
+/// Forma's settings for the music, kept in the library (the same for both UIs).
+/// The source last chosen, played again at the next start: a JSON string.
+pub const SOURCE_SETTING: &str = "music.source";
+/// Whether that source was shuffled: `true` or `false`.
+pub const SHUFFLE_SETTING: &str = "music.shuffle";
+/// The volume the user left, 0–100.
+pub const VOLUME_SETTING: &str = "music.volume";
+pub const DEFAULT_VOLUME: u8 = 60;
+/// How long a new song is shown, in seconds; 0 shows none.
+pub const SONG_SECONDS_SETTING: &str = "music.songSeconds";
+pub const SONG_SECONDS_DEFAULT: u32 = 8;
+pub const SONG_SECONDS_MAX: u32 = 60;
+/// Whether games' videos play with their sound (`true`, the default).
+pub const VIDEO_SOUND_SETTING: &str = "video.sound";
+/// Batocera's own music, played when the music folder has none.
+pub const BATOCERA_MUSIC: &str = "/usr/share/batocera/music";
+
+/// What the menu music plays (Batocera's `audio.bgmusic` on): the source last chosen, if it is
+/// still there, else the first with songs; and whether to shuffle it (yes unless told no).
+pub fn menu_source(library: &crate::Library, sources: &[Source]) -> Option<(String, bool)> {
+    let saved = library.setting_text(SOURCE_SETTING).ok().flatten();
+    let shuffle = library
+        .setting_text(SHUFFLE_SETTING)
+        .ok()
+        .flatten()
+        .is_none_or(|s| s == "true");
+    saved
+        .filter(|id| sources.iter().any(|s| &s.id == id))
+        .or_else(|| sources.iter().find(|s| s.tracks > 0).map(|s| s.id.clone()))
+        .map(|id| (id, shuffle))
+}
+
+/// The source just played, and its shuffle, for the next start; `None` forgets it (a stop).
+pub fn remember(library: &mut crate::Library, source: Option<&str>, shuffle: bool) -> Result<()> {
+    let Some(source) = source else {
+        return library.set_setting(SOURCE_SETTING, None);
+    };
+    library.set_setting(
+        SOURCE_SETTING,
+        Some(&serde_json::to_string(source).unwrap_or_default()),
+    )?;
+    library.set_setting(
+        SHUFFLE_SETTING,
+        Some(if shuffle { "true" } else { "false" }),
+    )
+}
+
+/// The volume the user left, else the default.
+pub fn saved_volume(library: &crate::Library) -> u8 {
+    library
+        .setting_text(VOLUME_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(DEFAULT_VOLUME)
+}
+
 /// Talks to the player: one JSON IPC command in, its `data` out.
 pub trait Backend: Send + Sync {
     fn send(&self, command: Value) -> Result<Value>;

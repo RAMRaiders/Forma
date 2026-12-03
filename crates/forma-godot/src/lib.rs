@@ -86,6 +86,8 @@ struct Core {
     network: Option<Arc<forma_core::network::Network>>,
     /// Each user's saves folder over `saves/`; `None` off Batocera.
     saves: Option<forma_core::saves::UserSaves>,
+    /// The music player (mpv in the background), shared by tasks.
+    music: Arc<forma_core::music::Player>,
 }
 
 impl Core {
@@ -400,8 +402,11 @@ impl INode for FormaCore {
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         let Some(ended) = ended else { return };
-        if let Some(input) = self.core.as_ref().and_then(|c| c.input.as_ref()) {
-            input.set_paused(false);
+        if let Some(core) = &self.core {
+            if let Some(input) = &core.input {
+                input.set_paused(false);
+            }
+            core.music.game(false);
         }
         self.playing.store(false, Ordering::SeqCst);
         self.signals().game_ended().emit(
@@ -539,6 +544,17 @@ impl FormaCore {
                 godot_error!("forma: user {user}'s saves could not be put in place: {e}");
             }
         }
+        let run = paths.forma_dir().join("run");
+        let music = Arc::new(forma_core::music::Player::new(
+            forma_core::music::Library {
+                music: paths.music_dir(),
+                fallback: forma_core::music::BATOCERA_MUSIC.into(),
+                addon_radios: Default::default(),
+            },
+            Box::new(forma_core::music::Mpv::new(run.join("mpv.sock"))),
+            run,
+            forma_core::music::saved_volume(&library),
+        ));
         self.core = Some(Core {
             paths,
             library,
@@ -551,6 +567,7 @@ impl FormaCore {
             batocera,
             network,
             saves,
+            music,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1011,6 +1028,7 @@ impl FormaCore {
         if let Some(input) = &core.input {
             input.set_paused(true);
         }
+        core.music.game(true);
         let name = GString::from(prepared.game.name.as_str());
         let paths = core.paths.clone();
         let ended = self.ended.clone();
@@ -1499,6 +1517,103 @@ impl FormaCore {
             answer(forma_core::themes::godot::install_from_link(
                 &http, &paths, &url,
             ))
+        })
+    }
+
+    /// The music, as a task (see `bluetooth`). `action`: `status` (`{ state: playing|paused|
+    /// stopped, source: { id, name, kind }, title, artist, album, position, duration, track,
+    /// tracks, volume, shuffle }`), `sources` (`[{ id, name, kind: folder|playlist|radio,
+    /// tracks }]`), `play` with `{ source, shuffle }` (remembered for the next start), `toggle`,
+    /// `next`, `previous`, `stop` (forgotten: nothing plays at the next start), `volume` with
+    /// `{ volume }` (remembered), `add_radio` with `{ name, url }`, `remove_radio` with
+    /// `{ url }`, and `menu` with `{ on }`: Batocera's menu music turned on (the source last
+    /// chosen, else the first with songs) or off; `{ on }` left out, as batocera.conf's
+    /// `audio.bgmusic` says (at start). Answers the status, or `{ error }`.
+    #[func]
+    fn music(&mut self, action: GString, args: VarDictionary) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (music, paths) = (core.music.clone(), core.paths.clone());
+        let action = action.to_string();
+        let args = from_variant(&args.to_variant());
+        self.spawn_task(move |_| {
+            use forma_core::music;
+            let text = |key: &str| args.get(key).and_then(|v| v.as_str()).unwrap_or_default();
+            let library = || Library::open(&paths.database());
+            match action.as_str() {
+                "status" => answer(music.status()),
+                "sources" => answer::<Vec<music::Source>>(Ok(music.library().sources())),
+                "play" => {
+                    let shuffle = args.get("shuffle").and_then(serde_json::Value::as_bool);
+                    answer(
+                        music
+                            .play(text("source"), shuffle.unwrap_or(false))
+                            .and_then(|s| {
+                                music::remember(
+                                    &mut library()?,
+                                    Some(text("source")),
+                                    shuffle.unwrap_or(false),
+                                )?;
+                                Ok(s)
+                            }),
+                    )
+                }
+                "toggle" => answer(music.toggle()),
+                "next" => answer(music.next()),
+                "previous" => answer(music.previous()),
+                "stop" => answer(music.stop().and_then(|s| {
+                    music::remember(&mut library()?, None, false)?;
+                    Ok(s)
+                })),
+                "volume" => {
+                    let volume = args
+                        .get("volume")
+                        .and_then(serde_json::Value::as_u64)
+                        .map_or(music::DEFAULT_VOLUME, |v| v.min(100) as u8);
+                    answer(music.set_volume(volume).and_then(|s| {
+                        library()?
+                            .set_setting(music::VOLUME_SETTING, Some(&s.volume.to_string()))?;
+                        Ok(s)
+                    }))
+                }
+                "add_radio" => answer(
+                    music
+                        .library()
+                        .add_radio(text("name"), text("url"))
+                        .and_then(|()| music.status()),
+                ),
+                "remove_radio" => answer(
+                    music
+                        .library()
+                        .remove_radio(text("url"))
+                        .and_then(|()| music.status()),
+                ),
+                "menu" => {
+                    let on = args
+                        .get("on")
+                        .and_then(serde_json::Value::as_bool)
+                        .unwrap_or_else(|| {
+                            forma_core::host::on_batocera()
+                                && forma_core::net::batocera_conf(&paths.batocera_conf())
+                                    .get("audio.bgmusic")
+                                    .is_some_and(|v| v == "1")
+                        });
+                    if !on {
+                        return answer(music.stop());
+                    }
+                    if music.status().is_ok_and(|s| s.source.is_some()) {
+                        return answer(music.status());
+                    }
+                    let sources = music.library().sources();
+                    match library().map(|lib| music::menu_source(&lib, &sources)) {
+                        Ok(Some((id, shuffle))) => answer(music.play(&id, shuffle)),
+                        Ok(None) => answer(music.status()),
+                        Err(e) => answer::<()>(Err(e)),
+                    }
+                }
+                other => answer::<()>(Err(forma_core::Error::Invalid(format!(
+                    "no music action `{other}`"
+                )))),
+            }
         })
     }
 

@@ -17,10 +17,8 @@ use crate::state::AppState;
 
 pub const EVENT_MUSIC_CHANGED: &str = "music:changed";
 
-const SOURCE_SETTING: &str = "music.source";
-const SHUFFLE_SETTING: &str = "music.shuffle";
-pub const VOLUME_SETTING: &str = "music.volume";
-pub const DEFAULT_VOLUME: u8 = 60;
+use forma_core::music::{SONG_SECONDS_DEFAULT, SONG_SECONDS_MAX};
+pub use forma_core::music::{SONG_SECONDS_SETTING, VIDEO_SOUND_SETTING, VOLUME_SETTING};
 
 /// Runs a player command off the UI thread, then tells every theme what plays now.
 async fn act<R: Runtime>(
@@ -65,15 +63,7 @@ pub async fn music_play<R: Runtime>(
     let shuffle = options.unwrap_or_default().shuffle;
     act(app, move |state| {
         let status = state.music.play(&source, shuffle)?;
-        let mut lib = state.library();
-        lib.set_setting(
-            SOURCE_SETTING,
-            Some(&serde_json::to_string(&source).unwrap_or_default()),
-        )?;
-        lib.set_setting(
-            SHUFFLE_SETTING,
-            Some(if shuffle { "true" } else { "false" }),
-        )?;
+        forma_core::music::remember(&mut state.library(), Some(&source), shuffle)?;
         Ok(status)
     })
     .await
@@ -99,7 +89,7 @@ pub async fn music_previous<R: Runtime>(app: AppHandle<R>) -> ApiResult<Status> 
 pub async fn music_stop<R: Runtime>(app: AppHandle<R>) -> ApiResult<Status> {
     act(app, |state| {
         let status = state.music.stop()?;
-        state.library().set_setting(SOURCE_SETTING, None)?;
+        forma_core::music::remember(&mut state.library(), None, false)?;
         Ok(status)
     })
     .await
@@ -187,24 +177,18 @@ pub fn menu_music<R: Runtime>(app: &AppHandle<R>, on: bool) {
     if state.music.status().is_ok_and(|s| s.source.is_some()) {
         return;
     }
-    let (saved, shuffle) = {
-        let lib = state.library();
-        (
-            lib.setting_text(SOURCE_SETTING).ok().flatten(),
-            lib.setting_text(SHUFFLE_SETTING)
-                .ok()
-                .flatten()
-                .is_none_or(|s| s == "true"),
-        )
-    };
-    if saved.as_deref().is_some_and(|id| id.starts_with("addon:")) {
+    // A music add-on's station last chosen: its stations are read first.
+    let saved = state
+        .library()
+        .setting_text(forma_core::music::SOURCE_SETTING)
+        .ok()
+        .flatten();
+    if saved.is_some_and(|id| id.starts_with("addon:")) {
         crate::addons::refresh_radios(&state);
     }
     let sources = state.music.library().sources();
-    let pick = saved
-        .filter(|id| sources.iter().any(|s| &s.id == id))
-        .or_else(|| sources.iter().find(|s| s.tracks > 0).map(|s| s.id.clone()));
-    if let Some(id) = pick {
+    let pick = forma_core::music::menu_source(&state.library(), &sources);
+    if let Some((id, shuffle)) = pick {
         match state.music.play(&id, shuffle) {
             Ok(status) => {
                 let _ = app.emit(EVENT_MUSIC_CHANGED, &status);
@@ -216,10 +200,6 @@ pub fn menu_music<R: Runtime>(app: &AppHandle<R>, on: bool) {
 
 /// A new song started: for the theme (or Forma's shell) to show, for `seconds`.
 pub const EVENT_MUSIC_SONG: &str = "music:song";
-/// Forma's setting for how long a new song is shown, in seconds; 0 shows none.
-pub const SONG_SECONDS_SETTING: &str = "music.songSeconds";
-const SONG_SECONDS_DEFAULT: u32 = 8;
-const SONG_SECONDS_MAX: u32 = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -322,9 +302,6 @@ mod tests {
         assert_eq!(new_song(None, &status(None, PlayState::Playing), 8), None);
     }
 }
-
-/// Forma's setting for whether games' videos play with their sound (`true`, the default).
-pub const VIDEO_SOUND_SETTING: &str = "video.sound";
 
 /// Whether games' videos are heard: Start → Audio → Video sound.
 pub fn video_sound(state: &AppState) -> bool {
