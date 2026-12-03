@@ -11,7 +11,7 @@ use forma_core::themes::ThemeManifest;
 
 use forma_core::library::NameStyle;
 use forma_core::scraper::service::{ConfigChange, RunHooks, ScraperSettings, ThemeNeedsInfo};
-pub use forma_core::scraper::service::{CredentialInfo, RunStatus, Scope, Scraping};
+pub use forma_core::scraper::service::{RunStatus, Scope, Scraping};
 use forma_core::scraper::{self, MediaKind, SourceChoice, pick};
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 

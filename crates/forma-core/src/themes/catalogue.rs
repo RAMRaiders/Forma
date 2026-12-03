@@ -44,8 +44,16 @@ pub struct CatalogueTheme {
     pub author: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    /// Caret range of the SDK the theme needs, as in its `theme.json`.
+    /// For an add-on, what it is (as in its `addon.json`; by what it provides when left out).
+    #[serde(default)]
+    pub category: Option<crate::addons::Category>,
+    /// Caret range of the SDK the theme needs, as in its `theme.json`; for an add-on, the Forma
+    /// API its script needs. A theme add-on has none.
+    #[serde(default)]
     pub sdk: String,
+    /// For a theme add-on, the theme contract it was made for.
+    #[serde(default)]
+    pub contract: Option<u32>,
     #[serde(default)]
     pub permissions: Vec<String>,
     /// `https://` pictures of the theme.
@@ -62,11 +70,10 @@ pub struct CatalogueTheme {
 #[serde(rename_all = "camelCase")]
 pub struct Catalogue {
     pub themes: Vec<CatalogueTheme>,
-    /// Forma add-ons (see `docs/addons.md`): the same fields, `sdk` being the Forma API range
-    /// in the add-on's `addon.json`, and `permissions` its own.
+    /// Forma add-ons (see `docs/addons.md`), themes for the Godot UI among them: the same
+    /// fields, `sdk` being the Forma API range in the add-on's `addon.json` (a theme's
+    /// `contract` instead), and `permissions` its own.
     pub addons: Vec<CatalogueTheme>,
-    /// Themes for the Godot UI ([`super::godot`]).
-    pub godot: Vec<super::godot::GodotTheme>,
     /// Entries left out, and why: a catalogue with one broken entry still lists the rest.
     pub skipped: Vec<String>,
 }
@@ -90,9 +97,24 @@ impl Catalogue {
 }
 
 impl CatalogueTheme {
-    /// This Forma's SDK satisfies what the theme needs.
+    /// This Forma can run it: its SDK satisfies what the theme or add-on needs; a theme
+    /// add-on's contract is the one this Forma draws with.
     pub fn runs_here(&self) -> bool {
-        satisfies(&self.sdk, SDK_API_VERSION)
+        match self.contract {
+            Some(contract) => contract == super::godot::CONTRACT,
+            None => satisfies(&self.sdk, SDK_API_VERSION),
+        }
+    }
+
+    /// What an add-on entry is: its `category`, a theme when it names a contract, else a tool
+    /// until it is installed and says.
+    pub fn addon_category(&self) -> crate::addons::Category {
+        use crate::addons::Category;
+        self.category.unwrap_or(if self.contract.is_some() {
+            Category::Theme
+        } else {
+            Category::Tool
+        })
     }
 }
 
@@ -102,8 +124,6 @@ struct Raw {
     themes: Vec<serde_json::Value>,
     #[serde(default)]
     addons: Vec<serde_json::Value>,
-    #[serde(default)]
-    godot: Vec<serde_json::Value>,
 }
 
 /// Reads a catalogue. Entries that are not well formed (an id that is not kebab-case, a
@@ -113,7 +133,6 @@ pub fn parse(body: &[u8]) -> std::result::Result<Catalogue, String> {
     let mut out = Catalogue::default();
     out.themes = entries(raw.themes, "", &mut out.skipped);
     out.addons = entries(raw.addons, "add-on ", &mut out.skipped);
-    out.godot = entries(raw.godot, "Godot theme ", &mut out.skipped);
     Ok(out)
 }
 
@@ -129,15 +148,6 @@ impl Entry for CatalogueTheme {
     }
     fn check(&self) -> std::result::Result<(), String> {
         check_entry(self)
-    }
-}
-
-impl Entry for super::godot::GodotTheme {
-    fn id(&self) -> &str {
-        &self.id
-    }
-    fn check(&self) -> std::result::Result<(), String> {
-        check_fields(&self.id, &self.download, &self.sha256, &self.previews)
     }
 }
 
@@ -429,6 +439,8 @@ mod tests {
             author: None,
             description: None,
             sdk: "^1".into(),
+            category: None,
+            contract: None,
             permissions: vec![],
             previews: vec![],
             download: "https://example.com/neon.zip".into(),
@@ -442,27 +454,6 @@ mod tests {
             ("neon/index.html", "<!doctype html>"),
             ("neon/assets/app.js", "1"),
         ])
-    }
-
-    #[test]
-    fn parses_godot_themes_alike() {
-        let hash = "b".repeat(64);
-        let body = format!(
-            r#"{{ "godot": [
-                {{ "id": "neon", "name": "Neon", "version": "1.0.0", "contract": 1,
-                   "download": "https://example.com/neon.pck", "sha256": "{hash}" }},
-                {{ "id": "plain-two", "name": "Plain", "version": "1.0.0", "contract": 1,
-                   "download": "http://example.com/p.pck", "sha256": "{hash}" }},
-                {{ "id": "old", "name": "Old", "version": "1.0.0",
-                   "download": "https://example.com/old.pck", "sha256": "{hash}" }}
-            ] }}"#
-        );
-        let catalogue = parse(body.as_bytes()).unwrap();
-        assert_eq!(catalogue.godot.len(), 1);
-        assert_eq!(catalogue.godot[0].id, "neon");
-        assert!(catalogue.godot[0].runs_here());
-        assert_eq!(catalogue.skipped.len(), 2, "{:?}", catalogue.skipped);
-        assert!(catalogue.skipped[0].starts_with("Godot theme plain-two: the download"));
     }
 
     #[test]
@@ -506,7 +497,6 @@ mod tests {
         let catalogue = Catalogue {
             themes: vec![entry(&v2, "1.1.0")],
             addons: vec![],
-            godot: vec![],
             skipped: vec![],
         };
         assert_eq!(catalogue.update_for(&theme).unwrap().version, "1.1.0");

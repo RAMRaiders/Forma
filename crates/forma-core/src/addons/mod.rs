@@ -1,7 +1,13 @@
 //! Forma add-ons (see `docs/addons.md`): folders in `/userdata/system/forma/addons/<id>/`, each
-//! with an `addon.json` and one JavaScript file that Forma runs in QuickJS ([`runtime`]). An
-//! add-on reaches only what Forma hands it: HTTP to the hosts it declares, its own settings
-//! and a log. What it `provides` decides what Forma calls:
+//! with an `addon.json`. Each has a [`Category`], what it is to the user: a theme, a scraper,
+//! music, or a tool.
+//!
+//! A **theme** is a Godot pack for Forma's UI, named in its `theme` section: the UI mounts it
+//! and draws with it. It has no script.
+//!
+//! Every other add-on is one JavaScript file that Forma runs in QuickJS ([`runtime`]). It
+//! reaches only what Forma hands it: HTTP to the hosts it declares, its own settings and a log.
+//! What it `provides` decides what Forma calls:
 //!
 //! - `scraper`: a source beside the built-in ones (`lookup(query)`);
 //! - `music`: web radios in Forma's Music page (`stations()`);
@@ -12,6 +18,7 @@
 //! an add-on with a system part is refused: only reviewed, checksummed add-ons get that trust.
 
 pub mod runtime;
+pub mod service;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -25,10 +32,39 @@ use crate::net::Http;
 use crate::paths::Paths;
 use crate::scraper::MediaKind;
 use crate::themes::catalogue::{CatalogueTheme, MAX_PACKAGE, hex, swap_in, unpack};
+use crate::themes::godot::CONTRACT;
 use crate::themes::satisfies;
 
 /// The ids of the add-ons the user turned off (JSON list).
 pub const DISABLED_SETTING: &str = "addons.disabled";
+
+/// What an add-on is, to the user: how the store and the Add-ons page group them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Category {
+    /// A look for Forma's UI: a Godot pack.
+    Theme,
+    /// A source for the scraper.
+    Scraper,
+    /// Web radios.
+    Music,
+    /// Anything else: pages in the menu, programs of its own.
+    Tool,
+}
+
+impl Category {
+    pub const ALL: [Category; 4] = [Self::Theme, Self::Scraper, Self::Music, Self::Tool];
+
+    /// Its name in a heading: `Themes`.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Theme => "Themes",
+            Self::Scraper => "Scrapers",
+            Self::Music => "Music",
+            Self::Tool => "Tools",
+        }
+    }
+}
 
 /// What add-ons may provide.
 pub const PROVIDES: [&str; 3] = ["scraper", "music", "menu"];
@@ -89,6 +125,22 @@ pub struct MenuDecl {
     pub description: Option<String>,
 }
 
+/// For a theme: its Godot pack, and the theme contract it was made for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ThemeDecl {
+    /// The pack in the add-on's folder (`.pck`, or a `.zip` pack), holding
+    /// `res://themes/<id>/theme.json` and the theme's files.
+    #[serde(default = "theme_pck")]
+    pub pack: String,
+    /// The theme contract (FormaTheme in the Godot UI) it was made for: [`CONTRACT`].
+    pub contract: u32,
+}
+
+fn theme_pck() -> String {
+    "theme.pck".to_owned()
+}
+
 /// The system part: shell scripts in the add-on's folder, run with Forma's rights (root on
 /// Batocera). `commands` are what its pages may run, by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -122,11 +174,16 @@ pub struct Manifest {
     pub author: Option<String>,
     #[serde(default)]
     pub description: Option<String>,
-    /// Caret range of the Forma API it needs, as a theme's `sdk`.
+    /// What it is; when left out, what it `provides` says (a `menu` add-on is a tool).
+    #[serde(default)]
+    pub category: Option<Category>,
+    /// Caret range of the Forma API its script needs. A theme has no script.
+    #[serde(default)]
     pub sdk: String,
     /// The JavaScript module Forma runs: one file, bundled.
     #[serde(default = "main_js")]
     pub entry: String,
+    #[serde(default)]
     pub provides: Vec<String>,
     #[serde(default)]
     pub permissions: Vec<String>,
@@ -142,11 +199,29 @@ pub struct Manifest {
     pub menu: Option<MenuDecl>,
     #[serde(default)]
     pub system: Option<SystemDecl>,
+    #[serde(default)]
+    pub theme: Option<ThemeDecl>,
 }
 
 impl Manifest {
     pub fn provides(&self, what: &str) -> bool {
         self.provides.iter().any(|p| p == what)
+    }
+
+    /// What it is: its `category`, or by what it provides.
+    pub fn category(&self) -> Category {
+        self.category.unwrap_or(if self.provides("scraper") {
+            Category::Scraper
+        } else if self.provides("music") {
+            Category::Music
+        } else {
+            Category::Tool
+        })
+    }
+
+    /// It has a script for Forma to run: everything but a theme.
+    pub fn runs_script(&self) -> bool {
+        self.category() != Category::Theme
     }
 }
 
@@ -168,6 +243,16 @@ pub struct Addon {
 impl Addon {
     pub fn usable(&self) -> bool {
         self.manifest.is_some() && self.problem.is_none()
+    }
+
+    pub fn category(&self) -> Option<Category> {
+        self.manifest.as_ref().map(Manifest::category)
+    }
+
+    /// A usable theme's pack.
+    pub fn theme_pack(&self) -> Option<PathBuf> {
+        let theme = self.manifest.as_ref()?.theme.as_ref()?;
+        self.usable().then(|| self.dir.join(&theme.pack))
     }
 }
 
@@ -261,6 +346,24 @@ fn check(m: &Manifest, dir: &Path) -> std::result::Result<(), String> {
     if !kebab(&m.id) {
         return Err("the id must be kebab-case".into());
     }
+    if m.category() == Category::Theme {
+        return check_theme(m, dir);
+    }
+    if m.theme.is_some() {
+        return Err("only a theme has a `theme` section".into());
+    }
+    if m.sdk.is_empty() {
+        return Err("it names no `sdk`, the Forma API its script needs".into());
+    }
+    match m.category() {
+        Category::Scraper if !m.provides("scraper") => {
+            return Err("a scraper add-on provides `scraper`".into());
+        }
+        Category::Music if !m.provides("music") => {
+            return Err("a music add-on provides `music`".into());
+        }
+        _ => {}
+    }
     if !satisfies(&m.sdk, SDK_API_VERSION) {
         return Err(format!(
             "it needs Forma API {}; this Forma has {SDK_API_VERSION}",
@@ -313,6 +416,27 @@ fn check(m: &Manifest, dir: &Path) -> std::result::Result<(), String> {
     if size > MAX_CODE {
         return Err(format!("`{}` is over {} MB", m.entry, MAX_CODE >> 20));
     }
+    Ok(())
+}
+
+/// A theme: a pack and the contract it was made for; no script, nothing it provides, no system
+/// part, no permissions (a Godot pack is not sandboxed: what it may do is said where it is
+/// installed).
+fn check_theme(m: &Manifest, dir: &Path) -> std::result::Result<(), String> {
+    let theme = m
+        .theme
+        .as_ref()
+        .ok_or("a theme needs a `theme` section naming its pack")?;
+    if !m.provides.is_empty() || m.system.is_some() || !m.permissions.is_empty() {
+        return Err("a theme provides nothing and asks for no permissions: it is a pack".into());
+    }
+    if theme.contract != CONTRACT {
+        return Err(format!(
+            "it is made for theme contract {}; this Forma draws with {CONTRACT}",
+            theme.contract
+        ));
+    }
+    inside(dir, &theme.pack)?;
     Ok(())
 }
 
@@ -412,15 +536,19 @@ pub fn install(
     entry: &CatalogueTheme,
     official: bool,
 ) -> Result<Addon> {
-    if !satisfies(&entry.sdk, SDK_API_VERSION) {
-        return Err(Error::Invalid(format!(
-            "{} {} needs Forma API {}; this Forma has {SDK_API_VERSION}",
-            entry.name, entry.version, entry.sdk
-        )));
+    if !entry.runs_here() {
+        return Err(Error::Invalid(match entry.contract {
+            Some(contract) => format!(
+                "{} {} is made for theme contract {contract}; this Forma draws with {CONTRACT}",
+                entry.name, entry.version
+            ),
+            None => format!(
+                "{} {} needs Forma API {}; this Forma has {SDK_API_VERSION}",
+                entry.name, entry.version, entry.sdk
+            ),
+        }));
     }
-    let package = http
-        .download(&entry.download, MAX_PACKAGE)
-        .map_err(|e| Error::Network(format!("could not download {}: {}", entry.name, e.message)))?;
+    let package = download(http, &entry.download, &entry.name)?;
     let hash = hex(&Sha256::digest(&package));
     if !hash.eq_ignore_ascii_case(&entry.sha256) {
         return Err(Error::Invalid(format!(
@@ -428,14 +556,56 @@ pub fn install(
             entry.name
         )));
     }
+    install_package(
+        shell,
+        paths,
+        &package,
+        &entry.name,
+        Some((&entry.id, &entry.version)),
+        official.then_some(entry.sha256.as_str()),
+    )
+}
+
+/// Installs the add-on package at an `https://` link, checked by no one, replacing an
+/// installed copy. One with a system part is refused.
+pub fn install_from_link(
+    http: &dyn Http,
+    shell: &dyn crate::host::Shell,
+    paths: &Paths,
+    url: &str,
+) -> Result<Addon> {
+    if !url.starts_with("https://") {
+        return Err(Error::Invalid("the link must start with https://".into()));
+    }
+    let package = download(http, url, "the add-on")?;
+    install_package(shell, paths, &package, "The add-on", None, None)
+}
+
+fn download(http: &dyn Http, url: &str, name: &str) -> Result<Vec<u8>> {
+    http.download(url, MAX_PACKAGE)
+        .map_err(|e| Error::Network(format!("could not download {name}: {}", e.message)))
+}
+
+/// Unpacks a package (a zip, `addon.json` at its root or in its one folder), checks it, and
+/// moves it in place in one rename. `expect`: the id and version it must hold. `verified`: the
+/// package's hash, from Forma's own catalogue: only then may it have a system part, whose
+/// install script runs.
+fn install_package(
+    shell: &dyn crate::host::Shell,
+    paths: &Paths,
+    package: &[u8],
+    name: &str,
+    expect: Option<(&str, &str)>,
+    verified: Option<&str>,
+) -> Result<Addon> {
     let root = addons_dir(paths);
     std::fs::create_dir_all(&root).map_err(|e| Error::io(&root, e))?;
-    let work = root.join(format!(".install-{}", entry.id));
+    let hash = hex(&Sha256::digest(package));
+    let work = root.join(format!(".install-{}", &hash[..16]));
     let _ = std::fs::remove_dir_all(&work);
-    let bad = |why: String| Error::Invalid(format!("{} is not a usable add-on: {why}", entry.name));
+    let bad = |why: String| Error::Invalid(format!("{name} is not a usable add-on: {why}"));
     let result = (|| {
-        unpack(&package, &work).map_err(bad)?;
-        // `addon.json` at the root or in its one folder.
+        unpack(package, &work).map_err(bad)?;
         let inner = if work.join("addon.json").is_file() {
             work.clone()
         } else {
@@ -454,14 +624,16 @@ pub fn install(
             .manifest
             .as_ref()
             .ok_or_else(|| bad(addon.problem.clone().unwrap_or_default()))?;
-        if manifest.id != entry.id || manifest.version != entry.version {
+        if let Some((id, version)) = expect
+            && (manifest.id != id || manifest.version != version)
+        {
             return Err(bad(format!(
-                "it holds {} {}, not {} {}",
-                manifest.id, manifest.version, entry.id, entry.version
+                "it holds {} {}, not {id} {version}",
+                manifest.id, manifest.version
             )));
         }
         let system = manifest.system.clone();
-        if system.is_some() && !official {
+        if system.is_some() && verified.is_none() {
             return Err(bad(
                 "it has a system part, and only add-ons from Forma's own catalogue may".into(),
             ));
@@ -475,11 +647,10 @@ pub fn install(
         }
         // Only Forma marks an add-on verified: a package's own mark goes.
         let _ = std::fs::remove_file(inner.join(VERIFIED_FILE));
-        if system.is_some() {
-            std::fs::write(inner.join(VERIFIED_FILE), &entry.sha256)
-                .map_err(|e| Error::io(&inner, e))?;
+        if let (Some(_), Some(sha256)) = (&system, verified) {
+            std::fs::write(inner.join(VERIFIED_FILE), sha256).map_err(|e| Error::io(&inner, e))?;
         }
-        let target = root.join(&entry.id);
+        let target = root.join(&addon.id);
         swap_in(&inner, &target)?;
         let installed = load(&target);
         if let Some(script) = system.as_ref().and_then(|s| s.install.as_ref())
@@ -493,6 +664,53 @@ pub fn install(
     })();
     let _ = std::fs::remove_dir_all(&work);
     result
+}
+
+/// Themes installed before themes were add-ons (`<forma>/themes/<id>.pck` or `.zip`) become
+/// theme add-ons, once: each pack moves into its own add-on folder, with an `addon.json` that
+/// says only what is known (its version is not: the theme's own `theme.json` says it). One
+/// whose id is taken by an add-on already is left where it is, and said in the log.
+pub fn adopt_theme_packs(paths: &Paths) {
+    let old = crate::themes::godot::dir(paths);
+    let Ok(files) = std::fs::read_dir(&old) else {
+        return;
+    };
+    for file in files.flatten().map(|e| e.path()) {
+        let (Some(id), Some(extension)) = (
+            file.file_stem().and_then(|s| s.to_str()).map(str::to_owned),
+            file.extension().and_then(|s| s.to_str()).map(str::to_owned),
+        ) else {
+            continue;
+        };
+        if !matches!(extension.as_str(), "pck" | "zip") || !kebab(&id) {
+            continue;
+        }
+        let dir = addons_dir(paths).join(&id);
+        if dir.exists() {
+            eprintln!("forma: theme pack {id} left as it is: an add-on is called {id} already");
+            continue;
+        }
+        let pack = format!("theme.{extension}");
+        let manifest = serde_json::json!({
+            "id": id, "name": id, "version": "0.0.0", "category": "theme",
+            "theme": { "pack": pack, "contract": CONTRACT },
+        });
+        let moved = std::fs::create_dir_all(&dir)
+            .and_then(|()| {
+                std::fs::write(
+                    dir.join("addon.json"),
+                    serde_json::to_vec_pretty(&manifest).unwrap_or_default(),
+                )
+            })
+            .and_then(|()| std::fs::rename(&file, dir.join(&pack)));
+        match moved {
+            Ok(()) => eprintln!("forma: theme pack {id} is a theme add-on now"),
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                eprintln!("forma: theme pack {id} not moved: {e}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

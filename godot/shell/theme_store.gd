@@ -1,5 +1,5 @@
-# The themes there are (#341): Plain, built in, and those installed as packs in Forma's themes
-# folder (<userdata>/system/forma/themes/<id>.pck or .zip). The one in use is Forma's setting
+# The themes there are (#341): Plain, built in, and the theme add-ons installed (Start →
+# Add-ons), each a Godot pack in its add-on's folder. The one in use is Forma's setting
 # `ui.theme`; the quality level `ui.quality` (auto by default: the box's model decides).
 class_name ThemeStore
 extends RefCounted
@@ -9,39 +9,37 @@ const THEME_SETTING := "ui.theme"
 const QUALITY_SETTING := "ui.quality"
 const QUALITIES := ["light", "normal", "full"]
 
-## Packs already mounted, by file: Godot cannot take one back out until Forma restarts.
+## Packs tried, by file: whether each mounted. Godot cannot take one back out until Forma
+## restarts.
 static var _mounted := {}
 
 
-static func folder() -> String:
-	var userdata := OS.get_environment("FORMA_USERDATA")
-	return (userdata if userdata != "" else "/userdata") + "/system/forma/themes"
-
-
 ## Every theme: `{ id, name, version, author, description, main, built_in, file }`, Plain
-## first. An installed pack without a readable theme.json is left out (and said in the log).
+## first, then each theme add-on turned on. One whose pack holds no readable theme.json is left
+## out (and said in the log).
 static func themes() -> Array:
 	var out := [_read(BUILT_IN, "", true)]
-	var dir := DirAccess.open(folder())
-	if dir == null:
-		return out
-	var files := dir.get_files()
-	files.sort()
-	for file in files:
-		var id := file.get_basename()
-		if not file.get_extension() in ["pck", "zip"] or id == BUILT_IN:
+	var installed = Core.theme_addons()
+	for addon: Dictionary in installed if installed is Array else []:
+		if not addon.enabled or addon.id == BUILT_IN:
 			continue
-		var path := folder().path_join(file)
+		var path: String = addon.pack
 		if not _mounted.has(path):
-			# Never over Forma's own files: a pack only adds.
-			if not ProjectSettings.load_resource_pack(path, false):
-				push_warning("forma: theme %s: not a Godot pack" % file)
-				continue
-			_mounted[path] = true
-		var theme := _read(id, path, false)
-		if theme.is_empty():
-			push_warning("forma: theme %s: no res://themes/%s/theme.json" % [file, id])
+			# Never over Forma's own files: a pack only adds. One that is not a pack is said
+			# once, and passed by after.
+			_mounted[path] = ProjectSettings.load_resource_pack(path, false)
+			if not _mounted[path]:
+				push_warning("forma: theme %s: not a Godot pack" % addon.id)
+		if not _mounted[path]:
 			continue
+		var theme := _read(addon.id, path, false)
+		if theme.is_empty():
+			push_warning("forma: theme %s: no res://themes/%s/theme.json" % [addon.id, addon.id])
+			continue
+		# The add-on says who it is; theme.json what to run.
+		for key in ["name", "version", "author", "description"]:
+			if addon.get(key) is String and addon[key] != "" and not (key == "version" and addon[key] == "0.0.0"):
+				theme[key] = addon[key]
 		out.append(theme)
 	return out
 
@@ -84,13 +82,13 @@ static func instance(theme: Dictionary) -> FormaTheme:
 	return null
 
 
-## Takes an installed theme's pack off the box. It is still mounted until Forma restarts, so it
-## is no longer listed from now on.
+## Takes an installed theme's add-on off the box. Its pack stays mounted until Forma restarts,
+## but it is no longer listed. Answers "" or why not.
 static func remove(theme: Dictionary) -> String:
 	if theme.built_in:
 		return "Plain is built in"
-	var error := DirAccess.remove_absolute(theme.file)
-	return "" if error == OK else error_string(error)
+	var done = await Core.task(Core.addon_remove(theme.id))
+	return done.error if done is Dictionary and done.has("error") else ""
 
 
 ## The quality level to draw at: the setting's, or for `auto` the box's: a Pi 4 (or older)

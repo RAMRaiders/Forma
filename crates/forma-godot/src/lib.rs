@@ -482,6 +482,8 @@ impl FormaCore {
         let since = Instant::now();
         let paths = Paths::from_env();
         let _ = forma_core::warm_library(&paths.database());
+        // Theme packs from before themes were add-ons become theme add-ons, once.
+        forma_core::addons::adopt_theme_packs(&paths);
         let mut library = match Library::open(&paths.database()) {
             Ok(library) => library,
             Err(e) => {
@@ -1518,71 +1520,198 @@ impl FormaCore {
         serialised("unlisted", core.library.unlisted_games(&system.to_string()))
     }
 
-    /// The catalogue's themes for this UI, as a task (see `bluetooth`): `{ themes: [{ id, name,
-    /// version, author, description, previews, contract, runsHere }], stale, skipped }`, or
-    /// `{ error }`. From the cache while it is young; offline, the last one fetched (`stale`).
+    /// Every add-on installed (the core's `AddonInfo`s, by id: themes among them, by their
+    /// `category`), with updates the catalogue fetched last offers. The admin's only: anyone
+    /// else gets `[]`.
     #[func]
-    fn theme_catalogue(&mut self) -> i64 {
+    fn addons(&mut self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        if !is_admin(&core.library) {
+            return to_variant(&serde_json::json!([]));
+        }
+        let cached = forma_core::themes::catalogue::cached_catalogue(
+            &forma_core::net::Cache::new(core.paths.cache_dir().join("http")),
+            &catalogue_url(&core.library),
+        );
+        serialised(
+            "addons",
+            forma_core::addons::service::list(&core.paths, &core.library, cached.as_ref()),
+        )
+    }
+
+    /// The themes installed and usable, for anyone: `[{ id, name, version, author,
+    /// description, pack, enabled }]`; the UI mounts each pack.
+    #[func]
+    fn theme_addons(&mut self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let off = forma_core::addons::service::disabled(&core.library).unwrap_or_default();
+        let themes: Vec<serde_json::Value> = forma_core::addons::discover(&core.paths)
+            .into_iter()
+            .filter_map(|a| {
+                let pack = a.theme_pack()?;
+                let m = a.manifest.as_ref()?;
+                Some(serde_json::json!({
+                    "id": a.id, "name": m.name, "version": m.version, "author": m.author,
+                    "description": m.description, "pack": pack.to_string_lossy(),
+                    "enabled": !off.contains(&a.id),
+                }))
+            })
+            .collect();
+        to_variant(&serde_json::Value::Array(themes))
+    }
+
+    /// Changes an add-on, the admin's only: `action` `enable` with `{ id, on }`, `setting` with
+    /// `{ id, key, value }` (no value clears it). Answers `""` or why not.
+    #[func]
+    fn addon_change(&mut self, action: GString, args: VarDictionary) -> GString {
+        let Some(core) = &mut self.core else {
+            return GString::new();
+        };
+        if !is_admin(&core.library) {
+            return "Only the admin can change add-ons".into();
+        }
+        let args = from_variant(&args.to_variant());
+        let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        let id = text("id").unwrap_or_default();
+        let done = match action.to_string().as_str() {
+            "enable" => forma_core::addons::service::set_enabled(
+                &core.scraper,
+                &core.paths,
+                &mut core.library,
+                &id,
+                args.get("on")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true),
+            ),
+            "setting" => forma_core::addons::service::set_setting(
+                &core.scraper,
+                &core.paths,
+                &mut core.library,
+                &id,
+                &text("key").unwrap_or_default(),
+                text("value").as_deref(),
+            ),
+            other => Err(forma_core::Error::Invalid(format!(
+                "no add-on change `{other}`"
+            ))),
+        };
+        GString::from(&done.err().map(|e| e.to_string()).unwrap_or_default())
+    }
+
+    /// The add-ons in the catalogue, as a task: `{ addons: [the core's CatalogueAddon], stale,
+    /// skipped }`, or `{ error }`. From the cache while it is young; offline, the last one
+    /// fetched (`stale`). The admin's only.
+    #[func]
+    fn addon_catalogue(&mut self) -> i64 {
         let Some(core) = &self.core else { return -1 };
+        let admin = is_admin(&core.library);
         let (paths, url) = (core.paths.clone(), catalogue_url(&core.library));
         self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can install add-ons" });
+            }
             let http = forma_core::net::UreqHttp::default();
             let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
             answer(
                 forma_core::themes::catalogue::fetch_catalogue(&http, &cache, &url).map(|f| {
-                    let themes: Vec<serde_json::Value> = f
-                        .data
-                        .godot
-                        .iter()
-                        .map(|t| {
-                            let mut v = serde_json::to_value(t).unwrap_or_default();
-                            v["runsHere"] = t.runs_here().into();
-                            v
-                        })
-                        .collect();
-                    serde_json::json!({
-                        "themes": themes, "stale": f.stale, "skipped": f.data.skipped,
-                    })
+                    let mut out = serde_json::to_value(forma_core::addons::service::catalogue(
+                        &f.data, &paths,
+                    ))
+                    .unwrap_or_default();
+                    out["stale"] = f.stale.into();
+                    out["skipped"] = serde_json::to_value(&f.data.skipped).unwrap_or_default();
+                    out
                 }),
             )
         })
     }
 
-    /// Installs the catalogue's theme `id` (its pack checked against the catalogue), as a task:
-    /// answers the pack's file, or `{ error }`.
+    /// Installs or updates an add-on, as a task: `source` is the catalogue's id, or an
+    /// `https://` link to a package nobody checked (`link` true). Answers the add-on's
+    /// `AddonInfo`, or `{ error }`. The admin's only.
     #[func]
-    fn theme_install(&mut self, id: GString) -> i64 {
+    fn addon_install(&mut self, source: GString, link: bool) -> i64 {
         let Some(core) = &self.core else { return -1 };
-        let (paths, url, id) = (
+        let admin = is_admin(&core.library);
+        let (service, paths, url) = (
+            core.scraper.clone(),
             core.paths.clone(),
             catalogue_url(&core.library),
-            id.to_string(),
         );
+        let source = source.to_string();
         self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can install add-ons" });
+            }
             let http = forma_core::net::UreqHttp::default();
-            let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
-            answer(
-                forma_core::themes::catalogue::fetch_catalogue(&http, &cache, &url).and_then(|f| {
-                    let entry = f.data.godot.iter().find(|t| t.id == id).ok_or_else(|| {
-                        forma_core::Error::NotFound(format!("{id} is not in the catalogue"))
-                    })?;
-                    forma_core::themes::godot::install(&http, &paths, entry)
-                }),
-            )
+            answer(Library::open(&paths.database()).and_then(|library| {
+                if link {
+                    return forma_core::addons::service::install_from_link(
+                        &service, &http, &paths, &library, &source,
+                    );
+                }
+                let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
+                let fetched = forma_core::themes::catalogue::fetch_catalogue(&http, &cache, &url)?;
+                forma_core::addons::service::install(
+                    &service,
+                    &http,
+                    &paths,
+                    &library,
+                    &fetched.data,
+                    &source,
+                    url == forma_core::themes::catalogue::DEFAULT_CATALOGUE_URL,
+                )
+            }))
         })
     }
 
-    /// Installs the theme pack at an `https://` link, checked by no one, as a task: answers
-    /// `[id, file]`, or `{ error }`. Its id is the link's file name.
+    /// Removes an add-on (its system part's remove script first), as a task: `{}` or
+    /// `{ error }`. The admin's only.
     #[func]
-    fn theme_install_link(&mut self, url: GString) -> i64 {
+    fn addon_remove(&mut self, id: GString) -> i64 {
         let Some(core) = &self.core else { return -1 };
-        let (paths, url) = (core.paths.clone(), url.to_string());
+        let admin = is_admin(&core.library);
+        let (service, paths, id) = (core.scraper.clone(), core.paths.clone(), id.to_string());
         self.spawn_task(move |_| {
-            let http = forma_core::net::UreqHttp::default();
-            answer(forma_core::themes::godot::install_from_link(
-                &http, &paths, &url,
-            ))
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can remove add-ons" });
+            }
+            answer(forma_core::addons::service::remove(&service, &paths, &id).map(|()| {}))
+        })
+    }
+
+    /// A tool add-on's page (`path`, [] for its first), as a task: `{ title, rows }` (see
+    /// `docs/addons.md`), or `{ error }`. With `action` given, runs that action instead
+    /// (`input`: what the user typed, or the step of an adjust) and answers `{ notify, open,
+    /// back }`. The admin's only.
+    #[func]
+    fn addon_page(
+        &mut self,
+        id: GString,
+        path: PackedStringArray,
+        action: GString,
+        input: Variant,
+    ) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = is_admin(&core.library);
+        let (service, paths, id) = (core.scraper.clone(), core.paths.clone(), id.to_string());
+        let path: Vec<String> = path.as_slice().iter().map(ToString::to_string).collect();
+        let action = action.to_string();
+        let input = from_variant(&input);
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can open add-ons" });
+            }
+            let library = || Library::open(&paths.database()).map(Box::new);
+            answer(if action.is_empty() {
+                forma_core::addons::service::page(&service, &paths, library, &id, &path)
+            } else {
+                forma_core::addons::service::action(&service, &paths, library, &id, &action, input)
+            })
         })
     }
 
@@ -1599,6 +1728,7 @@ impl FormaCore {
     fn music(&mut self, action: GString, args: VarDictionary) -> i64 {
         let Some(core) = &self.core else { return -1 };
         let (music, paths) = (core.music.clone(), core.paths.clone());
+        let scraper = core.scraper.clone();
         let action = action.to_string();
         let args = from_variant(&args.to_variant());
         self.spawn_task(move |_| {
@@ -1607,7 +1737,17 @@ impl FormaCore {
             let library = || Library::open(&paths.database());
             match action.as_str() {
                 "status" => answer(music.status()),
-                "sources" => answer::<Vec<music::Source>>(Ok(music.library().sources())),
+                "sources" => {
+                    // The music add-ons' stations, when they may have changed.
+                    if let Some(radios) =
+                        forma_core::addons::service::stations(&scraper, &paths, || {
+                            library().map(Box::new)
+                        })
+                    {
+                        music.library().set_addon_radios(radios);
+                    }
+                    answer::<Vec<music::Source>>(Ok(music.library().sources()))
+                }
                 "play" => {
                     let shuffle = args.get("shuffle").and_then(serde_json::Value::as_bool);
                     answer(

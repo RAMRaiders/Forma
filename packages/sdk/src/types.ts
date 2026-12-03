@@ -13,6 +13,12 @@ export interface SystemSummary {
   gameCount: number;
 }
 
+/**
+ * What an add-on is, to the user: a `theme` (a Godot pack for Forma's UI), a `scraper` source,
+ * `music` (web radios), or a `tool` (anything else: pages in the menu, programs of its own).
+ */
+export type AddonCategory = 'theme' | 'scraper' | 'music' | 'tool';
+
 /** A Forma add-on installed on this machine (see `docs/addons.md`). */
 export interface AddonInfo {
   id: string;
@@ -20,6 +26,8 @@ export interface AddonInfo {
   version: string | null;
   author: string | null;
   description: string | null;
+  /** What it is; `null` for one whose `addon.json` cannot be read. */
+  category: AddonCategory | null;
   /**
    * What it adds to Forma: `scraper` (a source beside the built-in ones), `music` (web radios
    * in Music), `menu` (pages in Forma's menu, see `menu`).
@@ -86,6 +94,9 @@ export interface CatalogueAddon {
   version: string;
   author: string | null;
   description: string | null;
+  category: AddonCategory;
+  /** `https://` pictures of it. */
+  previews: string[];
   permissions: string[];
   permissionDescriptions: string[];
   /** The version installed, if any. */

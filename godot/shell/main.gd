@@ -45,6 +45,7 @@ var _song: Label
 var _scrape_line: Label
 var _scraper: ScraperPage
 var _pick: ScrapePick
+var _addons: AddonsPage
 var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
@@ -192,6 +193,17 @@ func _build() -> void:
 	}
 	_updates = UpdatesPage.new(_menu, _power)
 	_scraper = ScraperPage.new(_menu, _keyboard, _scrape)
+	_addons = AddonsPage.new(_menu, _keyboard)
+	_addons.hooks = {
+		"theme_rows": func(id: String) -> Array:
+			for theme: Dictionary in ThemeStore.themes():
+				if theme.id == id:
+					return _one_theme_rows(theme)
+			return [{ "label": "It cannot be used: see Forma's log" }],
+		"changed": func(category) -> void:
+			if category == "theme" and _menu.showing() == "Theme":
+				_menu.refresh(_theme_rows()),
+	}
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
 	_pick = ScrapePick.new(_menu, _keyboard, _viewer, func(id: int) -> void:
@@ -324,7 +336,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Scraper", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Scraper", "Add-ons", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -386,6 +398,8 @@ func _all_start_rows() -> Array:
 			"run": func() -> void: _menu.push("Screensaver", _screensaver.rows(_menu)) },
 		{ "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
 			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
+		{ "label": "Add-ons", "detail": "Themes, scrapers, music and tools: installed, and more to get",
+			"run": func() -> void: _menu.push("Add-ons", _addons.rows()) },
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
@@ -1221,9 +1235,11 @@ func _theme_rows() -> Array:
 			"detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
 			"run": func() -> void: _menu.push(theme.get("name", theme.id), _one_theme_rows(theme)) })
 	out.append({ "label": "Get themes…", "detail": "From Forma's catalogue, each checked before it is installed",
-		"run": func() -> void: _menu.push("Get themes", await _catalogue_rows()) })
-	out.append({ "label": "From a link…", "detail": "A theme pack anyone made: you are asked first",
-		"run": func() -> void: _menu.push("From a link", _link_rows()) })
+		"run": func() -> void:
+			_menu.notify("Asking the catalogue…")
+			_menu.push("Get themes", await _addons.catalogue_rows("theme")) })
+	out.append({ "label": "From a link…", "detail": "A theme anyone made, as an add-on package: you are asked first",
+		"run": func() -> void: _menu.push("From a link", _addons.link_rows("theme")) })
 	var level = Core.setting(ThemeStore.QUALITY_SETTING)
 	var choices := [["auto", "Auto: %s for this box" % ThemeStore.auto_quality()],
 		["light", "Light: least drawing (Pi 4)"], ["normal", "Normal (Pi 5)"], ["full", "Full (a PC)"]]
@@ -1238,73 +1254,6 @@ func _theme_rows() -> Array:
 				_reshow_theme()
 				_menu.refresh(_theme_rows()) })
 	return out
-
-
-func _catalogue_rows() -> Array:
-	_menu.notify("Asking the catalogue…")
-	var got = await Core.task(Core.theme_catalogue())
-	if not got is Dictionary or got.has("error"):
-		return [{ "label": "The catalogue does not answer",
-			"detail": "%s. A: try again" % (got.error if got is Dictionary else "No answer"),
-			"run": func() -> void: _menu.refresh(await _catalogue_rows()) }]
-	var installed := {}
-	for theme: Dictionary in ThemeStore.themes():
-		installed[theme.id] = theme
-	var out := []
-	if got.stale:
-		out.append({ "label": "Offline: the catalogue from a moment ago" })
-	for entry: Dictionary in got.themes:
-		var have: Dictionary = installed.get(entry.id, {})
-		var state := ""
-		if not entry.runsHere:
-			state = "Needs another Forma"
-		elif have.is_empty():
-			state = "A to install"
-		elif have.get("version", "") == entry.version:
-			state = "Installed"
-		else:
-			state = "A to update from %s" % have.get("version", "?")
-		var bits := [entry.version, entry.get("author") if entry.get("author") is String else "", state]
-		out.append({ "label": entry.name, "detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
-			"run": func() -> void:
-				if not entry.runsHere or state == "Installed":
-					return
-				_menu.notify("Installing %s…" % entry.name)
-				var done = await Core.task(Core.theme_install(entry.id))
-				_installed(entry.name, done, not have.is_empty())
-				if _menu.showing() == "Get themes":
-					_menu.refresh(await _catalogue_rows()) })
-	if got.themes.is_empty():
-		out.append({ "label": "No themes in the catalogue yet" })
-	return out
-
-
-## Anyone's theme: what it can do is said first, and Cancel is where A lands.
-func _link_rows() -> Array:
-	return [
-		{ "label": "Cancel", "detail": "Nothing is installed", "run": _menu.back },
-		{ "label": "I trust it: type the link", "danger": true,
-			"detail": "A theme runs its own code on this box, and nobody has checked this one",
-			"run": func() -> void:
-				var url = await _keyboard.ask("The theme's link (https://…/<id>.pck)", "https://")
-				if not url is String or url.strip_edges() in ["", "https://"]:
-					return
-				_menu.notify("Downloading…")
-				var done = await Core.task(Core.theme_install_link(url.strip_edges()))
-				_menu.back()
-				_installed("The theme", done, false) },
-	]
-
-
-## Says how an install went; a theme in use, or already loaded, changes at Forma's next start.
-func _installed(name: String, done, update: bool) -> void:
-	if done is Dictionary and done.has("error"):
-		_menu.notify("Could not install it: %s" % done.error)
-		return
-	_menu.notify("%s updated: the new version is used from Forma's next start" % name if update \
-		else "%s installed: choose it in Theme" % name)
-	if _menu.showing() == "Theme":
-		_menu.refresh(_theme_rows())
 
 
 func _one_theme_rows(theme: Dictionary) -> Array:
@@ -1337,7 +1286,7 @@ func _one_theme_rows(theme: Dictionary) -> Array:
 					Core.set_setting(ThemeStore.THEME_SETTING, null)
 					await _theme.warm_up([], [])
 					_reshow_theme()
-				var error := ThemeStore.remove(theme)
+				var error: String = await ThemeStore.remove(theme)
 				_menu.back()
 				_menu.refresh(_theme_rows())
 				_menu.notify("Could not remove it: %s" % error if error != "" else "%s removed" % theme.get("name", theme.id)) })
@@ -1641,7 +1590,29 @@ func _bench() -> void:
 		print("forma bench: scrape with no sources: %s; bad scope: %s" % [ScraperPage.summary(ran), again.get("error", "")])
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
-	var shop := await _catalogue_rows()
+	var shop := await _addons.catalogue_rows("")
+	var addon_rows := _addons.rows()
+	print("forma bench: add-ons %d rows, first %s · %s" % [addon_rows.size(), addon_rows[0].label, addon_rows[0].get("detail", "")])
+	if test_library:
+		# A theme add-on, made here: a pack holding a theme.json that runs Plain's script.
+		var addon_dir := OS.get_environment("FORMA_USERDATA").path_join("system/forma/addons/bench-theme")
+		DirAccess.make_dir_recursive_absolute(addon_dir)
+		var meta := OS.get_user_data_dir().path_join("bench-theme.json")
+		FileAccess.open(meta, FileAccess.WRITE).store_string(JSON.stringify({ "name": "Bench", "main": "res://themes/plain/plain.gd" }))
+		var packer := PCKPacker.new()
+		packer.pck_start(addon_dir.path_join("theme.pck"))
+		packer.add_file("res://themes/bench-theme/theme.json", meta)
+		packer.flush()
+		FileAccess.open(addon_dir.path_join("addon.json"), FileAccess.WRITE).store_string(JSON.stringify({
+			"id": "bench-theme", "name": "Bench theme", "version": "1.0.0", "category": "theme",
+			"theme": { "pack": "theme.pck", "contract": 1 } }))
+		var listed: Array = ThemeStore.themes().map(func(t: Dictionary) -> String: return "%s %s" % [t.id, t.get("version", "")])
+		var added := _addons.rows()
+		Core.addon_change("enable", { "id": "bench-theme", "on": false })
+		var off := ThemeStore.themes().size()
+		Core.addon_change("enable", { "id": "bench-theme", "on": true })
+		print("forma bench: theme add-on: themes %s; add-ons first %s · %s (%s); off leaves %d" % [", ".join(listed),
+			added[0].get("heading", ""), added[0].label, added[0].get("detail", ""), off])
 	print("forma bench: catalogue %d rows, first %s · %s" % [shop.size(), shop[0].label, shop[0].get("detail", "")])
 	if test_library:
 		# Each installed theme in turn, drawing where the user is, then Plain again.

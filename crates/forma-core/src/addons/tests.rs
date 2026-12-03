@@ -414,6 +414,8 @@ fn entry(package: &[u8], version: &str) -> CatalogueTheme {
         author: None,
         description: None,
         sdk: "^1".into(),
+        category: None,
+        contract: None,
         permissions: vec!["network".into()],
         previews: vec![],
         download: "https://example.com/example.zip".into(),
@@ -687,4 +689,152 @@ fn a_package_cannot_mark_itself_verified() {
 fn a_plain_addon_has_no_system() {
     let out = run("export function lookup() { try { forma.system.run('x'); } catch (e) { return e.message; } }", echo(""), json!({})).unwrap();
     assert_eq!(out, json!("this add-on has no system part"));
+}
+
+fn theme_manifest(id: &str, contract: u32) -> serde_json::Value {
+    json!({
+        "id": id, "name": "Neon", "version": "1.0.0", "category": "theme",
+        "theme": { "pack": "theme.pck", "contract": contract },
+    })
+}
+
+fn temp_paths() -> (tempfile::TempDir, Paths) {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths {
+        userdata: dir.path().to_path_buf(),
+        systems_cfg: dir.path().join("x"),
+    };
+    (dir, paths)
+}
+
+#[test]
+fn categories_come_from_the_manifest_or_what_it_provides() {
+    let root = tempfile::tempdir().unwrap();
+    let scraper = load(&write_addon(
+        root.path(),
+        "example",
+        manifest("example"),
+        SCRAPER,
+    ));
+    assert_eq!(scraper.category(), Some(Category::Scraper));
+    let mut tool = manifest("tool");
+    tool["provides"] = json!(["menu"]);
+    tool["menu"] = json!({ "label": "Tool" });
+    tool.as_object_mut().unwrap().remove("scraper");
+    let tool = load(&write_addon(root.path(), "tool", tool, SCRAPER));
+    assert_eq!(tool.category(), Some(Category::Tool), "{:?}", tool.problem);
+    // A category that says otherwise than what it provides is refused.
+    let mut wrong = manifest("wrong");
+    wrong["category"] = json!("music");
+    let wrong = load(&write_addon(root.path(), "wrong", wrong, SCRAPER));
+    assert!(wrong.problem.unwrap().contains("provides `music`"));
+}
+
+#[test]
+fn a_theme_is_a_pack_with_no_script() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("neon");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("addon.json"),
+        theme_manifest("neon", CONTRACT).to_string(),
+    )
+    .unwrap();
+    // No pack yet.
+    assert!(load(&dir).problem.unwrap().contains("theme.pck"));
+    std::fs::write(dir.join("theme.pck"), b"GDPC").unwrap();
+    let theme = load(&dir);
+    assert!(theme.usable(), "{:?}", theme.problem);
+    assert_eq!(theme.category(), Some(Category::Theme));
+    assert_eq!(theme.theme_pack(), Some(dir.join("theme.pck")));
+    assert!(Script::new(&theme, echo(""), Arc::new(NoShell)).is_none());
+    // Another contract, or a theme asking for permissions, cannot be used.
+    std::fs::write(
+        dir.join("addon.json"),
+        theme_manifest("neon", CONTRACT + 1).to_string(),
+    )
+    .unwrap();
+    assert!(load(&dir).problem.unwrap().contains("contract"));
+    let mut asks = theme_manifest("neon", CONTRACT);
+    asks["permissions"] = json!(["network"]);
+    std::fs::write(dir.join("addon.json"), asks.to_string()).unwrap();
+    assert!(load(&dir).theme_pack().is_none());
+}
+
+#[test]
+fn a_theme_installs_from_the_catalogue_and_from_a_link() {
+    let (_dir, paths) = temp_paths();
+    let package = zip(&[
+        (
+            "neon/addon.json",
+            &theme_manifest("neon", CONTRACT).to_string(),
+        ),
+        ("neon/theme.pck", "GDPC pack"),
+    ]);
+    let mut theme = entry(&package, "1.0.0");
+    theme.id = "neon".into();
+    theme.sdk = String::new();
+    theme.contract = Some(CONTRACT);
+    assert_eq!(theme.addon_category(), Category::Theme);
+    let installed = install(&Package(package.clone()), &NoShell, &paths, &theme, true).unwrap();
+    assert_eq!(
+        installed.theme_pack(),
+        Some(addons_dir(&paths).join("neon/theme.pck"))
+    );
+    theme.contract = Some(CONTRACT + 1);
+    let error = install(&Package(package.clone()), &NoShell, &paths, &theme, true).unwrap_err();
+    assert!(error.to_string().contains("contract"), "{error}");
+
+    std::fs::remove_dir_all(addons_dir(&paths).join("neon")).unwrap();
+    let linked = install_from_link(
+        &Package(package),
+        &NoShell,
+        &paths,
+        "https://x.example/neon.zip",
+    )
+    .unwrap();
+    assert_eq!(linked.id, "neon");
+    assert!(install_from_link(&Package(vec![]), &NoShell, &paths, "http://x/neon.zip").is_err());
+    // From a link, a system part never comes in.
+    let error = install_from_link(
+        &Package(system_package("radio-tool")),
+        &NoShell,
+        &paths,
+        "https://x.example/radio.zip",
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("system part"), "{error}");
+}
+
+#[test]
+fn old_theme_packs_become_theme_addons() {
+    let (_dir, paths) = temp_paths();
+    let old = crate::themes::godot::dir(&paths);
+    std::fs::create_dir_all(&old).unwrap();
+    std::fs::write(old.join("neon.pck"), b"GDPC").unwrap();
+    std::fs::write(old.join("city.zip"), b"PK\x03\x04").unwrap();
+    std::fs::write(old.join("notes.txt"), b"left").unwrap();
+    adopt_theme_packs(&paths);
+    let themes: Vec<_> = discover(&paths)
+        .into_iter()
+        .map(|a| (a.id.clone(), a.theme_pack()))
+        .collect();
+    assert_eq!(
+        themes,
+        [
+            (
+                "city".to_owned(),
+                Some(addons_dir(&paths).join("city/theme.zip"))
+            ),
+            (
+                "neon".to_owned(),
+                Some(addons_dir(&paths).join("neon/theme.pck"))
+            ),
+        ]
+    );
+    assert!(old.join("notes.txt").is_file());
+    assert!(!old.join("neon.pck").exists());
+    // Once: nothing left to move.
+    adopt_theme_packs(&paths);
+    assert_eq!(discover(&paths).len(), 2);
 }
