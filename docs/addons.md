@@ -1,7 +1,17 @@
 # Add-ons
 
-Add-ons extend Forma itself; they are not Batocera's store packages and not themes. An add-on
-provides one or more of:
+Add-ons extend Forma itself; they are not Batocera's store packages. Each has a **category**,
+what it is to the user, which groups it in Start → Add-ons and in the catalogue:
+
+- **`theme`**: a look for Forma's UI, a Godot pack (see [themes](#a-theme) below);
+- **`scraper`**: a source for the scraper;
+- **`music`**: web radios;
+- **`tool`**: anything else, such as pages in the menu or programs of its own.
+
+`category` in `addon.json` says which; left out, what the add-on `provides` decides (`scraper`,
+then `music`, else a tool). A scraper add-on must provide `scraper`, a music add-on `music`.
+
+Every add-on but a theme is a script, and provides one or more of:
 
 - **`scraper`**: a source beside the scraper's built-in ones, ordered, switched on and off and
   set up like them (see [the scraper](scraper.md));
@@ -150,12 +160,41 @@ with their SHA-256 checked, may have one. Installing one from any other catalogu
 copied in by hand is listed with the reason and never runs. Install says first that it gets full
 control of the machine.
 
+### A theme
+
+A theme for Forma's UI is an add-on of the `theme` category: no script, nothing it provides,
+no permissions, but a Godot pack in its folder and the theme contract it was made for (the
+FormaTheme class the UI draws with; this Forma's is 1):
+
+```json
+{
+  "id": "neon",
+  "name": "Neon",
+  "version": "1.0.0",
+  "author": "You",
+  "category": "theme",
+  "theme": { "pack": "theme.pck", "contract": 1 }
+}
+```
+
+The pack (`.pck`, or a `.zip` pack, exported by Godot) holds `res://themes/<id>/theme.json`,
+which names the theme's `main` script or scene, and the theme's files. The UI mounts it beside
+Forma's own files, never over them. Start → Theme lists the themes turned on and chooses one;
+Start → Add-ons, or Get themes in Start → Theme, installs more. A Godot pack is not sandboxed:
+installing one says it runs its own code with Forma's rights.
+
+Themes installed before themes were add-ons (`<forma>/themes/<id>.pck`) become theme add-ons
+when Forma starts, each in its own folder with an `addon.json`.
+
 ## Lifecycle
 
 - The catalogue (`RAMRaiders/forma-themes`) has an `addons` list beside `themes`, with the same
-  fields (`sdk` being the add-on's range) and the same checks on install: SHA-256, the package
-  holding that id and version, and the manifest valid. Installing asks for a second press after
-  saying what it may do.
+  fields, plus each add-on's `category` (`sdk` being the add-on's range; a theme gives its
+  `contract` instead), and the same checks on install: SHA-256, the package (a zip, its
+  `addon.json` at the root or in one folder) holding that id and version, and the manifest
+  valid. Installing says first what it may do.
+- From a link, any `https://` add-on package installs after a warning, checked by no one: one
+  with a system part is refused.
 - Turned off (Forma setting `addons.disabled`), an add-on is not loaded. Updates come from the
   catalogue; removing deletes its folder.
 - A theme can do the same through `forma.addons` with the `addons.manage` permission.

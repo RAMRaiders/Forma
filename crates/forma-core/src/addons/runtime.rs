@@ -212,7 +212,10 @@ impl Script {
         http: Arc<dyn Http>,
         shell: Arc<dyn crate::host::Shell>,
     ) -> Option<Self> {
-        let m = addon.manifest.as_ref().filter(|_| addon.usable())?;
+        let m = addon
+            .manifest
+            .as_ref()
+            .filter(|m| addon.usable() && m.runs_script())?;
         let code = std::fs::read_to_string(addon.dir.join(&m.entry)).ok()?;
         Some(Self {
             addon_id: m.id.clone(),
