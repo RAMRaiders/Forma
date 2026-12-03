@@ -769,7 +769,8 @@ impl FormaCore {
         true
     }
 
-    /// The systems with games, in the user's order: `{ name, fullname, maker, year, games }`.
+    /// The systems with games, in the user's order: `{ name, fullname, maker, year, hardware,
+    /// games }` (hardware: Batocera's word for what it is: console, portable, computer…).
     #[func]
     fn systems(&self) -> Array<VarDictionary> {
         let mut out = Array::new();
@@ -787,6 +788,7 @@ impl FormaCore {
             d.set("fullname", s.fullname.as_str());
             d.set("maker", s.manufacturer.as_deref().unwrap_or(""));
             d.set("year", s.release_year.unwrap_or(0));
+            d.set("hardware", s.hardware.as_deref().unwrap_or(""));
             d.set("games", s.game_count);
             out.push(&d);
         }

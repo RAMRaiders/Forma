@@ -18,7 +18,8 @@ extends Control
 ## How much the box can draw: `light` (Pi 4), `normal` (Pi 5) or `full` (a PC). Set by Forma
 ## before `warm_up`; a theme draws less at `light`.
 var quality := "normal"
-## The systems by name, `{ name, fullname, maker, year, games }`, for what a system's card says.
+## The systems by name, `{ name, fullname, maker, year, hardware, games }`, for what a
+## system's card says.
 var systems := {}
 
 var _art_cache := {}
@@ -89,6 +90,22 @@ static func item_name(item: Dictionary) -> String:
 	if item.has("label"):
 		return item.label if item.label != "" else "Unknown"
 	return item.get("name", "")
+
+
+## `9449` as `9,449`.
+static func number(n: int) -> String:
+	var digits := str(absi(n))
+	var out := ""
+	while digits.length() > 3:
+		out = "," + digits.right(3) + out
+		digits = digits.left(-3)
+	return ("-" if n < 0 else "") + digits + out
+
+
+## The systems with games of a kind (Batocera's hardware word: console, portable…).
+func systems_of_kind(kind: String) -> Array:
+	return systems.values().filter(func(s: Dictionary) -> bool:
+		return s.get("hardware", "") == kind and s.get("games", 0) > 0)
 
 
 ## The system a group is, when the level groups by system; empty otherwise.

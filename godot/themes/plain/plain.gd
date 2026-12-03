@@ -149,6 +149,34 @@ func _label(size: int, color: Color) -> Label:
 	return label
 
 
+## A kind's picture above its name, made once per kind.
+var _kinds := {}
+const KIND_HEIGHT := 64.0
+
+
+func _show_kind(label: Label, kind: String) -> void:
+	if not _kinds.has(kind):
+		var image := PlainKinds.image(kind, KIND_HEIGHT * 1.5)
+		image.generate_mipmaps()
+		_kinds[kind] = ImageTexture.create_from_image(image)
+	var picture := TextureRect.new()
+	picture.texture = _kinds[kind]
+	picture.position = Vector2(0, -14)
+	picture.size = Vector2(GROUP_SIZE.x, KIND_HEIGHT)
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_child(picture)
+	var word := _label(30, TEXT)
+	word.text = label.text
+	word.position = Vector2(0, KIND_HEIGHT - 6)
+	word.size = Vector2(GROUP_SIZE.x, 44)
+	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.add_child(word)
+	label.self_modulate.a = 0.0
+
+
 ## A logo fills more of its box than this: a badge, drawn on a filled plate.
 const BADGE_COVER := 0.6
 ## The box a logo fits in, within a group's: wide ones keep clear of their neighbours.
@@ -289,6 +317,8 @@ func show_groups(items: Array, group_by: String) -> void:
 		_groups.append(label)
 		if group_by == "system":
 			_show_logo(label, str(item.get("key", "")))
+		elif group_by == "hardware":
+			_show_kind(label, str(item.get("key", "")))
 	_group_info.text = ""
 
 
@@ -305,8 +335,13 @@ func select_group(index: int, animate: bool) -> void:
 		bits.append(system.maker)
 	if system.get("year", 0) > 0:
 		bits.append(str(system.year))
+	# A kind says how many systems it has.
+	if _group_by == "hardware":
+		var count := systems_of_kind(str(item.get("key", ""))).size()
+		if count > 0:
+			bits.append("1 system" if count == 1 else "%d systems" % count)
 	if item.has("gameCount"):
-		bits.append("%d games" % item.gameCount)
+		bits.append("1 game" if item.gameCount == 1 else "%s games" % number(item.gameCount))
 	elif item.get("description") is String:
 		bits.append(item.description)
 	_group_info.text = " · ".join(bits)
