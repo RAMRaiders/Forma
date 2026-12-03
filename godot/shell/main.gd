@@ -46,6 +46,8 @@ var _scrape_line: Label
 var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
+## What a game earned, shown after it.
+var _unlocks: Unlocks
 var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
@@ -206,6 +208,8 @@ func _build() -> void:
 	}
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
+	_unlocks = Unlocks.new()
+	add_child(_unlocks)
 	_pick = ScrapePick.new(_menu, _keyboard, _viewer, func(id: int) -> void:
 		_theme.forget_art(id)
 		_reload_games(id))
@@ -485,6 +489,12 @@ func _game_rows(game: Dictionary, same := []) -> Array:
 	if not shown.is_empty():
 		rows.insert(at, { "label": "Media", "detail": " · ".join(shown.map(func(k: Array) -> String: return k[1])),
 			"run": _show_media.bind(game.id, game.name, "") })
+	var progress = Core.ra_progress(game.id)
+	if progress is Dictionary and progress.get("achievements", 0) > 0:
+		rows.insert(at, { "label": "Achievements", "detail": "%d of %d earned" % [progress.earned, progress.achievements],
+			"run": func() -> void:
+				_menu.notify("Asking RetroAchievements…")
+				_menu.push("Achievements", await AchievementsPage.new(_menu, _keyboard).game_rows(game.id)) })
 	if media.has("manual"):
 		rows.insert(at, { "label": "Manual", "detail": "Read it: Left and Right turn pages, A and X zoom in and out",
 			"run": _read_manual.bind(game) })
@@ -1163,7 +1173,7 @@ func _on_game_started(_game_id: int, name: String) -> void:
 		RenderingServer.render_loop_enabled = false
 
 
-func _on_game_ended(_game_id: int, seconds: int, _exit_code: int, error: String) -> void:
+func _on_game_ended(game_id: int, seconds: int, _exit_code: int, error: String) -> void:
 	RenderingServer.render_loop_enabled = true
 	print("forma: game ended after %d s %s" % [seconds, error])
 	_loading.visible = false
@@ -1173,6 +1183,24 @@ func _on_game_ended(_game_id: int, seconds: int, _exit_code: int, error: String)
 	_select_game(game_index, false)
 	if error != "":
 		_theme.show_message("The game did not start: %s" % error)
+	elif seconds >= MIN_SESSION:
+		_report_unlocks(game_id, int(Time.get_unix_time_from_system()) - seconds)
+
+
+## Shorter than this, nothing could have been earned: RetroAchievements is not asked.
+const MIN_SESSION := 10
+
+
+## Asks RetroAchievements what the session earned, and shows it (the theme's way, or the card).
+func _report_unlocks(game_id: int, since: int) -> void:
+	var session = await Core.task(Core.ra("session", { "id": game_id, "since": since }))
+	# Another game started meanwhile: its own end will ask.
+	if screen == Screen.PLAYING or not session is Dictionary or session.get("unlocked", []).is_empty():
+		if session is Dictionary and session.has("error"):
+			print("forma: achievements after the game: %s" % session.error)
+		return
+	if not _theme.show_unlocks(session):
+		_unlocks.show_session(session)
 
 
 # --- Warming up ---------------------------------------------------------------------------
@@ -1591,6 +1619,16 @@ func _bench() -> void:
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _addons.catalogue_rows("")
+	var session := { "gameId": 1, "points": 15, "game": { "title": "Bench Game", "icon": null, "earned": 3,
+		"achievementCount": 10, "completion": 0.3 }, "unlocked": [] }
+	for i in 5:
+		session.unlocked.append({ "title": "Unlock %d" % i, "description": "Did a thing", "points": 3, "badge": null })
+	_unlocks.show_session(session)
+	await get_tree().process_frame
+	var profile := await AchievementsPage.new(_menu, _keyboard).profile_rows()
+	print("forma bench: unlocks card shown %s, %d×%d, %d rows; progress %s; profile: %s · %s" % [_unlocks.visible,
+		_unlocks.size.x, _unlocks.size.y, _unlocks.get_child(0).get_child_count() if _unlocks.get_child_count() > 0 else 0,
+		Core.ra_progress(games[game_index].id) if not games.is_empty() else null, profile[0].label, profile[0].get("detail", "")])
 	var addon_rows := _addons.rows()
 	print("forma bench: add-ons %d rows, first %s · %s" % [addon_rows.size(), addon_rows[0].label, addon_rows[0].get("detail", "")])
 	if test_library:

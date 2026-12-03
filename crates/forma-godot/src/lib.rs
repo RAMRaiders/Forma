@@ -2314,6 +2314,102 @@ impl FormaCore {
         })
     }
 
+    /// A game's achievements as last stored, without asking RetroAchievements: `{ achievements,
+    /// earned }`, or nil when the game is not matched or nobody is signed in.
+    #[func]
+    fn ra_progress(&mut self, game_id: i64) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let Ok(account) = forma_core::net::achievements::account(&core.library, &core.paths) else {
+            return Variant::nil();
+        };
+        match core.library.ra_progress(&account.username, game_id) {
+            Ok(Some(progress)) => to_variant(&serde_json::to_value(progress).unwrap_or_default()),
+            _ => Variant::nil(),
+        }
+    }
+
+    /// RetroAchievements, as a task. `action`: `game` with `{ id }` (Forma's game: its
+    /// achievements and the user's progress, as stored when anything is), `user` (the profile and
+    /// recently played), `session` with `{ id, since }` (what a play session that started at
+    /// `since`, Unix seconds, earned: asked 3 s after it ends and again 20 s later; `{}` when
+    /// nothing, offline or without the web API key), `picture` with `{ path }` (a badge or icon's
+    /// file, fetched once and kept). Pictures come as paths such as `Badge/1.png`. Answers that,
+    /// or `{ error }`.
+    #[func]
+    fn ra(&mut self, action: GString, args: VarDictionary) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        use forma_core::net::achievements;
+        let args = from_variant(&args.to_variant());
+        let number = |key: &str| {
+            args.get(key)
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(-1)
+        };
+        let game = core.library.game(number("id")).ok().flatten();
+        let account = achievements::account(&core.library, &core.paths);
+        let paths = core.paths.clone();
+        let action = action.to_string();
+        let path = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let since = number("since");
+        self.spawn_task(move |_| {
+            let http = forma_core::net::UreqHttp::default();
+            let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
+            if action == "picture" {
+                return answer(
+                    achievements::media_file(&http, &paths.cache_dir().join("ra-media"), &path)
+                        .map(|f| f.to_string_lossy().into_owned()),
+                );
+            }
+            let account = match account {
+                Ok(account) => account,
+                Err(e) => return serde_json::json!({ "error": e.to_string() }),
+            };
+            let ra_game = game.as_ref().and_then(|g| g.ra_game_id);
+            match action.as_str() {
+                "user" => answer(achievements::user(&http, &cache, &account, "").map(|f| f.data)),
+                "game" => match ra_game {
+                    None => {
+                        serde_json::json!({ "error": "RetroAchievements does not know this game" })
+                    }
+                    Some(ra) => answer(
+                        achievements::game_stored_first(&http, &cache, &account, ra, "")
+                            .map(|f| f.data),
+                    ),
+                },
+                "session" => {
+                    let (Some(ra), Some(game)) = (ra_game, &game) else {
+                        return serde_json::json!({});
+                    };
+                    let started = std::time::UNIX_EPOCH
+                        + std::time::Duration::from_secs(u64::try_from(since).unwrap_or(0));
+                    // An unlock sent as the emulator closed can take a moment.
+                    for wait in [3, 20] {
+                        std::thread::sleep(std::time::Duration::from_secs(wait));
+                        match achievements::session(
+                            &http, &cache, &account, game.id, ra, "", started,
+                        ) {
+                            Ok(Some(session)) if !session.unlocked.is_empty() => {
+                                return serde_json::to_value(session).unwrap_or_default();
+                            }
+                            Ok(_) => {}
+                            Err(e) => return serde_json::json!({ "error": e.to_string() }),
+                        }
+                    }
+                    serde_json::json!({})
+                }
+                other => {
+                    serde_json::json!({ "error": format!("no RetroAchievements action `{other}`") })
+                }
+            }
+        })
+    }
+
     /// Batocera's own updates, as a task. `check`: `{ current, latest, channel, available }`
     /// from Batocera's update server. `install`: runs `batocera-upgrade` (gigabytes; it takes
     /// effect after a restart), saying `message` or `message N%` on the way; `{}` when done.
