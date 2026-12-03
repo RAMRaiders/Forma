@@ -50,6 +50,7 @@ fn every_bundled_view_parses() {
         [
             "systems",
             "manufacturer-system",
+            "kind-system",
             "genre",
             "all",
             "favorites",
@@ -112,6 +113,21 @@ fn manufacturer_then_system_with_unknown_last() {
     assert_eq!(
         games(&browse(&lib, &view, &["", "homebrew"])),
         ["Alter Ego"]
+    );
+}
+
+#[test]
+fn kind_then_system_in_words_with_consoles_first() {
+    let lib = library();
+    let view = bundled("kind-system");
+    assert_eq!(
+        groups(&browse(&lib, &view, &[])),
+        [g("console", "Consoles", 8), g("", "Unknown", 1)]
+    );
+    let consoles = groups(&browse(&lib, &view, &["console"]));
+    assert_eq!(
+        consoles.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
+        ["nes", "snes", "megadrive", "psx"]
     );
 }
 

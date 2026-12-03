@@ -811,9 +811,10 @@ impl FormaCore {
         out
     }
 
-    /// The view Forma opens on: the user's choice, else the first that works.
+    /// The view Forma opens on: the user's choice, else the theme's (`theme_view`, "" for
+    /// none), else Forma's default.
     #[func]
-    fn default_view(&self) -> GString {
+    fn default_view(&self, theme_view: GString) -> GString {
         let Some(core) = &self.core else {
             return GString::new();
         };
@@ -822,7 +823,11 @@ impl FormaCore {
             .setting_text(forma_core::hierarchy::DEFAULT_VIEW_SETTING)
             .ok()
             .flatten();
-        let (view, _) = core.views.boot_view(setting.as_deref(), None);
+        let theme_view = theme_view.to_string();
+        let (view, _) = core.views.boot_view(
+            setting.as_deref(),
+            (!theme_view.is_empty()).then_some(theme_view.as_str()),
+        );
         GString::from(view.map_or("", |v| v.id.as_str()))
     }
 

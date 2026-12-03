@@ -18,6 +18,7 @@ const BUNDLED: &[(&str, &str)] = &[
         "manufacturer-system.json",
         include_str!("views/manufacturer-system.json"),
     ),
+    ("kind-system.json", include_str!("views/kind-system.json")),
     ("genre.json", include_str!("views/genre.json")),
     ("all.json", include_str!("views/all.json")),
     ("favorites.json", include_str!("views/favorites.json")),

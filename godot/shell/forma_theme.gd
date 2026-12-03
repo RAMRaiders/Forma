@@ -96,6 +96,12 @@ func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
 
 
+## The view this theme shows the library best in, used where the user chose none: a view's
+## id (`kind-system`, `systems`…), or "" for Forma's default.
+func suggested_view() -> String:
+	return ""
+
+
 ## Where Batocera keeps its systems' logos (its Carbon theme's, on every box), as SVG.
 const SYSTEM_LOGOS := "/usr/share/emulationstation/themes/es-theme-carbon/art/logos"
 

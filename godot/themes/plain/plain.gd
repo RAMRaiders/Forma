@@ -225,6 +225,11 @@ func _put_logo(label: Label, system: String) -> void:
 	label.self_modulate.a = 0.0
 
 
+## Kinds of system (consoles, handhelds…), then systems, then games.
+func suggested_view() -> String:
+	return "kind-system"
+
+
 ## Forma's status left of the clock, level with it.
 func status_corner() -> Vector2:
 	return Vector2(1680, 26)
