@@ -164,6 +164,8 @@ static func _item_key(item: Dictionary):
 
 
 func _process(delta: float) -> void:
+	if Engine.max_fps == 0 and Time.get_ticks_msec() > _awake_until and OS.get_environment("FORMA_BENCH") != "1":
+		Engine.max_fps = IDLE_FPS
 	_frame_times.append(delta * 1000.0)
 	if _frame_times.size() > 120 and OS.get_environment("FORMA_BENCH") != "1":
 		_frame_times.remove_at(0)
@@ -174,6 +176,21 @@ func _process(delta: float) -> void:
 		_hud.text = "%d fps · p99 %.1f ms · %d MB" % [
 			Engine.get_frames_per_second(), worst,
 			int(Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0)]
+
+
+## Frames a second while nobody presses anything: what moves by itself then (a theme's slow
+## background) moves under a pixel a frame, smooth at this; full speed for a moment after any
+## press, for the moves it starts. Half the frames is half of what the GPU spends.
+const IDLE_FPS := 30
+const AWAKE_FOR := 1.5
+var _awake_until := 0
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		return
+	_awake_until = Time.get_ticks_msec() + int(AWAKE_FOR * 1000)
+	Engine.max_fps = 0
 
 
 func _unhandled_input(event: InputEvent) -> void:
