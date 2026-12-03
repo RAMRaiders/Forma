@@ -82,6 +82,8 @@ struct Core {
     options: Option<Options>,
     /// batocera.conf's own keys (RetroAchievements, netplay…); `None` off Batocera.
     batocera: Option<BatoceraSettings>,
+    /// Wi-Fi and Ethernet through connman, shared by tasks; `None` off Batocera.
+    network: Option<Arc<forma_core::network::Network>>,
 }
 
 impl Core {
@@ -503,6 +505,12 @@ impl FormaCore {
                 &paths.batocera_conf(),
             )
         });
+        let network = forma_core::host::on_batocera().then(|| {
+            Arc::new(forma_core::network::Network::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths,
+            ))
+        });
         self.core = Some(Core {
             paths,
             library,
@@ -513,6 +521,7 @@ impl FormaCore {
             system,
             options,
             batocera,
+            network,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1236,6 +1245,52 @@ impl FormaCore {
                 "forget" => answer(bt.forget(&address)),
                 other => answer::<()>(Err(forma_core::Error::Invalid(format!(
                     "no Bluetooth action `{other}`"
+                )))),
+            }
+        })
+    }
+
+    /// Wi-Fi and Ethernet, as a task (see `bluetooth`). `action`: `status` (`{ ethernet: {
+    /// connected, ipv4, nameservers, config }, wifi: { enabled, connected, ipv4, saved } }`,
+    /// either nil when the box has none), `scan` (Wi-Fi networks in range: `[{ ssid, strength,
+    /// security, connected, saved }]`, a few seconds), `join` with `{ ssid, passphrase }`
+    /// (answers `connected`, or `saved` while a cable is in use; up to 30 s), `wifi` with
+    /// `{ enabled }`, and `ethernet` with `{ config }` (`{ method: dhcp }` or `{ method: manual,
+    /// address, netmask, gateway, nameservers }`). Off Batocera every answer is an `{ error }`.
+    #[func]
+    fn network(&mut self, action: GString, args: VarDictionary) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let network = core.network.clone();
+        let action = action.to_string();
+        let args = from_variant(&args.to_variant());
+        self.spawn_task(move |_| {
+            let Some(network) = network else {
+                return answer::<()>(Err(forma_core::Error::Invalid(
+                    "Network settings are only available on Batocera".into(),
+                )));
+            };
+            let text = |key: &str| args.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+            match action.as_str() {
+                "status" => answer(network.status()),
+                "scan" => answer(network.wifi_scan()),
+                "join" => answer(network.wifi_join(
+                    &text("ssid").unwrap_or_default(),
+                    text("passphrase").as_deref(),
+                )),
+                "wifi" => answer(
+                    network.wifi_set_enabled(
+                        args.get("enabled")
+                            .and_then(serde_json::Value::as_bool)
+                            .unwrap_or(true),
+                    ),
+                ),
+                "ethernet" => answer(
+                    serde_json::from_value(args.get("config").cloned().unwrap_or_default())
+                        .map_err(|e| forma_core::Error::Invalid(format!("ethernet: {e}")))
+                        .and_then(|config| network.ethernet_configure(&config)),
+                ),
+                other => answer::<()>(Err(forma_core::Error::Invalid(format!(
+                    "no network action `{other}`"
                 )))),
             }
         })

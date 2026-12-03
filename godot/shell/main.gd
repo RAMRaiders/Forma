@@ -350,6 +350,8 @@ func _start_rows() -> Array:
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
 		{ "label": "Controllers", "detail": "Pads in use, Bluetooth, pairing a new one",
 			"run": func() -> void: _menu.push("Controllers", await ControllersPage.new(_menu).rows()) },
+		{ "label": "Network", "detail": "Wi-Fi and Ethernet",
+			"run": func() -> void: _menu.push("Network", await NetworkPage.new(_menu, _keyboard).rows()) },
 		{ "label": "About this box", "detail": "Batocera's version, the model, storage",
 			"run": func() -> void: _menu.push("About this box", _info_rows()) },
 		{ "label": "BIOS files", "detail": _bios_summary(),
@@ -1082,6 +1084,13 @@ func _bench() -> void:
 	print("forma bench: controllers %d rows, %d pads; bluetooth %s" % [_menu._pages[-1].rows.size(),
 		Core.controllers().size(), bt.error if bt is Dictionary and bt.has("error") \
 			else "%s, %d paired" % ["on" if bt.enabled else "off", bt.devices.size()]])
+	_menu.close()
+	await _settle()
+	_menu.open("Network", await NetworkPage.new(_menu, _keyboard).rows())
+	await _settle()
+	_shot(shots, "network")
+	print("forma bench: network %d rows, first %s · %s" % [_menu._pages[-1].rows.size(),
+		_menu._pages[-1].rows[0].label, _menu._pages[-1].rows[0].get("detail", "")])
 	if test_library:
 		Core.set_setting("bench.check", { "a": 1 })
 		var back = Core.setting("bench.check")
