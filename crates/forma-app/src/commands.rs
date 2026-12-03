@@ -611,7 +611,7 @@ pub fn settings_set<R: Runtime>(
     let scope = scope.unwrap_or(Scope::Theme);
     let stored = permissions::setting_key(&theme(&state)?, scope, &key, caller.shell)?;
     // Forma's settings are the admin's, but for the user's own RetroAchievements account.
-    if scope == Scope::System && !crate::users::OWN_SETTINGS.contains(&stored.as_str()) {
+    if scope == Scope::System && !forma_core::users::OWN_SETTINGS.contains(&stored.as_str()) {
         crate::users::require_admin(&state)?;
     }
     let json = value.as_ref().map(Value::to_string);

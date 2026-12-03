@@ -2,11 +2,9 @@
 //!
 //! Entering as a user swaps what is theirs alone outside the library: their RetroAchievements
 //! and netplay accounts in `batocera.conf` (and Forma's RetroAchievements settings), and their
-//! saves folder over `saves/` (forma_core::saves::UserSaves).
+//! saves folder over `saves/` (forma_core::users::switch).
 
-use forma_core::batocera::ACCOUNT_KEYS;
 use forma_core::library::{ADMIN, User};
-use forma_core::net::achievements;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 
@@ -23,16 +21,6 @@ pub const EVENT_USERS_CHANGED: &str = "users:changed";
 /// and RetroAchievements (Batocera's settings Forma reaches are only those). Finding netplay
 /// games asks for no permission.
 const USER_PERMISSIONS: [&str; 2] = [permissions::SYSTEM_POWER, permissions::SETTINGS_BATOCERA];
-
-/// Forma's own settings that are each user's: their RetroAchievements account, for the
-/// profile and the games' achievements Forma shows.
-pub(crate) const OWN_SETTINGS: [&str; 2] = [
-    achievements::USERNAME_SETTING,
-    achievements::API_KEY_SETTING,
-];
-
-/// How a user's copy of an account or setting is kept among their settings.
-const OWN_PREFIX: &str = "own.";
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -96,61 +84,17 @@ fn enter(state: &AppState, id: i64, pin: Option<&str>) -> ApiResult<User> {
         return Err(ApiError::new(ErrorCode::PermissionDenied, "wrong PIN"));
     }
     if from.id != id {
-        // Batocera's accounts: elsewhere there are none to swap.
-        if state.on_batocera {
-            keep_accounts(state, from.id)?;
-            put_accounts(state, id)?;
-        }
-        if let Some(saves) = &state.saves
-            && let Err(e) = saves.switch(id)
-        {
-            // Theirs could not be put in place: the one in stays, with their own accounts.
-            if state.on_batocera {
-                let _ = put_accounts(state, from.id);
-            }
-            return Err(e.into());
-        }
-        state.library().enter(id)?;
+        // Batocera's accounts and saves: elsewhere there are none to swap.
+        forma_core::users::switch(
+            &mut state.library(),
+            state.on_batocera.then_some(&state.batocera),
+            state.saves.as_ref(),
+            from.id,
+            id,
+        )?;
         crate::ra_match::account_changed();
     }
     Ok(state.library().current_user()?)
-}
-
-/// The accounts of the user leaving, kept as theirs.
-fn keep_accounts(state: &AppState, user: i64) -> ApiResult<()> {
-    let accounts = state.batocera.accounts();
-    let mut library = state.library();
-    for (key, value) in accounts {
-        library.set_user_setting(
-            user,
-            &format!("{OWN_PREFIX}{key}"),
-            Some(value.as_str()).filter(|v| !v.is_empty()),
-        )?;
-    }
-    for key in OWN_SETTINGS {
-        let value = library.setting(key)?;
-        library.set_user_setting(user, &format!("{OWN_PREFIX}{key}"), value.as_deref())?;
-    }
-    Ok(())
-}
-
-/// The accounts of the user entering, in place (none for a user who has not set them).
-fn put_accounts(state: &AppState, user: i64) -> ApiResult<()> {
-    let mut library = state.library();
-    let mut accounts = Vec::new();
-    for key in ACCOUNT_KEYS {
-        if let Some(value) = library.user_setting(user, &format!("{OWN_PREFIX}{key}"))? {
-            accounts.push((key, value));
-        }
-    }
-    for key in OWN_SETTINGS {
-        let value = library.user_setting(user, &format!("{OWN_PREFIX}{key}"))?;
-        library.set_setting(key, value.as_deref())?;
-    }
-    drop(library);
-    let pairs: Vec<(&str, &str)> = accounts.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    state.batocera.set_accounts(&pairs)?;
-    Ok(())
 }
 
 /// At start: the saves folder of the user who was in last, in place (a restart left it so,
