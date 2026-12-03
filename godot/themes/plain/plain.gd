@@ -38,6 +38,10 @@ var _clock: Label
 
 var _bar: Control
 var _groups: Array[Label] = []
+## Systems' logos made white, by system: made once, off the main thread.
+var _logos := {}
+var _logo_plain: ShaderMaterial
+var _logo_badge: ShaderMaterial
 var _items: Array = []
 var _group_by := ""
 var _group_index := 0
@@ -144,6 +148,79 @@ func _label(size: int, color: Color) -> Label:
 	return label
 
 
+## A logo fills more of its box than this: a badge, drawn on a filled plate.
+const BADGE_COVER := 0.6
+
+
+## A system's logo in place of its name, once made; the name stays where it has none.
+func _show_logo(label: Label, system: String) -> void:
+	if _logos.has(system):
+		_put_logo(label, system)
+		return
+	var file := system_logo_file(system)
+	if file == "":
+		return
+	_logos[system] = null
+	# Among the theme's decodes: waited for before it goes.
+	_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, file)))
+	_put_logo(label, system)
+
+
+## On a worker: the SVG drawn to fit a group's box, and whether it is a badge.
+func _make_logo(system: String, file: String) -> void:
+	var svg := FileAccess.get_file_as_string(file)
+	var small := Image.new()
+	if svg == "" or small.load_svg_from_string(svg, 0.1) != OK or small.is_empty():
+		return
+	small.convert(Image.FORMAT_RGBA8)
+	var opaque := 0
+	for y in small.get_height():
+		for x in small.get_width():
+			if small.get_pixel(x, y).a > 0.5:
+				opaque += 1
+	var badge := float(opaque) / (small.get_width() * small.get_height()) > BADGE_COVER
+	var native := Vector2(small.get_size()) * 10.0
+	var fit := minf(GROUP_SIZE.x / native.x, GROUP_SIZE.y / native.y)
+	var image := Image.new()
+	if image.load_svg_from_string(svg, fit) != OK:
+		return
+	image.generate_mipmaps()
+	_logo_made.call_deferred(system, image, badge)
+
+
+func _logo_made(system: String, image: Image, badge: bool) -> void:
+	if not is_inside_tree():
+		return
+	_logos[system] = { "texture": ImageTexture.create_from_image(image), "badge": badge }
+	for i in _groups.size():
+		if i < _items.size() and str(_items[i].get("key", "")) == system and _group_by == "system":
+			_put_logo(_groups[i], system)
+
+
+func _put_logo(label: Label, system: String) -> void:
+	var made = _logos.get(system)
+	if not made is Dictionary:
+		return
+	if _logo_plain == null:
+		var shader: Shader = load("res://themes/plain/logo.gdshader")
+		_logo_plain = ShaderMaterial.new()
+		_logo_plain.shader = shader
+		_logo_badge = ShaderMaterial.new()
+		_logo_badge.shader = shader
+		_logo_badge.set_shader_parameter("badge", true)
+	var logo := TextureRect.new()
+	logo.texture = made.texture
+	logo.material = _logo_badge if made.badge else _logo_plain
+	logo.size = GROUP_SIZE
+	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	label.add_child(logo)
+	# The name is still the label's (for a theme reading it), only not drawn.
+	label.self_modulate.a = 0.0
+
+
 ## Forma's status left of the clock, level with it.
 func status_corner() -> Vector2:
 	return Vector2(1660, 56)
@@ -201,6 +278,8 @@ func show_groups(items: Array, group_by: String) -> void:
 		label.visible = false
 		_bar.add_child(label)
 		_groups.append(label)
+		if group_by == "system":
+			_show_logo(label, str(item.get("key", "")))
 	_group_info.text = ""
 
 
