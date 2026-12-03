@@ -65,6 +65,8 @@ func _ready() -> void:
 	_show_loading()
 	Core.game_started.connect(_on_game_started)
 	Core.game_ended.connect(_on_game_ended)
+	Core.library_changed.connect(_on_library_changed)
+	Core.views_changed.connect(func() -> void: _on_library_changed(PackedStringArray(["views"])))
 	# One frame for the loading screen to be drawn, then the core starts.
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -78,6 +80,17 @@ func _ready() -> void:
 	if not _use_theme(ThemeStore.chosen()):
 		_use_theme(ThemeStore.themes()[0])
 	await _warm_up()
+	# The sync's first pass over the disk (what changed since the last start), waited for a
+	# moment: new games are there from the first screen; a longer one ends behind it.
+	if Core.passes() == 0:
+		_loading.text = "Looking for new games…"
+		while Core.passes() == 0 and Time.get_ticks_msec() - started < FIRST_PASS_MS:
+			await get_tree().process_frame
+		_loading.text = "Forma"
+	print("forma: first pass %s at %d ms" % ["done" if Core.passes() > 0 else "still going", Time.get_ticks_msec() - started])
+	systems.clear()
+	for s: Dictionary in Core.systems():
+		systems[s.name] = s
 	_open_view(view)
 	# More than the admin: who plays is asked first (B keeps the one in last).
 	if UsersPage.others() and OS.get_environment("FORMA_BENCH") != "1":
@@ -90,6 +103,61 @@ func _ready() -> void:
 	_watch_music()
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
+
+
+## How long the loading screen waits for the sync's first pass, from the core's start.
+const FIRST_PASS_MS := 3000
+## The library changed while a game was on: drawn again when it ends.
+var _stale := false
+
+
+## The sync found changes: the systems, and the levels shown, read again; drawn again only where
+## what is shown changed, the same group or game selected.
+func _on_library_changed(changed: PackedStringArray) -> void:
+	if changed.is_empty() or screen == Screen.LOADING:
+		return
+	if screen == Screen.PLAYING:
+		_stale = true
+		return
+	_stale = false
+	systems.clear()
+	for s: Dictionary in Core.systems():
+		systems[s.name] = s
+	if levels.is_empty():
+		_open_view(view)
+		return
+	var shown_changed := false
+	var kept := []
+	for level: Dictionary in levels:
+		var page = Core.browse_filtered(view, level.path, 0, PAGE, level.get("filter", {}))
+		if not page is Dictionary or page.listing.get("items", []).is_empty():
+			# Its games are gone: the levels from here up are closed.
+			shown_changed = true
+			break
+		var items: Array = page.listing.items
+		var old: Array = level.listing.get("items", [])
+		if JSON.stringify(items) != JSON.stringify(old):
+			var at: int = clampi(level.index, 0, maxi(0, old.size() - 1))
+			var was = _item_key(old[at]) if at < old.size() else null
+			level.listing = page.listing
+			level.index = 0
+			for i in items.size():
+				if _item_key(items[i]) == was:
+					level.index = i
+			level.index = mini(level.index, items.size() - 1)
+			shown_changed = true
+		kept.append(level)
+	if kept.is_empty():
+		_open_view(view)
+		return
+	levels.assign(kept)
+	if shown_changed:
+		print("forma: library changed (%s), drawn again" % ", ".join(changed))
+		_show_level()
+
+
+static func _item_key(item: Dictionary):
+	return item.get("key", item.get("id"))
 
 
 func _process(delta: float) -> void:
@@ -1188,6 +1256,8 @@ func _on_game_ended(game_id: int, seconds: int, _exit_code: int, error: String) 
 	screen = Screen.GAMES
 	_theme.show_screen("games")
 	_select_game(game_index, false)
+	if _stale:
+		_on_library_changed(PackedStringArray(["while playing"]))
 	if error != "":
 		_theme.show_message("The game did not start: %s" % error)
 	elif seconds >= MIN_SESSION:
@@ -1820,6 +1890,14 @@ func _bench() -> void:
 		var hosting: bool = Core.launch_with(games[game_index].id, { "netplay": { "mode": "host", "password": "pw" } })
 		ended = await Core.game_ended
 		print("forma bench: netplay host started %s, error '%s'" % [hosting, ended[3]])
+	# A game put in a folder: the watcher finds it, and the list shown has it.
+	var rom := OS.get_environment("FORMA_USERDATA").path_join("roms/nes/Bench Newcomer.nes")
+	var items_before: int = levels[-1].listing.items.size()
+	FileAccess.open(rom, FileAccess.WRITE).store_string("NES\u001a bench")
+	var changed = await Core.library_changed
+	await get_tree().process_frame
+	print("forma bench: rescan saw %s, %d → %d items, passes %d" % [changed[0], items_before, levels[-1].listing.items.size(), Core.passes()])
+	DirAccess.remove_absolute(rom)
 	get_tree().quit()
 
 
