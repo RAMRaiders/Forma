@@ -130,6 +130,12 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 
 
 ## A game's art changed (turned, removed): what is kept of it goes, so it is read again.
+## After a game, what it earned on RetroAchievements (`{ game, unlocked, points }`): a theme
+## that draws it itself answers true; otherwise Forma shows its own card.
+func show_unlocks(_session: Dictionary) -> bool:
+	return false
+
+
 func forget_art(game_id: int) -> void:
 	for key: String in _art_cache.keys():
 		if key.begins_with("%d/" % game_id):

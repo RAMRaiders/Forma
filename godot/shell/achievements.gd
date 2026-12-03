@@ -49,6 +49,11 @@ func rows() -> Array:
 		out.append({ "label": "Unlock sound", "detail": sound.value if sound.value is String else "none",
 			"run": func() -> void: _menu.push("Unlock sound", _sound_rows(sound)) })
 	var key = Core.setting(API_KEY)
+	if signed_in:
+		out.insert(1, { "label": "Your profile", "detail": "Points, rank and what you played lately",
+			"run": func() -> void:
+				_menu.notify("Asking RetroAchievements…")
+				_menu.push("Your profile", await profile_rows()) })
 	out.append({ "heading": "Forma", "label": "Web API key",
 		"detail": "Set (for your profile and unlock dates)" if key is String and key != "" \
 			else "Optional. retroachievements.org → Settings → Keys; adds your profile and unlock dates",
@@ -119,3 +124,38 @@ func _ask_api_key() -> void:
 	Core.set_setting(API_KEY, key if key != "" else null)
 	_menu.refresh(rows())
 	_menu.notify("Web API key saved" if key != "" else "Web API key removed")
+
+
+## The user's profile: points, rank, and the games played lately.
+func profile_rows() -> Array:
+	var user = await Core.task(Core.ra("user", {}))
+	if not user is Dictionary or user.has("error"):
+		return [{ "label": "RetroAchievements does not answer", "detail": user.error if user is Dictionary else "No answer" }]
+	var out := [{ "label": user.username, "detail": "%d points%s%s" % [user.points,
+		" · rank %d" % user.rank if user.get("rank") is float or user.get("rank") is int else "",
+		" · since %s" % String(user.memberSince).left(10) if user.get("memberSince") is String else ""] }]
+	if user.get("richPresence") is String:
+		out.append({ "label": "Last seen", "detail": user.richPresence })
+	for i in user.recentlyPlayed.size():
+		var g: Dictionary = user.recentlyPlayed[i]
+		out.append({ "heading": "Played lately" if i == 0 else "", "label": g.title,
+			"detail": " · ".join([g.console, String(g.lastPlayed).left(10) if g.get("lastPlayed") is String else ""].filter(func(b: String) -> bool: return b != "")) })
+	return out
+
+
+## One game's achievements and how far the user is: earned ones first, each with its points.
+func game_rows(game_id: int) -> Array:
+	var got = await Core.task(Core.ra("game", { "id": game_id }))
+	if not got is Dictionary or got.has("error"):
+		return [{ "label": "RetroAchievements does not answer", "detail": got.error if got is Dictionary else "No answer" }]
+	var out := [{ "label": "%d of %d earned · %d%%" % [got.earned, got.achievementCount, roundi(got.completion * 100)],
+		"detail": "%d in hardcore · %s" % [got.earnedHardcore, got.console] }]
+	var earned: Array = got.achievements.filter(func(a: Dictionary) -> bool: return a.get("earnedAt") is String or a.get("earnedHardcoreAt") is String)
+	var left: Array = got.achievements.filter(func(a: Dictionary) -> bool: return not a in earned)
+	for group: Array in [["Earned", earned], ["Still to earn", left]]:
+		for i in group[1].size():
+			var a: Dictionary = group[1][i]
+			var when = a.get("earnedHardcoreAt") if a.get("earnedHardcoreAt") is String else a.get("earnedAt")
+			out.append({ "heading": group[0] if i == 0 else "", "label": "%s · %d" % [a.title, a.points],
+				"detail": a.description + (" · %s" % String(when).left(10) if when is String else "") })
+	return out
