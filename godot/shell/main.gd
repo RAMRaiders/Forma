@@ -77,9 +77,9 @@ func _ready() -> void:
 		return
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
-	view = Core.default_view()
 	if not _use_theme(ThemeStore.chosen()):
 		_use_theme(ThemeStore.themes()[0])
+	view = Core.default_view(_theme.suggested_view())
 	await _warm_up()
 	# The sync's first pass over the disk (what changed since the last start), waited for a
 	# moment: new games are there from the first screen; a longer one ends behind it.
@@ -517,7 +517,7 @@ func _view_rows() -> Array:
 			_open_view(v.id)
 		rows.append({ "label": ("● " if v.id == view else "") + v.name, "detail": v.description,
 			"run": chosen })
-	var home: String = Core.default_view()
+	var home: String = Core.default_view(_theme.suggested_view())
 	var home_name := home
 	for v: Dictionary in Core.views():
 		if v.id == home:
@@ -531,7 +531,7 @@ func _view_rows() -> Array:
 
 ## The view Forma opens on (`views.default`), the library's for every user.
 func _home_rows() -> Array:
-	var home: String = Core.default_view()
+	var home: String = Core.default_view(_theme.suggested_view())
 	var rows := []
 	for v: Dictionary in Core.views():
 		var pick := func() -> void:
@@ -1572,6 +1572,11 @@ func _select_game(index: int, animate := true) -> void:
 func _bench() -> void:
 	var shots := OS.get_environment("FORMA_SHOTS")
 	await _settle()
+	# The start's view is the theme's (Plain: kinds, then systems); the walk below is the
+	# Systems view's.
+	print("forma bench: opened on %s, %d groups" % [view, levels[-1].listing.items.size()])
+	_open_view("systems")
+	await _settle()
 	_shot(shots, "systems")
 	if shots != "":
 		# Start's menu, then its Views page: nothing there acts until a view is chosen.
@@ -1914,7 +1919,7 @@ func _bench() -> void:
 		var listed := games.size()
 		Core.delete_collection(made)
 		print("forma bench: collection %s: %d game (%s), in it %s" % [made, listed, game_name, games[0].name if listed > 0 else "-"])
-		_open_view(Core.default_view())
+		_open_view("systems")
 		await _settle()
 		_press("ui_accept")
 		await _settle()

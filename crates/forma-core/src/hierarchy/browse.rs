@@ -174,6 +174,11 @@ impl Library {
         let expr = key_expr(key);
         let natural = match key {
             GroupKey::System => "MIN(s.sort_order)",
+            // Consoles first, then handhelds, computers, arcade, ports; anything else after.
+            GroupKey::Hardware => {
+                "CASE k WHEN 'console' THEN 0 WHEN 'portable' THEN 1 WHEN 'computer' THEN 2 \
+                 WHEN 'arcade' THEN 3 WHEN 'port' THEN 4 ELSE 5 END, k COLLATE NOCASE"
+            }
             k if is_numeric(k) => "k",
             _ => "k COLLATE NOCASE",
         };
@@ -473,6 +478,14 @@ fn label(key: GroupKey, value: &str) -> String {
         (GroupKey::Decade, v) => format!("{v}s"),
         (GroupKey::Players, "1") => "1 player".to_owned(),
         (GroupKey::Players, v) => format!("{v} players"),
+        // Batocera's words for what a system is, as a kind of thing to browse.
+        (GroupKey::Hardware, "console") => "Consoles".to_owned(),
+        (GroupKey::Hardware, "portable") => "Handhelds".to_owned(),
+        (GroupKey::Hardware, "computer") => "Computers".to_owned(),
+        (GroupKey::Hardware, "arcade") => "Arcade".to_owned(),
+        (GroupKey::Hardware, "port") => "Ports".to_owned(),
+        (GroupKey::Hardware, "library") => "Apps".to_owned(),
+        (GroupKey::Hardware, "system") => "Tools".to_owned(),
         (_, v) => v.to_owned(),
     }
 }

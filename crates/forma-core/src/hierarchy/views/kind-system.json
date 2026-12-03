@@ -1,0 +1,12 @@
+{
+  "id": "kind-system",
+  "name": "By kind",
+  "description": "Consoles, handhelds, computers… then their systems, then games.",
+  "root": {
+    "groupBy": "hardware",
+    "children": {
+      "groupBy": "system",
+      "children": { "games": { "sort": "name" } }
+    }
+  }
+}

@@ -1,5 +1,5 @@
 # Forma's status, over every theme, in the menus' colours: who is playing, one icon per
-# pad connected (one shape for every kind, numbered by player), then the connection. Grows leftwards
+# pad connected (one shape for every kind, numbered by player when there are several), then the connection. Grows leftwards
 # from the theme's `status_corner`; a theme may draw its own (FormaTheme.show_status). Asked
 # once a second, drawn only when it changed.
 class_name StatusCorner
@@ -8,8 +8,6 @@ extends HBoxContainer
 const ICON_HEIGHT := 24
 const TEXT := Color(0.93, 0.95, 1.0)
 const BG := "#0b0d14"
-## The player's number, in the menus' accent.
-const ACCENT := Color("5fd3ff")
 const ONLINE := "#eef2ff"
 const OFFLINE := "#8a93a8"
 
@@ -80,22 +78,18 @@ func refresh() -> void:
 		who.add_child(name)
 		add_child(who)
 	for c: Dictionary in status.controllers:
-		# The pad, and its player's number beside it on a small round of the accent.
+		# The pad; with more than one, its player's number beside it, small and quiet.
 		var pad := HBoxContainer.new()
-		pad.add_theme_constant_override("separation", 4)
+		pad.add_theme_constant_override("separation", 3)
 		pad.tooltip_text = "Player %d: %s" % [c.player, c.name]
 		pad.add_child(_icon("pad", _svg(PAD), TEXT.to_html(false), ICON_HEIGHT))
+		if status.controllers.size() < 2:
+			add_child(pad)
+			continue
 		var number := Label.new()
 		number.text = str(c.player)
-		number.add_theme_font_size_override("font_size", 14)
-		number.add_theme_color_override("font_color", Color(BG))
-		var badge := StyleBoxFlat.new()
-		badge.bg_color = ACCENT
-		badge.set_corner_radius_all(8)
-		badge.content_margin_left = 5
-		badge.content_margin_right = 5
-		number.add_theme_stylebox_override("normal", badge)
-		number.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		number.add_theme_font_size_override("font_size", 16)
+		number.add_theme_color_override("font_color", Color(TEXT, 0.6))
 		number.size_flags_vertical = Control.SIZE_SHRINK_END
 		pad.add_child(number)
 		add_child(pad)
