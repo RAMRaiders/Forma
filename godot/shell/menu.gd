@@ -224,7 +224,8 @@ func _draw_page() -> void:
 		label.size = Vector2(WIDTH - 96, 40)
 		_list.add_child(label)
 		var detail := _label(22, DIM)
-		detail.text = row.get("detail", "")
+		# One line, whatever it holds (a description has its own line breaks).
+		detail.text = " ".join(String(row.get("detail", "")).split("\n", false))
 		detail.position = Vector2(48, y + 46)
 		detail.size = Vector2(WIDTH - 96, 30)
 		_list.add_child(detail)
