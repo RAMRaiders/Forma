@@ -1494,7 +1494,8 @@ func _go(path: PackedStringArray) -> bool:
 		return false
 	print("forma: %s/%s: %d %s in %.1f ms" % [view, "/".join(path), listing.items.size(),
 		listing.kind, (Time.get_ticks_usec() - started) / 1000.0])
-	levels.append({ "path": path, "listing": listing, "index": 0 })
+	var trail: Array = page.get("trail", []).map(func(c: Dictionary) -> String: return c.label)
+	levels.append({ "path": path, "listing": listing, "index": 0, "trail": trail })
 	_show_level()
 	return true
 
@@ -1502,6 +1503,7 @@ func _go(path: PackedStringArray) -> bool:
 func _show_level() -> void:
 	var level: Dictionary = levels[-1]
 	_loading.visible = false
+	_theme.show_trail(level.get("trail", []))
 	if level.listing.kind == "games":
 		screen = Screen.GAMES
 		games = level.listing.items
