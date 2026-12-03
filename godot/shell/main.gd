@@ -27,6 +27,9 @@ var _loading: Label
 var _theme: FormaTheme
 var _theme_id := ""
 var _hud: Label
+## Each new song, shown for a moment (Start → Audio sets how long).
+var _song: Label
+var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
 var _keyboard: Keyboard
@@ -62,6 +65,9 @@ func _ready() -> void:
 		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
 	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
 	_tell_ready()
+	if OS.get_environment("FORMA_BENCH") != "1":
+		Core.music("menu", {})
+	_watch_music()
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
 
@@ -145,8 +151,20 @@ func _build() -> void:
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
 	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
-		func(key: String, value) -> String: return Core.set_system_setting(key, value),
+		func(key: String, value) -> String:
+			var error: String = Core.set_system_setting(key, value)
+			# Batocera's menu music: Forma plays it, so it starts or stops now.
+			if error == "" and key == "audio.bgmusic":
+				Core.music("menu", { "on": str(value) == "1" })
+			return error,
 		"Batocera's default")
+
+	_song = _label(26, TEXT)
+	_song.position = Vector2(48, 1000)
+	_song.size = Vector2(900, 40)
+	_song.modulate.a = 0.0
+	add_child(_song)
+	move_child(_song, _menu.get_index())
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -250,7 +268,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Emulator options", "Theme", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -302,6 +320,8 @@ func _all_start_rows() -> Array:
 		{ "heading": "Settings", "label": "Emulator options",
 			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
 			"run": _open_options.bind("", -1, "Emulator options") },
+		{ "label": "Audio", "detail": "The menu music: what plays, volume, web radios",
+			"run": func() -> void: _menu.push("Audio", await MusicPage.new(_menu, _keyboard).rows()) },
 		{ "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
 			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
 		{ "heading": "System", "label": "System settings",
@@ -656,6 +676,31 @@ func _game_details(id: int) -> void:
 	if g.get("description") is String and g.description != "":
 		text += "\n\n" + g.description
 	_menu.push_text("Details", text)
+
+
+## Every second, what the music plays; a new song is shown for the seconds Start → Audio says.
+## Nothing while a game runs (the music is paused for it).
+func _watch_music() -> void:
+	while is_inside_tree():
+		await get_tree().create_timer(1.0).timeout
+		if screen == Screen.PLAYING:
+			continue
+		var status = await Core.task(Core.music("status", {}))
+		if not status is Dictionary or status.get("state") != "playing" or not status.get("title") is String:
+			continue
+		var song := "%s|%s|%s" % [status.title, status.get("artist"), status.get("track")]
+		if song == _last_song:
+			continue
+		_last_song = song
+		var shown = Core.setting("music.songSeconds")
+		var seconds: float = float(shown) if shown is float or shown is int else 8.0
+		if seconds <= 0:
+			continue
+		_song.text = "♪ " + MusicPage.now_playing(status)
+		var tween := _song.create_tween()
+		tween.tween_property(_song, "modulate:a", 1.0, 0.3)
+		tween.tween_interval(seconds)
+		tween.tween_property(_song, "modulate:a", 0.0, 0.6)
 
 
 ## Batocera's launcher (forma-standalone) waits for FORMA_READY_FILE, then for `<file>.up` to
@@ -1125,6 +1170,8 @@ func _bench() -> void:
 	var themes := ThemeStore.themes()
 	print("forma bench: themes %s; in use %s at %s; %d rows" % [", ".join(themes.map(func(t: Dictionary) -> String: return t.id)),
 		_theme_id, _theme.quality, _theme_rows().size()])
+	var audio := await MusicPage.new(_menu, _keyboard).rows()
+	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _catalogue_rows()
 	print("forma bench: catalogue %d rows, first %s · %s" % [shop.size(), shop[0].label, shop[0].get("detail", "")])
 	if test_library:

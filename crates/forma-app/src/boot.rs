@@ -320,22 +320,14 @@ fn screen_margins(state: &AppState) -> u8 {
         .map_or(0, |m| m.clamp(0.0, 10.0).round() as u8)
 }
 
-/// Batocera's own music, played when the music folder has none.
-const BATOCERA_MUSIC: &str = "/usr/share/batocera/music";
-
 /// The music player, at the volume the user left it.
 fn music_player(paths: &Paths, library: &Library) -> Player {
-    let volume = library
-        .setting_text(crate::music::VOLUME_SETTING)
-        .ok()
-        .flatten()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(crate::music::DEFAULT_VOLUME);
+    let volume = forma_core::music::saved_volume(library);
     let run = paths.forma_dir().join("run");
     Player::new(
         music::Library {
             music: paths.music_dir(),
-            fallback: BATOCERA_MUSIC.into(),
+            fallback: forma_core::music::BATOCERA_MUSIC.into(),
             addon_radios: Default::default(),
         },
         Box::new(Mpv::new(run.join("mpv.sock"))),
