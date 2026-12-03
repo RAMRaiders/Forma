@@ -136,6 +136,8 @@ var _time := 0.0
 ## The bands move while someone uses Forma: a minute after the last press they slow to a stop
 ## (nothing drawn from then on), and move again at the next.
 const STILL_AFTER := 60.0
+## How fast they move: 1 slid them ~18 px a second, too slow to see.
+const BANDS_SPEED := 4.0
 const SETTLE := 2.0
 var _last_press := 0
 var _video_on := false
@@ -206,7 +208,7 @@ func _process(delta: float) -> void:
 	var speed := clampf((STILL_AFTER - idle) / SETTLE, 0.0, 1.0)
 	if speed == 0.0:
 		return
-	_time += delta * speed
+	_time += delta * speed * BANDS_SPEED
 	_bands_material.set_shader_parameter("time", _time)
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
