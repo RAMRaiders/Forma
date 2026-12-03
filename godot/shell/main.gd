@@ -42,7 +42,7 @@ var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
 var _song: Label
 ## A scraper run's progress, bottom right; the page that sets it up.
-var _scrape_line: Label
+var _jobs: JobCards
 var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
@@ -327,13 +327,9 @@ func _build() -> void:
 	_song.modulate.a = 0.0
 	add_child(_song)
 	move_child(_song, _menu.get_index())
-	_scrape_line = _label(26, TEXT)
-	_scrape_line.position = Vector2(960, 1000)
-	_scrape_line.size = Vector2(912, 40)
-	_scrape_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_scrape_line.visible = false
-	add_child(_scrape_line)
-	move_child(_scrape_line, _menu.get_index())
+	# Forma's background work, a card each at the top: over the menus too.
+	_jobs = JobCards.new()
+	add_child(_jobs)
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -879,29 +875,18 @@ func _reload_games(id: int) -> void:
 
 # --- Scraping ------------------------------------------------------------------------------
 
-## Scrapes `scope` in the background, its progress on a line at the bottom; at the end, what it
-## did, and the games shown read again with their new art.
+## Scrapes `scope` in the background: a run over systems has its card at the top (JobCards),
+## which says at the end what it did; one game's own says so here. Then the games shown are
+## read again with their new art.
 func _scrape(scope: Dictionary) -> void:
-	_scrape_line.visible = true
-	_scrape_line.text = "Scraping…"
-	var follow := func(message: String) -> void:
-		var status = JSON.parse_string(message)
-		if not status is Dictionary or not status.get("running", false):
-			return
-		var bits := ["Scraping %s" % status.get("scope", "")]
-		if status.get("total", 0) > 1:
-			bits.append("%d of %d" % [status.done, status.total])
-		if status.get("current") is String:
-			bits.append(status.current)
-		_scrape_line.text = " · ".join(bits)
-	var got = await Core.task(Core.scrape(scope), follow)
-	_scrape_line.visible = false
+	var got = await Core.task(Core.scrape(scope))
 	if not got is Dictionary:
 		return
 	if got.has("error"):
 		_menu.notify("Not scraped: %s" % got.error)
 		return
-	_menu.notify("%s: %s" % ["Scraping stopped" if got.get("stopped", false) else "Scraping done", ScraperPage.summary(got)])
+	if scope.kind == "game":
+		_menu.notify("%s: %s" % ["Scraping stopped" if got.get("stopped", false) else "Scraping done", ScraperPage.summary(got)])
 	if scope.kind == "game":
 		_theme.forget_art(scope.id)
 	if screen == Screen.GAMES and game_index >= 0 and game_index < games.size():
@@ -1763,6 +1748,15 @@ func _bench() -> void:
 		print("forma bench: pick page %s, %d rows (%s · %s); leaving with a change: goes %s, asks %s" % [asked_first, picking.size(),
 			picking[0].label if not picking.is_empty() else "", picking[0].get("detail", "") if not picking.is_empty() else "", stays, asks])
 		print("forma bench: scrape with no sources: %s; bad scope: %s" % [ScraperPage.summary(ran), again.get("error", "")])
+		# The job cards: one running, one waiting, then the first ended (its card stays a moment).
+		_jobs.show_jobs([{ "id": 901, "kind": "scrape", "title": "Scraping NES", "running": true, "done": 3, "total": 12, "current": "Duck Hunt", "ended": null },
+			{ "id": 902, "kind": "identify", "title": "Identifying Mega Drive", "running": false, "done": 0, "total": 0, "current": null, "ended": null }])
+		var running: String = (_jobs.get_child(0).find_child("Count", true, false) as Label).text
+		var waiting: String = (_jobs.get_child(1).find_child("Count", true, false) as Label).text
+		var cards := _jobs.get_child_count()
+		_jobs.show_jobs([{ "id": 901, "kind": "scrape", "title": "Scraping done", "running": false, "done": 12, "total": 12, "current": null, "ended": "12 found" }])
+		print("forma bench: job cards %d (%s; %s), then %d: %s" % [cards, running, waiting, _jobs.get_child_count(),
+			(_jobs.get_child(0).find_child("Current", true, false) as Label).text])
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _addons.catalogue_rows("")
