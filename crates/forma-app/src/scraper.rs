@@ -377,7 +377,7 @@ const LAUNCHBOX_AFTER: Duration = Duration::from_secs(90);
 const LAUNCHBOX_UI_WAIT: Duration = Duration::from_secs(60);
 
 /// Builds LaunchBox's data again in the background when an older Forma built it, so the
-/// Scrape page has its alternate names. Waits for games.
+/// Scrape page has its alternate names (one of Forma's jobs). Waits for games.
 pub fn upgrade_launchbox<R: Runtime>(app: AppHandle<R>) {
     std::thread::spawn(move || {
         let state = app.state::<AppState>();
@@ -386,30 +386,13 @@ pub fn upgrade_launchbox<R: Runtime>(app: AppHandle<R>) {
         {
             std::thread::sleep(Duration::from_millis(200));
         }
-        std::thread::sleep(LAUNCHBOX_AFTER);
-        while state.playing.load(Ordering::SeqCst) {
-            std::thread::sleep(Duration::from_secs(5));
-        }
-        if !scraper::launchbox_outdated(&state.paths) {
-            return;
-        }
-        let task = state
-            .tasks
-            .add(TaskKind::Launchbox, "Updating LaunchBox's data");
-        let turn = state.tasks.turn(task);
-        let said = match scraper::upgrade_launchbox(&*state.http, &state.paths) {
-            Ok(true) => {
-                eprintln!("forma: LaunchBox's data built again, with alternate names");
-                Some("Alternate names ready".to_owned())
-            }
-            Ok(false) => None,
-            Err(e) => {
-                eprintln!("forma: LaunchBox's data not built again: {e}");
-                Some("Could not be updated: see the log".to_owned())
-            }
-        };
-        drop(turn);
-        state.tasks.end(task, said);
+        scraper::upgrade_launchbox_job(
+            &*state.http,
+            &state.paths,
+            &state.tasks,
+            LAUNCHBOX_AFTER,
+            || state.playing.load(Ordering::SeqCst),
+        );
     });
 }
 

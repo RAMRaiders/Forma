@@ -43,6 +43,43 @@ pub fn upgrade_launchbox(
     sources::launchbox::upgrade(http, &paths.cache_dir().join("launchbox.db"))
 }
 
+/// [`upgrade_launchbox`] as one of Forma's jobs, its card on screen, when the data is
+/// outdated: after `wait` (the first screens go first) and never while a game runs
+/// (`playing`). On the thread that calls it.
+pub fn upgrade_launchbox_job(
+    http: &dyn crate::net::Http,
+    paths: &crate::paths::Paths,
+    jobs: &crate::tasks::Tasks,
+    wait: std::time::Duration,
+    playing: impl Fn() -> bool,
+) {
+    std::thread::sleep(wait);
+    while playing() {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    if !launchbox_outdated(paths) {
+        return;
+    }
+    let job = jobs.add(
+        crate::tasks::TaskKind::Launchbox,
+        "Updating LaunchBox's data",
+    );
+    let turn = jobs.turn(job);
+    let said = match upgrade_launchbox(http, paths) {
+        Ok(true) => {
+            eprintln!("forma: LaunchBox's data built again, with alternate names");
+            Some("Alternate names ready".to_owned())
+        }
+        Ok(false) => None,
+        Err(e) => {
+            eprintln!("forma: LaunchBox's data not built again: {e}");
+            Some("Could not be updated: see the log".to_owned())
+        }
+    };
+    drop(turn);
+    jobs.end(job, said);
+}
+
 use crate::net::Http;
 
 /// Where the user's choices are kept (JSON, a [`Config`]).
