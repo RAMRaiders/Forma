@@ -125,55 +125,73 @@ func _ready() -> void:
 	_games_view.add_child(_art)
 
 
-## How often the bands move, and how far each time: a whole turn in about a minute, in steps
-## too small to see apart. Between steps nothing is drawn.
-const DRIFT_STEP := 0.2
-const DRIFT_PER_STEP := TAU / 300.0
-var _waves: ShaderMaterial
-var _painter: SubViewport
-var _phase := 0.6
+## The strip of screen the moving bands cross (fractions of its height), and the size of their
+## picture, drawn once.
+const BANDS_TOP := 0.30
+const BANDS_HEIGHT := 0.56
+const BANDS_PICTURE := Vector2i(1024, 256)
+var _bands: TextureRect
+var _bands_material: ShaderMaterial
+var _time := 0.0
 var _resting := false
 
 
-## Draws the background off screen, small. At `light` (a Pi 4) once, kept as a picture; above
-## it, the bands drift: drawn again a few times a second and shown as drawn.
+## Draws the background off screen, small, once. At `light` (a Pi 4) the bands are in it, still;
+## above it, the gradient alone, and the bands move over it every frame (bands.gdshader).
 func _paint_background() -> void:
-	_painter = SubViewport.new()
-	_painter.size = BACKGROUND_SIZE
-	_painter.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var moving := quality != "light"
+	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader",
+		{ "band_strength": 0.0 if moving else 1.0 })
+	if gradient != null:
+		_background.texture = ImageTexture.create_from_image(gradient)
+	if not moving:
+		return
+	var picture := await _paint(BANDS_PICTURE, "res://themes/plain/bands_bake.gdshader", {})
+	if picture == null:
+		return
+	_bands_material = ShaderMaterial.new()
+	_bands_material.shader = load("res://themes/plain/bands.gdshader")
+	_bands_material.set_shader_parameter("bands", ImageTexture.create_from_image(picture))
+	_bands = TextureRect.new()
+	# Its own picture is the strip's size; the shader draws over all of it.
+	_bands.texture = PlaceholderTexture2D.new()
+	_bands.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bands.stretch_mode = TextureRect.STRETCH_SCALE
+	_bands.position = Vector2(0, BANDS_TOP * 1080)
+	_bands.size = Vector2(1920, BANDS_HEIGHT * 1080)
+	_bands.material = _bands_material
+	_bands.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_bands)
+	move_child(_bands, _background.get_index() + 1)
+
+
+## `shader` drawn once at `size`, off screen, as a picture.
+func _paint(size: Vector2i, shader: String, parameters: Dictionary) -> Image:
+	var viewport := SubViewport.new()
+	viewport.size = size
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 	var paint := ColorRect.new()
-	paint.size = Vector2(BACKGROUND_SIZE)
-	_waves = ShaderMaterial.new()
-	_waves.shader = load("res://themes/plain/waves.gdshader")
-	_waves.set_shader_parameter("phase", _phase)
-	paint.material = _waves
-	_painter.add_child(paint)
-	add_child(_painter)
-	if quality != "light":
-		_background.texture = _painter.get_texture()
-		var drift := Timer.new()
-		drift.wait_time = DRIFT_STEP
-		drift.timeout.connect(_drift)
-		add_child(drift)
-		drift.start()
-		return
+	paint.size = Vector2(size)
+	var material := ShaderMaterial.new()
+	material.shader = load(shader)
+	for key: String in parameters:
+		material.set_shader_parameter(key, parameters[key])
+	paint.material = material
+	viewport.add_child(paint)
+	add_child(viewport)
 	await RenderingServer.frame_post_draw
-	var image := _painter.get_texture().get_image()
-	_painter.queue_free()
-	_painter = null
-	if image != null and not image.is_empty():
-		_background.texture = ImageTexture.create_from_image(image)
+	var image := viewport.get_texture().get_image()
+	viewport.queue_free()
+	return image if image != null and not image.is_empty() else null
 
 
-## One step of the bands: painted again, and the screen drawn with it.
-func _drift() -> void:
-	# Nothing shown (a game, the loading screen): nothing moves.
-	if not is_visible_in_tree() or not _clock.visible or _resting:
+## The bands move on: a frame drawn each time, only while something shows and nothing rests.
+func _process(delta: float) -> void:
+	if _bands == null or _resting or not _clock.visible or not is_visible_in_tree():
 		return
-	_phase = fmod(_phase + DRIFT_PER_STEP, TAU)
-	_waves.set_shader_parameter("phase", _phase)
-	_painter.render_target_update_mode = SubViewport.UPDATE_ONCE
-	_background.queue_redraw()
+	_time += delta
+	_bands_material.set_shader_parameter("time", _time)
+	_bands.queue_redraw()
 
 
 func _label(size: int, color: Color) -> Label:
@@ -481,6 +499,11 @@ func video_shown(on: bool) -> void:
 	if on:
 		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
 	_hole.set_shader_parameter("hole", hole)
+	if _bands_material != null:
+		# The same hole, in the strip's own fractions.
+		var top := BANDS_TOP
+		_bands_material.set_shader_parameter("hole", Vector4(hole.x, (hole.y - top) / BANDS_HEIGHT,
+			hole.z, hole.w / BANDS_HEIGHT) if on else Vector4.ZERO)
 
 
 func show_message(text: String) -> void:
