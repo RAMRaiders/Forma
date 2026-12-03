@@ -154,6 +154,20 @@ struct Ended {
     error: String,
 }
 
+/// What a task on a thread of its own has to say, handed to Godot at the next frame.
+enum TaskNote {
+    Progress(i64, String),
+    Done(i64, serde_json::Value),
+}
+
+/// A task's answer: its value, or `{ error }`.
+fn answer<T: serde::Serialize>(result: Result<T, forma_core::Error>) -> serde_json::Value {
+    result
+        .map_err(|e| e.to_string())
+        .and_then(|v| serde_json::to_value(v).map_err(|e| e.to_string()))
+        .unwrap_or_else(|error| serde_json::json!({ "error": error }))
+}
+
 /// Forma's core, for Godot. Call `start()` once (the loading screen does), then ask.
 #[derive(GodotClass)]
 #[class(base = Node, init)]
@@ -164,6 +178,48 @@ pub struct FormaCore {
     ended: Arc<Mutex<Option<Ended>>>,
     /// Presses from the core's gamepad reader, handed to Godot at the next frame.
     presses: Arc<Mutex<Vec<InputEvent>>>,
+    /// Tasks' notes, from their threads, emitted at the next frame.
+    tasks: Arc<Mutex<Vec<TaskNote>>>,
+    last_task: i64,
+}
+
+impl FormaCore {
+    /// Runs `work` on a thread of its own and returns its number; what it reports, and its
+    /// answer, reach Godot as `task_progress` and `task_done` at the next frames.
+    fn spawn_task(
+        &mut self,
+        work: impl FnOnce(&dyn Fn(&str)) -> serde_json::Value + Send + 'static,
+    ) -> i64 {
+        self.last_task += 1;
+        let id = self.last_task;
+        let notes = self.tasks.clone();
+        let spawned = std::thread::Builder::new()
+            .name("forma-task".into())
+            .spawn(move || {
+                let progress = |message: &str| {
+                    notes
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(TaskNote::Progress(id, message.to_owned()));
+                };
+                let value = work(&progress);
+                notes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(TaskNote::Done(id, value));
+            });
+        if let Err(e) = spawned {
+            godot_error!("forma: no thread for a task: {e}");
+            self.tasks
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(TaskNote::Done(
+                    id,
+                    serde_json::json!({ "error": e.to_string() }),
+                ));
+        }
+        id
+    }
 }
 
 /// The core's answers, as Godot values: objects become Dictionaries, arrays Arrays, whole
@@ -307,6 +363,18 @@ impl INode for FormaCore {
             }
             Input::singleton().parse_input_event(&event);
         }
+        let notes = std::mem::take(&mut *self.tasks.lock().unwrap_or_else(PoisonError::into_inner));
+        for note in notes {
+            match note {
+                TaskNote::Progress(id, message) => self
+                    .signals()
+                    .task_progress()
+                    .emit(id, &GString::from(message.as_str())),
+                TaskNote::Done(id, value) => {
+                    self.signals().task_done().emit(id, &to_variant(&value));
+                }
+            }
+        }
         let ended = self
             .ended
             .lock()
@@ -336,6 +404,14 @@ impl FormaCore {
     /// failed. Its play time is already recorded.
     #[signal]
     fn game_ended(game_id: i64, seconds: i64, exit_code: i64, error: GString);
+
+    /// A task (see `bluetooth`) says what it is doing.
+    #[signal]
+    fn task_progress(task: i64, message: GString);
+
+    /// A task finished: its answer, or `{ error }`.
+    #[signal]
+    fn task_done(task: i64, result: Variant);
 
     /// Opens the library (reading it into memory first) and the thumbnail cache. On the first
     /// run, with nothing in the library yet, it imports the ROM folders once. False, with the
@@ -1105,6 +1181,62 @@ impl FormaCore {
                 .unwrap_or_default()
                 .as_str(),
         )
+    }
+
+    /// The pads connected now, in player order: `[{ player, name, kind }]`, `kind` one of
+    /// `xbox`, `playstation`, `nintendo`, `generic`.
+    #[func]
+    fn controllers(&self) -> Array<VarDictionary> {
+        let mut out = Array::new();
+        let Some(input) = self.core.as_ref().and_then(|c| c.input.as_ref()) else {
+            return out;
+        };
+        for c in input.controllers() {
+            let kind = serde_json::to_value(input::controller_kind(&c.guid, &c.name))
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let mut pad = VarDictionary::new();
+            pad.set("player", i64::try_from(c.index + 1).unwrap_or(0));
+            pad.set("name", c.name.as_str());
+            pad.set("kind", kind.as_str());
+            out.push(&pad);
+        }
+        out
+    }
+
+    /// Bluetooth, through Batocera's own tool, on a thread: returns the task's number, and
+    /// `task_done` brings its answer. `action`: `status` (`{ enabled, devices: [{ address, name,
+    /// controller, connected }] }`), `enable`, `disable`, `pair` (looks for a minute, saying what
+    /// it finds through `task_progress`; answers the devices it paired), and `connect`,
+    /// `disconnect`, `forget` with an `address`. Off Batocera every answer is an `{ error }`.
+    #[func]
+    fn bluetooth(&mut self, action: GString, address: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let paths = core.paths.clone();
+        let (action, address) = (action.to_string(), address.to_string());
+        self.spawn_task(move |progress| {
+            if !forma_core::host::on_batocera() {
+                return answer::<()>(Err(forma_core::Error::Invalid(
+                    "Bluetooth is only available on Batocera".into(),
+                )));
+            }
+            let bt = forma_core::bluetooth::Bluetooth::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths,
+            );
+            match action.as_str() {
+                "status" => answer(bt.status()),
+                "enable" | "disable" => answer(bt.set_enabled(action == "enable")),
+                "pair" => answer(bt.pair(|line| progress(line))),
+                "connect" => answer(bt.connect(&address)),
+                "disconnect" => answer(bt.disconnect(&address)),
+                "forget" => answer(bt.forget(&address)),
+                other => answer::<()>(Err(forma_core::Error::Invalid(format!(
+                    "no Bluetooth action `{other}`"
+                )))),
+            }
+        })
     }
 
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at

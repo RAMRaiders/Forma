@@ -348,6 +348,8 @@ func _start_rows() -> Array:
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
+		{ "label": "Controllers", "detail": "Pads in use, Bluetooth, pairing a new one",
+			"run": func() -> void: _menu.push("Controllers", await ControllersPage.new(_menu).rows()) },
 		{ "label": "About this box", "detail": "Batocera's version, the model, storage",
 			"run": func() -> void: _menu.push("About this box", _info_rows()) },
 		{ "label": "BIOS files", "detail": _bios_summary(),
@@ -1070,6 +1072,16 @@ func _bench() -> void:
 				joinable += 1
 	print("forma bench: netplay %d rows; lobby %s rooms, %d joinable here" % [_menu._pages[-1].rows.size(),
 		lobby.data.size() if lobby is Dictionary and lobby.has("data") else lobby, joinable])
+	_menu.close()
+	await _settle()
+	# Controllers: Bluetooth's status comes from a task; off Batocera it answers an error.
+	_menu.open("Controllers", await ControllersPage.new(_menu).rows())
+	await _settle()
+	_shot(shots, "controllers")
+	var bt = await Core.task(Core.bluetooth("status", ""))
+	print("forma bench: controllers %d rows, %d pads; bluetooth %s" % [_menu._pages[-1].rows.size(),
+		Core.controllers().size(), bt.error if bt is Dictionary and bt.has("error") \
+			else "%s, %d paired" % ["on" if bt.enabled else "off", bt.devices.size()]])
 	if test_library:
 		Core.set_setting("bench.check", { "a": 1 })
 		var back = Core.setting("bench.check")
