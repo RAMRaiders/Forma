@@ -1705,6 +1705,82 @@ impl FormaCore {
         })
     }
 
+    /// The game and every other that may be the same game, as a task: its versions (other
+    /// files of one game) and its siblings (one game under other names, by LaunchBox's data
+    /// noted when they were scraped). Answers their ids, the game's first; just its own when
+    /// there is none.
+    #[func]
+    fn same_game(&mut self, game_id: i64) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let paths = core.paths.clone();
+        let system = core.library.game(game_id).ok().flatten().map(|g| g.system);
+        self.spawn_task(move |_| {
+            let mut ids = vec![game_id];
+            let Some(system) = system else {
+                return serde_json::json!(ids);
+            };
+            let library = match Library::open(&paths.database()) {
+                Ok(library) => library,
+                Err(e) => return serde_json::json!({ "error": e.to_string() }),
+            };
+            let mut groups: Vec<Vec<i64>> = library
+                .versions(&system)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|g| g.games.into_iter().map(|v| v.id).collect())
+                .collect();
+            if let Ok(Some(found)) =
+                forma_core::scraper::duplicates::duplicates(&paths, &library, &system)
+            {
+                groups.extend(
+                    found
+                        .into_iter()
+                        .map(|g| g.games.into_iter().map(|f| f.id).collect()),
+                );
+            }
+            for group in groups.into_iter().filter(|g| g.contains(&game_id)) {
+                for id in group {
+                    if !ids.contains(&id) {
+                        ids.push(id);
+                    }
+                }
+            }
+            serde_json::json!(ids)
+        })
+    }
+
+    /// Changes one of a game's details by hand (`name`, `description`, `developer`,
+    /// `publisher`, `genre`, `players`, `releaseDate`, `rating` 0–1), as a task: written to its
+    /// gamelist, and the system read again. An empty value clears it. The admin's only.
+    /// Answers `{}` or `{ error }`.
+    #[func]
+    fn edit_game(&mut self, game_id: i64, field: GString, value: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let target = core.library.launch_target(game_id);
+        let paths = core.paths.clone();
+        let fields = std::collections::BTreeMap::from([(field.to_string(), value.to_string())]);
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can change a game" });
+            }
+            let (game, system) = match target {
+                Ok(Some(found)) => found,
+                Ok(None) => return serde_json::json!({ "error": "This game is gone" }),
+                Err(e) => return serde_json::json!({ "error": e.to_string() }),
+            };
+            if let Err(e) = forma_core::scraper::pick::edit(&paths, &game, &system, &fields) {
+                return serde_json::json!({ "error": e });
+            }
+            match Library::open(&paths.database()).and_then(|mut library| {
+                library.refresh_systems(&paths, std::slice::from_ref(&system.name))
+            }) {
+                Ok(_) => serde_json::json!({}),
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
     /// Up to `limit` (at most 200) games in a random order, each with one of the `media` kinds;
     /// only favourites, or only `system`'s (when not empty). The screensaver's come from here.
     #[func]

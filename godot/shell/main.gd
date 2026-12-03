@@ -401,9 +401,15 @@ func _open_game_menu() -> void:
 	_stop_video()
 	var game: Dictionary = games[game_index]
 	_menu.open(game.name, _game_rows(game))
+	# Its versions and siblings can take a while on a Pi: the page opens without them, and
+	# gets their row when they are found.
+	var same = await Core.task(Core.same_game(game.id))
+	if same is Array and same.size() > 1 and _menu.showing() == game.name:
+		_menu.refresh(_game_rows(game, same))
 
 
-func _game_rows(game: Dictionary) -> Array:
+## The game's menu; `same`: it and its versions and siblings, when there are any.
+func _game_rows(game: Dictionary, same := []) -> Array:
 	var favourite: bool = game.get("favorite", false)
 	var rows := [
 		{ "label": "Remove from favourites" if favourite else "Add to favourites",
@@ -431,7 +437,15 @@ func _game_rows(game: Dictionary) -> Array:
 			"detail": "Its files go from the box, saves kept. Press A twice", "danger": true,
 			"run": _delete_game.bind(game) },
 	]
+	var at := 2
+	if same.size() > 1:
+		rows.insert(at, { "label": "Sibling games",
+			"detail": "Only it and its %s (other versions, other names) in the list; B shows every game again" \
+				% ("sibling" if same.size() == 2 else "%d siblings" % (same.size() - 1)),
+			"run": _apply_filter.bind({ "games": same }) })
 	if UsersPage.current().admin:
+		rows.insert(at, { "label": "Edit details", "detail": "Its name, description and more, by hand",
+			"run": func() -> void: _menu.push("Edit %s" % game.name, _edit_rows(game.id)) })
 		return rows
 	# Another user's: their list, not the pool, the emulators nor the collections.
 	rows = rows.filter(func(r: Dictionary) -> bool:
@@ -485,6 +499,67 @@ func _game_collection_rows(game: Dictionary) -> Array:
 	rows.append({ "label": "New collection with this game", "detail": "Name it with the keyboard",
 		"run": _new_collection.bind(game.id) })
 	return rows
+
+
+## The details the admin can type, in order: field, label, how (for those it matters for).
+const EDITABLE := [
+	["name", "Name", ""], ["description", "Description", ""], ["developer", "Developer", ""],
+	["publisher", "Publisher", ""], ["genre", "Genre", ""], ["players", "Players", ""],
+	["releaseDate", "Release date", "YYYY, YYYY-MM or YYYY-MM-DD"], ["rating", "Rating", "From 0 to 100"],
+]
+
+
+func _edit_rows(id: int) -> Array:
+	var g = Core.game(id)
+	if not g is Dictionary:
+		return [{ "label": "This game is gone" }]
+	var rows := []
+	for field: Array in EDITABLE:
+		var value = g.get(field[0])
+		var shown := ""
+		if field[0] == "rating" and (value is float or value is int):
+			shown = str(roundi(value * 100))
+		elif value is String:
+			shown = value
+		rows.append({ "label": field[1], "detail": shown if shown != "" else (field[2] if field[2] != "" else "Empty"),
+			"run": func() -> void:
+				var typed = await _keyboard.ask("%s (%s)" % [field[1], field[2]] if field[2] != "" else field[1], shown)
+				if not typed is String or typed.strip_edges() == shown:
+					return
+				var text: String = typed.strip_edges()
+				if field[0] == "rating" and text != "":
+					if not text.is_valid_float() or float(text) < 0 or float(text) > 100:
+						_menu.notify("A rating is a number from 0 to 100")
+						return
+					text = str(float(text) / 100.0)
+				_menu.notify("Saving…")
+				var got = await Core.task(Core.edit_game(id, field[0], text))
+				if got is Dictionary and got.has("error"):
+					_menu.notify("Could not: %s" % got.error)
+					return
+				_menu.notify("%s saved" % field[1])
+				_reload_games(id)
+				if _menu.showing().begins_with("Edit "):
+					_menu.refresh(_edit_rows(id)) })
+	return rows
+
+
+## The list read again (after an edit), the same game selected.
+func _reload_games(id: int) -> void:
+	if screen != Screen.GAMES:
+		return
+	var level: Dictionary = levels[-1]
+	var page = Core.browse_filtered(view, level.path, 0, PAGE, level.get("filter", {}))
+	if not page is Dictionary:
+		return
+	level.listing = page.listing
+	games = level.listing.items
+	var at := 0
+	for i in games.size():
+		if games[i].id == id:
+			at = i
+	_theme.show_games(games)
+	_select_game(at, false)
 
 
 func _in_collections(game_id: int) -> String:
@@ -566,6 +641,8 @@ func _filter_summary() -> String:
 		bits.append("“%s”" % f.name)
 	if f.get("favorites", false):
 		bits.append("favourites")
+	if f.has("games"):
+		bits.append("one game's versions and siblings")
 	for property in FILTERS:
 		if f.has(property[1]):
 			bits.append("%s %s" % [String(property[0]).to_lower(), f[property[1]]])
@@ -636,6 +713,7 @@ func _apply_filter(filter: Dictionary) -> void:
 	level.filter = filter
 	level.index = 0
 	games = level.listing.items
+	_theme.show_games(games)
 	_select_game(0, false)
 	_menu.close()
 	_menu.notify(_filter_summary())
@@ -1238,6 +1316,16 @@ func _bench() -> void:
 	_menu.close()
 	await _settle()
 	print("forma bench: select menu ok, favourite %s" % games[game_index].get("favorite"))
+	if test_library:
+		var game: Dictionary = games[game_index]
+		var same = await Core.task(Core.same_game(game.id))
+		var before: String = game.get("developer", "") if game.get("developer") is String else ""
+		var edited = await Core.task(Core.edit_game(game.id, "developer", "Bench Dev"))
+		_reload_games(game.id)
+		var after = Core.game(game.id).get("developer")
+		await Core.task(Core.edit_game(game.id, "developer", before))
+		print("forma bench: game page: same game %s, edit %s → developer %s, edit rows %d" % [
+			same, edited, after, _edit_rows(game.id).size()])
 	print("forma bench: saves %s, random game id %d" % [_saves_line(games[game_index].id), Core.random_game("")])
 	print("forma bench: bios: %s; %d systems listed" % [_bios_summary(), _bios_rows().size()])
 	var system_rows := _system_settings.rows()
