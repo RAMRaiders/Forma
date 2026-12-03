@@ -69,6 +69,11 @@ func is_open() -> bool:
 	return not _pages.is_empty()
 
 
+## The title of the page showing; empty when the menu is closed.
+func showing() -> String:
+	return _pages[-1].title if is_open() else ""
+
+
 ## Opens the menu on a first page.
 func open(title: String, rows: Array) -> void:
 	_pages.clear()
