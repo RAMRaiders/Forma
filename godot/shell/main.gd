@@ -511,6 +511,29 @@ func _view_rows() -> Array:
 			_open_view(v.id)
 		rows.append({ "label": ("● " if v.id == view else "") + v.name, "detail": v.description,
 			"run": chosen })
+	var home: String = Core.default_view()
+	var home_name := home
+	for v: Dictionary in Core.views():
+		if v.id == home:
+			home_name = v.name
+	# The admin's, as the library's for everyone.
+	if Core.views().size() > 1 and UsersPage.current().get("admin", false):
+		rows.append({ "heading": "At the start", "label": "Opens on", "detail": home_name,
+			"run": func() -> void: _menu.push("Opens on", _home_rows()) })
+	return rows
+
+
+## The view Forma opens on (`views.default`), the library's for every user.
+func _home_rows() -> Array:
+	var home: String = Core.default_view()
+	var rows := []
+	for v: Dictionary in Core.views():
+		var pick := func() -> void:
+			if Core.set_setting("views.default", v.id):
+				_menu.back()
+				_menu.refresh(_view_rows())
+				_menu.notify("Forma will open on %s" % v.name)
+		rows.append({ "label": ("● " if v.id == home else "") + v.name, "detail": v.description, "run": pick })
 	return rows
 
 
