@@ -84,6 +84,8 @@ struct Core {
     batocera: Option<BatoceraSettings>,
     /// Wi-Fi and Ethernet through connman, shared by tasks; `None` off Batocera.
     network: Option<Arc<forma_core::network::Network>>,
+    /// Each user's saves folder over `saves/`; `None` off Batocera.
+    saves: Option<forma_core::saves::UserSaves>,
 }
 
 impl Core {
@@ -511,6 +513,21 @@ impl FormaCore {
                 &paths,
             ))
         });
+        let saves = forma_core::host::on_batocera().then(|| {
+            forma_core::saves::UserSaves::new(
+                Box::new(forma_core::host::SystemShell),
+                &paths.userdata.join("saves"),
+            )
+        });
+        // The saves of the user who was in last, before anything can be launched.
+        if let Some(saves) = &saves {
+            let user = library
+                .current_user()
+                .map_or(forma_core::library::ADMIN, |u| u.id);
+            if let Err(e) = saves.switch(user) {
+                godot_error!("forma: user {user}'s saves could not be put in place: {e}");
+            }
+        }
         self.core = Some(Core {
             paths,
             library,
@@ -522,6 +539,7 @@ impl FormaCore {
             options,
             batocera,
             network,
+            saves,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1294,6 +1312,115 @@ impl FormaCore {
                 )))),
             }
         })
+    }
+
+    /// Who plays here: `{ users: [{ id, name, admin, pin }], current }`, the admin first.
+    #[func]
+    fn users(&self) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let users = core.library.users().and_then(|users| {
+            Ok(serde_json::json!({ "users": users, "current": core.library.current_user()? }))
+        });
+        serialised("users", users)
+    }
+
+    /// Enters as user `id` (`pin` when they have one): their list, favourites, accounts and
+    /// saves from now on. Empty when done, else why not.
+    #[func]
+    fn user_enter(&mut self, id: i64, pin: GString) -> GString {
+        if self.playing.load(Ordering::SeqCst) {
+            return GString::from("A game is running: quit it first");
+        }
+        let Some(core) = &mut self.core else {
+            return GString::from("Forma has not started");
+        };
+        let pin = pin.to_string();
+        let result = (|| -> Result<(), String> {
+            let fail = |e: forma_core::Error| e.to_string();
+            if !core
+                .library
+                .users()
+                .map_err(fail)?
+                .iter()
+                .any(|u| u.id == id)
+            {
+                return Err(format!("No user {id}"));
+            }
+            if !core
+                .library
+                .pin_matches(id, Some(pin.as_str()).filter(|p| !p.is_empty()))
+                .map_err(fail)?
+            {
+                return Err("Wrong PIN".into());
+            }
+            let from = core.library.current_user().map_err(fail)?.id;
+            forma_core::users::switch(
+                &mut core.library,
+                core.batocera.as_ref(),
+                core.saves.as_ref(),
+                from,
+                id,
+            )
+            .map_err(fail)
+        })();
+        GString::from(result.err().unwrap_or_default().as_str())
+    }
+
+    /// The admin's: `add` a user (`name`), `rename` one (`id`, `name`), `remove` one (`id`;
+    /// their saves stay on disk), or `pin` (`name` is the PIN, 4 to 8 digits; empty takes it
+    /// off). Empty when done, else why not.
+    #[func]
+    fn manage_user(&mut self, action: GString, id: i64, name: GString) -> GString {
+        let Some(core) = &mut self.core else {
+            return GString::from("Forma has not started");
+        };
+        let name = name.to_string();
+        let library = &mut core.library;
+        let result = match library.current_user() {
+            Ok(user) if !user.admin => Err(forma_core::Error::Invalid(
+                "Only the admin can do this".into(),
+            )),
+            Err(e) => Err(e),
+            Ok(_) => match action.to_string().as_str() {
+                "add" => library.add_user(&name).map(drop),
+                "rename" => library.rename_user(id, &name).map(drop),
+                "remove" => library.remove_user(id),
+                "pin" => library.set_pin(Some(name.as_str()).filter(|p| !p.is_empty())),
+                other => Err(forma_core::Error::Invalid(format!(
+                    "no user action `{other}`"
+                ))),
+            },
+        };
+        GString::from(
+            result
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+                .as_str(),
+        )
+    }
+
+    /// Takes a game off the user's own list (it stays in the library), or puts it back.
+    #[func]
+    fn set_listed(&mut self, game_id: i64, listed: bool) -> bool {
+        let Some(core) = &mut self.core else {
+            return false;
+        };
+        core.library
+            .set_listed(game_id, listed)
+            .map_err(|e| godot_error!("forma: list game {game_id}: {e}"))
+            .is_ok()
+    }
+
+    /// The games of `system` the user took off their list, by name, as `games` gives them.
+    #[func]
+    fn unlisted(&self, system: GString) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        serialised("unlisted", core.library.unlisted_games(&system.to_string()))
     }
 
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at

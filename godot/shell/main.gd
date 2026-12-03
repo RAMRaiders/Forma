@@ -75,6 +75,9 @@ func _ready() -> void:
 	view = Core.default_view()
 	await _warm_up()
 	_open_view(view)
+	# More than the admin: who plays is asked first (B keeps the one in last).
+	if UsersPage.others() and OS.get_environment("FORMA_BENCH") != "1":
+		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
 	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
@@ -331,7 +334,46 @@ func _bios_rows() -> Array:
 	return rows
 
 
+## What only the admin may open: the pool's and the box's settings.
+const ADMIN_ONLY := ["Emulator options", "System settings", "Controllers", "Network"]
+
+
 func _start_rows() -> Array:
+	var users := UsersPage.new(_menu, _keyboard)
+	var me := UsersPage.current()
+	var rows := _all_start_rows()
+	var at := rows.find_custom(func(r: Dictionary) -> bool: return r.get("heading", "") == "Power")
+	var own := []
+	if UsersPage.others():
+		own.append({ "label": "Switch user", "detail": "%s is playing: another enters" % me.name,
+			"run": func() -> void: _menu.push("Switch user", users.who_rows(_entered)) })
+	if me.admin:
+		own.append({ "label": "Manage users", "detail": "Who plays here: add or remove them, and your PIN",
+			"run": func() -> void: _menu.push("Users", users.manage_rows()) })
+	else:
+		own.append({ "label": "Add games", "detail": "Put back on your list the games you took off it",
+			"run": func() -> void: _menu.push("Add games", users.my_games_rows(systems)) })
+	own[0]["heading"] = "Users"
+	for i in own.size():
+		rows.insert(at + i, own[i])
+	if me.admin:
+		return rows
+	var out := []
+	var heading := ""  # a hidden row's section title passes to the next row shown
+	for r: Dictionary in rows:
+		if r.label in ADMIN_ONLY:
+			if r.get("heading", "") != "":
+				heading = r.heading
+			continue
+		if heading != "" and r.get("heading", "") == "":
+			r = r.duplicate()
+			r.heading = heading
+		heading = ""
+		out.append(r)
+	return out
+
+
+func _all_start_rows() -> Array:
 	return [
 		{ "heading": "Library", "label": "Collections", "detail": "Your own lists of games",
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
@@ -394,7 +436,7 @@ func _open_game_menu() -> void:
 
 func _game_rows(game: Dictionary) -> Array:
 	var favourite: bool = game.get("favorite", false)
-	return [
+	var rows := [
 		{ "label": "Remove from favourites" if favourite else "Add to favourites",
 			"detail": "Favourites show a star, and can be listed alone",
 			"run": _toggle_favourite.bind(game) },
@@ -420,6 +462,17 @@ func _game_rows(game: Dictionary) -> Array:
 			"detail": "Its files go from the box, saves kept. Press A twice", "danger": true,
 			"run": _delete_game.bind(game) },
 	]
+	if UsersPage.current().admin:
+		return rows
+	# Another user's: their list, not the pool, nor the emulators.
+	rows = rows.filter(func(r: Dictionary) -> bool:
+		return not r.label.begins_with("For ") and r.label != "Delete this game")
+	rows.append({ "heading": "My list", "label": "Remove from my list",
+		"detail": "It stays in the library: Start → Add games puts it back",
+		"run": func() -> void:
+			if Core.set_listed(game.id, false):
+				_drop_game(game, "%s is off your list" % game.name) })
+	return rows
 
 
 # --- Collections ---------------------------------------------------------------------------
@@ -633,8 +686,13 @@ func _delete_game(game: Dictionary) -> void:
 	if error != "":
 		_menu.notify("Could not delete it: %s" % error)
 		return
+	_drop_game(game, "Deleted %s" % game.name)
+
+
+## A game leaves the list shown (deleted, or off the user's list).
+func _drop_game(game: Dictionary, message: String) -> void:
 	_menu.close()
-	_menu.notify("Deleted %s" % game.name)
+	_menu.notify(message)
 	var at := games.find(game)
 	if at >= 0:
 		games.remove_at(at)
@@ -689,6 +747,16 @@ func _game_details(id: int) -> void:
 	if g.get("description") is String and g.description != "":
 		text += "\n\n" + g.description
 	_menu.push_text("Details", text)
+
+
+## Another user entered: their games, from the top of the view.
+func _entered(user: Dictionary) -> void:
+	_menu.close()
+	systems.clear()
+	for s: Dictionary in Core.systems():
+		systems[s.name] = s
+	_open_view(view)
+	_menu.notify("%s is playing" % user.name)
 
 
 func _power(action: String) -> void:
@@ -1091,6 +1159,27 @@ func _bench() -> void:
 	_shot(shots, "network")
 	print("forma bench: network %d rows, first %s · %s" % [_menu._pages[-1].rows.size(),
 		_menu._pages[-1].rows[0].label, _menu._pages[-1].rows[0].get("detail", "")])
+	var users := UsersPage.new(_menu, _keyboard)
+	print("forma bench: users: %s in, manage %d rows" % [UsersPage.current().name, users.manage_rows().size()])
+	if test_library:
+		var admin_rows := _start_rows().size()
+		var added: String = Core.manage_user("add", -1, "Bench")
+		var bench_id := -1
+		for u: Dictionary in Core.users().users:
+			if u.name == "Bench":
+				bench_id = u.id
+		var entered: String = Core.user_enter(bench_id, "")
+		var system: String = games[game_index].get("system", "")
+		var off := Core.set_listed(games[game_index].id, false)
+		var unlisted: int = Core.unlisted(system).size()
+		var user_rows := _start_rows()
+		var put_back := Core.set_listed(games[game_index].id, true)
+		var back: String = Core.user_enter(1, "")
+		var removed: String = Core.manage_user("remove", bench_id, "")
+		print("forma bench: users: add '%s', enter '%s' as %s; off list %s, %d unlisted, back %s; Start %d rows → %d (%s); admin '%s' %s, remove '%s', %d left" % [
+			added, entered, "Bench", off, unlisted, put_back, admin_rows, user_rows.size(),
+			", ".join(user_rows.filter(func(r: Dictionary) -> bool: return r.get("heading", "") == "Users" or r.label == "Add games").map(func(r: Dictionary) -> String: return r.label)),
+			back, UsersPage.current().name, removed, Core.users().users.size()])
 	if test_library:
 		Core.set_setting("bench.check", { "a": 1 })
 		var back = Core.setting("bench.check")
