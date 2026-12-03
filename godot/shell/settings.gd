@@ -95,14 +95,18 @@ func rows(submenu := "") -> Array:
 	var out := []
 	if one_core_row:
 		out.append(_core_row(cores))
-	if submenu == "" and top_rows.is_valid():
-		out.append_array(top_rows.call())
 	# Ungrouped first, in Batocera's order; then each group under its heading.
 	var groups := [""]
 	for o: Dictionary in here:
 		if not _group_of(o) in groups:
 			groups.append(_group_of(o))
 	for group: String in groups:
+		# The top rows come after the ungrouped settings (the emulator, video mode), before the
+		# first group.
+		if group != "" and submenu == "" and top_rows.is_valid() and not out.any(func(r: Dictionary) -> bool: return r.get("top", false)):
+			for r: Dictionary in top_rows.call():
+				r["top"] = true
+				out.append(r)
 		var first := true
 		for o: Dictionary in here:
 			if _group_of(o) != group:
@@ -115,6 +119,8 @@ func rows(submenu := "") -> Array:
 				row["heading"] = sentence(group)
 			first = false
 			out.append(row)
+	if submenu == "" and top_rows.is_valid() and not out.any(func(r: Dictionary) -> bool: return r.get("top", false)):
+		out.append_array(top_rows.call())
 	if submenu == "":
 		var pages := []
 		for o: Dictionary in items:
