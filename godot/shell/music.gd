@@ -52,6 +52,12 @@ func rows() -> Array:
 		"run": func() -> void:
 			_shuffle = not _shuffle
 			_menu.refresh(await rows()) })
+	var heard: bool = Core.setting("video.sound") != false
+	out.append({ "label": "Video sound: %s" % ("on" if heard else "off"),
+		"detail": "The music goes quiet while a game's video plays" if heard else "Games' videos play muted",
+		"run": func() -> void:
+			Core.set_setting("video.sound", not heard)
+			_menu.refresh(await rows()) })
 	var shown = Core.setting("music.songSeconds")
 	var seconds: int = int(shown) if shown is float or shown is int else 8
 	out.append({ "label": "Show each new song", "detail": "Off" if seconds == 0 else "For %d seconds" % seconds,

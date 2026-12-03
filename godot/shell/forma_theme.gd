@@ -66,6 +66,18 @@ func page_size() -> int:
 	return 13
 
 
+## Where the selected game's video should play, in screen pixels (1920×1080); an empty Rect2
+## for none. Forma plays it there, under everything, once the selection has rested, and leaves
+## that area of its own backdrop open: the theme must draw nothing over it while it shows.
+func video_area() -> Rect2:
+	return Rect2()
+
+
+## The video shows (`on`), or has gone: hide what is drawn in its area, and show it again.
+func video_shown(_on: bool) -> void:
+	pass
+
+
 ## A word for the user where the selection is: `No games yet`, a game that did not start.
 func show_message(_text: String) -> void:
 	pass

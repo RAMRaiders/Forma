@@ -88,6 +88,8 @@ struct Core {
     saves: Option<forma_core::saves::UserSaves>,
     /// The music player (mpv in the background), shared by tasks.
     music: Arc<forma_core::music::Player>,
+    /// Games' videos, in a second mpv under Forma's window.
+    video: Arc<forma_core::video::VideoPlayer>,
 }
 
 impl Core {
@@ -552,9 +554,12 @@ impl FormaCore {
                 addon_radios: Default::default(),
             },
             Box::new(forma_core::music::Mpv::new(run.join("mpv.sock"))),
-            run,
+            run.clone(),
             forma_core::music::saved_volume(&library),
         ));
+        let video = Arc::new(forma_core::video::VideoPlayer::new(Box::new(
+            forma_core::music::Mpv::video(run.join("video.sock")),
+        )));
         self.core = Some(Core {
             paths,
             library,
@@ -568,6 +573,7 @@ impl FormaCore {
             network,
             saves,
             music,
+            video,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
@@ -1028,6 +1034,11 @@ impl FormaCore {
         if let Some(input) = &core.input {
             input.set_paused(true);
         }
+        // The game has the screen and the sound: a video under the window stops first.
+        if let Err(e) = core.video.stop() {
+            godot_warn!("forma: video before the game: {e}");
+        }
+        core.music.duck(false);
         core.music.game(true);
         let name = GString::from(prepared.game.name.as_str());
         let paths = core.paths.clone();
@@ -1614,6 +1625,64 @@ impl FormaCore {
                     "no music action `{other}`"
                 )))),
             }
+        })
+    }
+
+    /// Plays game `game_id`'s video under Forma's window, in `area` (fractions of the screen;
+    /// an empty one is the whole screen), as a task: answers `{ playing, sound }` once its first
+    /// picture is up (`playing` false: the game has none, it could not play, or another play or
+    /// a stop came first). Heard unless `muted` or Forma's `video.sound` is off; the music goes
+    /// down while it is heard. The window must let it through where it shows.
+    #[func]
+    fn video_play(&mut self, game_id: i64, area: Rect2, muted: bool) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let sound = !muted
+            && core
+                .library
+                .setting_text(forma_core::music::VIDEO_SOUND_SETTING)
+                .ok()
+                .flatten()
+                .is_none_or(|v| v != "false");
+        let file = core
+            .library
+            .game(game_id)
+            .ok()
+            .flatten()
+            .and_then(|g| g.media.get("video").cloned())
+            .map(PathBuf::from)
+            .filter(|f| f.is_file());
+        let (video, music) = (core.video.clone(), core.music.clone());
+        let area = (area.size.x > 0.0 && area.size.y > 0.0).then(|| forma_core::video::Area {
+            left: f64::from(area.position.x),
+            top: f64::from(area.position.y),
+            width: f64::from(area.size.x),
+            height: f64::from(area.size.y),
+        });
+        self.spawn_task(move |_| {
+            let Some(file) = file else {
+                return serde_json::json!({ "playing": false, "sound": sound });
+            };
+            music.duck(sound);
+            let playing = video.play(&file, sound, area).unwrap_or_else(|e| {
+                eprintln!("forma: video: {e}");
+                false
+            });
+            if !playing && !video.playing() {
+                music.duck(false);
+            }
+            serde_json::json!({ "playing": playing, "sound": sound })
+        })
+    }
+
+    /// Stops the game's video, as a task; the music comes back.
+    #[func]
+    fn video_stop(&mut self) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (video, music) = (core.video.clone(), core.music.clone());
+        self.spawn_task(move |_| {
+            let stopped = video.stop();
+            music.duck(false);
+            answer(stopped)
         })
     }
 

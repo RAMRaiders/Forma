@@ -24,6 +24,14 @@ var games: Array = []
 var game_index := 0
 
 var _loading: Label
+## Forma's own background, under the theme: the window is see-through so that a game's video
+## (mpv, under it) shows where the backdrop leaves a hole. Four rects around that hole.
+var _backdrop: Array[ColorRect] = []
+## The video: asked for (a play may be on its way), and showing.
+var _video_asked := false
+var _video_on := false
+## Counts rests: a video asked for after a move that came later is not shown.
+var _video_rest := 0
 var _theme: FormaTheme
 var _theme_id := ""
 var _hud: Label
@@ -87,6 +95,7 @@ func _process(delta: float) -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("forma_start") and screen in [Screen.GROUPS, Screen.GAMES]:
+		_stop_video()
 		_menu.open("Menu", _start_rows())
 		return
 	if event.is_action_pressed("ui_page_up") or (event is InputEventKey and event.pressed and event.keycode == KEY_F3):
@@ -130,6 +139,13 @@ func _label(size: int, color: Color) -> Label:
 
 
 func _build() -> void:
+	for i in 4:
+		var rect := ColorRect.new()
+		rect.color = BG
+		rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(rect)
+		_backdrop.append(rect)
+	_set_hole(Rect2())
 	_loading = _label(40, DIM)
 	_loading.text = "Forma"
 	_loading.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
@@ -359,6 +375,7 @@ func _view_rows() -> Array:
 
 ## "1 player", "2 players", "1-4 players".
 func _open_game_menu() -> void:
+	_stop_video()
 	var game: Dictionary = games[game_index]
 	_menu.open(game.name, _game_rows(game))
 
@@ -703,6 +720,67 @@ func _watch_music() -> void:
 		tween.tween_property(_song, "modulate:a", 0.0, 0.6)
 
 
+# --- A game's video ----------------------------------------------------------------------------
+
+## How long the selection rests on a game before its video plays.
+const VIDEO_REST := 1.5
+
+
+## The backdrop everywhere but `hole` (screen pixels); an empty one closes it.
+func _set_hole(hole: Rect2) -> void:
+	var size := get_viewport_rect().size
+	if not hole.has_area():
+		_backdrop[0].position = Vector2.ZERO
+		_backdrop[0].size = size
+		for i in range(1, 4):
+			_backdrop[i].size = Vector2.ZERO
+		return
+	hole = hole.intersection(Rect2(Vector2.ZERO, size))
+	var end := hole.end
+	var rects := [
+		Rect2(0, 0, size.x, hole.position.y),
+		Rect2(0, end.y, size.x, size.y - end.y),
+		Rect2(0, hole.position.y, hole.position.x, hole.size.y),
+		Rect2(end.x, hole.position.y, size.x - end.x, hole.size.y),
+	]
+	for i in 4:
+		_backdrop[i].position = rects[i].position
+		_backdrop[i].size = rects[i].size
+
+
+## The selection moved to a game: what played stops, and after a rest its video plays where
+## the theme wants it, unless the selection moved again, a menu opened or the screen changed.
+func _rest_on_game() -> void:
+	_stop_video()
+	var rest := _video_rest
+	await get_tree().create_timer(VIDEO_REST).timeout
+	if rest != _video_rest or screen != Screen.GAMES or _menu.is_open() or games.is_empty():
+		return
+	var area := _theme.video_area()
+	if not area.has_area():
+		return
+	var size := get_viewport_rect().size
+	_video_asked = true
+	var got = await Core.task(Core.video_play(games[game_index].id,
+		Rect2(area.position / size, area.size / size), false))
+	if rest != _video_rest or not got is Dictionary or not got.get("playing", false):
+		return
+	_video_on = true
+	_set_hole(area)
+	_theme.video_shown(true)
+
+
+func _stop_video() -> void:
+	_video_rest += 1
+	if _video_on:
+		_video_on = false
+		_set_hole(Rect2())
+		_theme.video_shown(false)
+	if _video_asked:
+		_video_asked = false
+		Core.video_stop()
+
+
 ## Batocera's launcher (forma-standalone) waits for FORMA_READY_FILE, then for `<file>.up` to
 ## take its boot picture away: both once the first screen is drawn.
 func _tell_ready() -> void:
@@ -747,6 +825,7 @@ const STEP_ASIDE := 3.0
 
 func _on_game_started(_game_id: int, name: String) -> void:
 	screen = Screen.PLAYING
+	_stop_video()
 	_theme.show_screen("")
 	_loading.text = "Starting %s…" % name
 	_loading.visible = true
@@ -970,6 +1049,8 @@ func _use_theme(theme: Dictionary) -> bool:
 	_theme.systems = systems
 	add_child(_theme)
 	move_child(_theme, 0)
+	for rect in _backdrop:
+		move_child(rect, 0)
 	print("forma: theme %s %s at %s" % [theme.id, theme.get("version", ""), _theme.quality])
 	return true
 
@@ -1020,6 +1101,7 @@ func _show_level() -> void:
 		_select_game(level.index, false)
 	else:
 		screen = Screen.GROUPS
+		_stop_video()
 		_theme.show_groups(level.listing.items, level.listing.get("groupBy", ""))
 		_theme.show_screen("groups")
 		_select_group(level.index, false)
@@ -1058,6 +1140,7 @@ func _select_game(index: int, animate := true) -> void:
 	if not levels.is_empty() and screen == Screen.GAMES:
 		levels[-1].index = game_index
 	_theme.select_game(game_index, animate)
+	_rest_on_game()
 
 
 # --- Bench: FORMA_BENCH=1 walks the UI by itself and prints frame times, the measure #322 and
