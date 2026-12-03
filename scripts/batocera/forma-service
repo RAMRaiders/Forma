@@ -7,15 +7,17 @@
 
 # The app, by executable: this script is itself a process named "forma" while it runs, so
 # `pgrep -x forma` alone would find it. Any Forma binary under /userdata/system/forma counts,
-# including one install.sh has since moved to app.old and deleted ("… (deleted)"): matching
+# including one install.sh has since moved to app.old and deleted ("… (deleted)"), and the
+# Godot UI (forma-godot in godot/): matching
 # only the current one left a Forma running from before an update, holding the library open.
 DIR=/userdata/system/forma/
 STANDALONE="${DIR}bin/forma-standalone"
 AUTOSTART=/userdata/system/.config/labwc/autostart
 app_pids() {
-    for pid in $(pgrep -x forma); do
+    for pid in $(pgrep -x forma; pgrep -x forma-godot); do
         case "$(readlink "/proc/$pid/exe")" in
             "$DIR"*/usr/bin/forma | "$DIR"*"/usr/bin/forma (deleted)") echo "$pid" ;;
+            "$DIR"godot/forma-godot | "$DIR"*"forma-godot (deleted)") echo "$pid" ;;
         esac
     done
 }

@@ -79,6 +79,7 @@ func _ready() -> void:
 	if UsersPage.others() and OS.get_environment("FORMA_BENCH") != "1":
 		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
 	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
+	_tell_ready()
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
 
@@ -747,6 +748,18 @@ func _game_details(id: int) -> void:
 	if g.get("description") is String and g.description != "":
 		text += "\n\n" + g.description
 	_menu.push_text("Details", text)
+
+
+## Batocera's launcher (forma-standalone) waits for FORMA_READY_FILE, then for `<file>.up` to
+## take its boot picture away: both once the first screen is drawn.
+func _tell_ready() -> void:
+	var file := OS.get_environment("FORMA_READY_FILE")
+	if file == "":
+		return
+	await get_tree().process_frame
+	await get_tree().process_frame
+	FileAccess.open(file, FileAccess.WRITE)
+	FileAccess.open(file + ".up", FileAccess.WRITE)
 
 
 ## Another user entered: their games, from the top of the view.
