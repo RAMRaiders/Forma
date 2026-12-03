@@ -232,6 +232,14 @@ func _art_ready(game_id: int, texture: Texture2D) -> void:
 	_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
 
 
+func video_area() -> Rect2:
+	return Rect2(_art.position, _art.size)
+
+
+func video_shown(on: bool) -> void:
+	_art.visible = not on
+
+
 func show_message(text: String) -> void:
 	if _carousel.visible:
 		_system_title.text = text
