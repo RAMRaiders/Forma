@@ -1,8 +1,8 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross: the groups run
 # across a band near the top, the selected one standing at a fixed column; a group's games run
 # down that column, the selected one at a fixed row, its art to the right. Under it all a deep
-# blue background with soft bands of light that drift (still at `light`). Only position, scale
-# and opacity move, on the GPU.
+# blue background with soft bands of light, drawn once at start into a small picture: the box
+# draws nothing while nothing moves. Only position, scale and opacity move, on the GPU.
 extends FormaTheme
 
 ## The column the selected group and the games stand in, and the band's height.
@@ -29,8 +29,11 @@ const MOVE := 0.2
 const TEXT := Color("f4f7ff")
 const DIM := Color(0.85, 0.9, 1.0, 0.6)
 
-var _background: ColorRect
-var _waves: ShaderMaterial
+## The background picture (half the screen's size, stretched: it is soft anyway) and the
+## material that leaves the video's hole in it.
+const BACKGROUND_SIZE := Vector2i(960, 540)
+var _background: TextureRect
+var _hole: ShaderMaterial
 var _clock: Label
 
 var _bar: Control
@@ -53,14 +56,17 @@ var _art_wanted := -1
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_background = ColorRect.new()
+	_background = TextureRect.new()
 	_background.position = Vector2.ZERO
 	_background.size = Vector2(1920, 1080)
+	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_background.stretch_mode = TextureRect.STRETCH_SCALE
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_waves = ShaderMaterial.new()
-	_waves.shader = load("res://themes/plain/waves.gdshader")
-	_background.material = _waves
+	_hole = ShaderMaterial.new()
+	_hole.shader = load("res://themes/plain/hole.gdshader")
+	_background.material = _hole
 	add_child(_background)
+	_paint_background()
 
 	_clock = _label(34, TEXT)
 	_clock.position = Vector2(1480, 48)
@@ -108,10 +114,23 @@ func _ready() -> void:
 	_games_view.add_child(_art)
 
 
-func _process(_delta: float) -> void:
-	# The bands drift slowly; at `light` they stay still (a Pi 4 draws less).
-	if quality != "light":
-		_waves.set_shader_parameter("phase", Time.get_ticks_msec() / 1000.0 * 0.12)
+## Draws the background once, off screen, and keeps the picture.
+func _paint_background() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = BACKGROUND_SIZE
+	viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var paint := ColorRect.new()
+	paint.size = Vector2(BACKGROUND_SIZE)
+	var waves := ShaderMaterial.new()
+	waves.shader = load("res://themes/plain/waves.gdshader")
+	paint.material = waves
+	viewport.add_child(paint)
+	add_child(viewport)
+	await RenderingServer.frame_post_draw
+	var image := viewport.get_texture().get_image()
+	viewport.queue_free()
+	if image != null and not image.is_empty():
+		_background.texture = ImageTexture.create_from_image(image)
 
 
 func _label(size: int, color: Color) -> Label:
@@ -283,7 +302,7 @@ func video_shown(on: bool) -> void:
 	var hole := Vector4.ZERO
 	if on:
 		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
-	_waves.set_shader_parameter("hole", hole)
+	_hole.set_shader_parameter("hole", hole)
 
 
 func show_message(text: String) -> void:
