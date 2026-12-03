@@ -7,7 +7,15 @@
 # Forma cannot start, or fails three times in two minutes, counting "never became ready" as a
 # failure.
 
+# Forma's Godot UI (#341) when it is installed (install-godot.sh), else the Tauri app.
+GODOT=/userdata/system/forma/godot/forma-godot
 APP=/userdata/system/forma/app/AppRun
+APP_ARGS=()
+if [ -x "$GODOT" ]; then
+    APP=$GODOT
+    APP_ARGS=(--display-driver wayland --fullscreen)
+    export GODOT_SILENCE_ROOT_WARNING=1
+fi
 LOG=/userdata/system/logs/forma.log
 READY=/var/run/forma.ready
 # Written by Forma once its cover has gone over the theme: the boot picture can go then.
@@ -153,7 +161,7 @@ while true; do
     rm -f "$READY" "$UP"
     log "starting Forma"
     cd /userdata
-    "$APP" >> "$LOG" 2>&1 &
+    "$APP" "${APP_ARGS[@]}" >> "$LOG" 2>&1 &
     pid=$!
 
     # Ready, or gone, or out of time.
@@ -174,6 +182,7 @@ while true; do
     fi
     if [ ! -e "$READY" ] && kill -0 "$pid" 2> /dev/null; then
         log "Forma did not become ready within ${READY_TIMEOUT}s"
+        kill "$pid" 2> /dev/null
         pkill -x forma
     fi
 
