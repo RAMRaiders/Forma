@@ -1,6 +1,6 @@
 # Plain's pictures for the kinds of system (Batocera's hardware words): white lines, drawn from
 # SVG once at the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box,
-# a grid, sliders.
+# a gear, sliders.
 class_name PlainKinds
 extends RefCounted
 
@@ -18,8 +18,8 @@ const SHAPES := {
 	"arcade": '<path d="M20 3h24v9l4 8v25H16V20l4-8z"/><rect x="23" y="7" width="18" height="11" rx="1"/><path d="M16 24h32"/><path d="M26 33v-3.5"/><circle cx="26" cy="28.5" r="1.8"/><circle cx="35" cy="31" r="1.6"/><circle cx="40" cy="31" r="1.6"/><path d="M30 39h4"/>',
 	# A box: games brought over from elsewhere.
 	"port": '<path d="M32 4l20 10v20L32 44 12 34V14z"/><path d="M12 14l20 10 20-10M32 24v20"/>',
-	# Four tiles.
-	"library": '<rect x="16" y="5" width="14" height="14" rx="3"/><rect x="34" y="5" width="14" height="14" rx="3"/><rect x="16" y="23" width="14" height="14" rx="3"/><rect x="34" y="23" width="14" height="14" rx="3"/>',
+	# A gear: an engine that runs games made for it.
+	"library": '<path d="M44.5 19.0 L48.6 20.3 L48.6 27.7 L44.5 29.0 L44.4 29.3 L46.4 33.1 L41.1 38.4 L37.3 36.4 L37.0 36.5 L35.7 40.6 L28.3 40.6 L27.0 36.5 L26.7 36.4 L22.9 38.4 L17.6 33.1 L19.6 29.3 L19.5 29.0 L15.4 27.7 L15.4 20.3 L19.5 19.0 L19.6 18.7 L17.6 14.9 L22.9 9.6 L26.7 11.6 L27.0 11.5 L28.3 7.4 L35.7 7.4 L37.0 11.5 L37.3 11.6 L41.1 9.6 L46.4 14.9 L44.4 18.7z"/><circle cx="32" cy="24" r="5.5"/>',
 	# Three sliders.
 	"system": '<path d="M14 12h6.5M27.5 12H50M14 24h22.5M43.5 24H50M14 36h12.5M33.5 36H50"/><circle cx="24" cy="12" r="3.5"/><circle cx="40" cy="24" r="3.5"/><circle cx="30" cy="36" r="3.5"/>',
 	# Anything else.
