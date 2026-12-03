@@ -65,6 +65,8 @@ pub struct Catalogue {
     /// Forma add-ons (see `docs/addons.md`): the same fields, `sdk` being the Forma API range
     /// in the add-on's `addon.json`, and `permissions` its own.
     pub addons: Vec<CatalogueTheme>,
+    /// Themes for the Godot UI ([`super::godot`]).
+    pub godot: Vec<super::godot::GodotTheme>,
     /// Entries left out, and why: a catalogue with one broken entry still lists the rest.
     pub skipped: Vec<String>,
 }
@@ -100,6 +102,8 @@ struct Raw {
     themes: Vec<serde_json::Value>,
     #[serde(default)]
     addons: Vec<serde_json::Value>,
+    #[serde(default)]
+    godot: Vec<serde_json::Value>,
 }
 
 /// Reads a catalogue. Entries that are not well formed (an id that is not kebab-case, a
@@ -109,15 +113,40 @@ pub fn parse(body: &[u8]) -> std::result::Result<Catalogue, String> {
     let mut out = Catalogue::default();
     out.themes = entries(raw.themes, "", &mut out.skipped);
     out.addons = entries(raw.addons, "add-on ", &mut out.skipped);
+    out.godot = entries(raw.godot, "Godot theme ", &mut out.skipped);
     Ok(out)
 }
 
-fn entries(
+/// What every kind of entry has, checked alike.
+trait Entry: serde::de::DeserializeOwned {
+    fn id(&self) -> &str;
+    fn check(&self) -> std::result::Result<(), String>;
+}
+
+impl Entry for CatalogueTheme {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn check(&self) -> std::result::Result<(), String> {
+        check_entry(self)
+    }
+}
+
+impl Entry for super::godot::GodotTheme {
+    fn id(&self) -> &str {
+        &self.id
+    }
+    fn check(&self) -> std::result::Result<(), String> {
+        check_fields(&self.id, &self.download, &self.sha256, &self.previews)
+    }
+}
+
+fn entries<T: Entry>(
     values: Vec<serde_json::Value>,
     what: &str,
     skipped: &mut Vec<String>,
-) -> Vec<CatalogueTheme> {
-    let mut out: Vec<CatalogueTheme> = Vec::new();
+) -> Vec<T> {
+    let mut out: Vec<T> = Vec::new();
     for value in values {
         let label = format!(
             "{what}{}",
@@ -126,16 +155,16 @@ fn entries(
                 .and_then(|v| v.as_str())
                 .unwrap_or("(no id)")
         );
-        let entry = match serde_json::from_value::<CatalogueTheme>(value) {
+        let entry = match serde_json::from_value::<T>(value) {
             Ok(entry) => entry,
             Err(e) => {
                 skipped.push(format!("{label}: {e}"));
                 continue;
             }
         };
-        match check_entry(&entry) {
+        match entry.check() {
             Err(why) => skipped.push(format!("{label}: {why}")),
-            Ok(()) if out.iter().any(|t| t.id == entry.id) => {
+            Ok(()) if out.iter().any(|t| t.id() == entry.id()) => {
                 skipped.push(format!("{label}: listed twice"));
             }
             Ok(()) => out.push(entry),
@@ -145,22 +174,25 @@ fn entries(
 }
 
 pub(crate) fn check_entry(e: &CatalogueTheme) -> std::result::Result<(), String> {
-    let kebab = !e.id.is_empty()
-        && e.id.split('-').all(|p| {
-            !p.is_empty()
-                && p.chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        });
-    if !kebab {
+    check_fields(&e.id, &e.download, &e.sha256, &e.previews)
+}
+
+fn check_fields(
+    id: &str,
+    download: &str,
+    sha256: &str,
+    previews: &[String],
+) -> std::result::Result<(), String> {
+    if !super::godot::kebab(id) {
         return Err("the id must be kebab-case".into());
     }
-    if !e.download.starts_with("https://") {
+    if !download.starts_with("https://") {
         return Err("the download must be an https:// URL".into());
     }
-    if e.sha256.len() != 64 || !e.sha256.chars().all(|c| c.is_ascii_hexdigit()) {
+    if sha256.len() != 64 || !sha256.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("sha256 must be 64 hex digits".into());
     }
-    if let Some(p) = e.previews.iter().find(|p| !p.starts_with("https://")) {
+    if let Some(p) = previews.iter().find(|p| !p.starts_with("https://")) {
         return Err(format!("preview `{p}` is not an https:// URL"));
     }
     Ok(())
@@ -413,6 +445,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_godot_themes_alike() {
+        let hash = "b".repeat(64);
+        let body = format!(
+            r#"{{ "godot": [
+                {{ "id": "neon", "name": "Neon", "version": "1.0.0", "contract": 1,
+                   "download": "https://example.com/neon.pck", "sha256": "{hash}" }},
+                {{ "id": "plain-two", "name": "Plain", "version": "1.0.0", "contract": 1,
+                   "download": "http://example.com/p.pck", "sha256": "{hash}" }},
+                {{ "id": "old", "name": "Old", "version": "1.0.0",
+                   "download": "https://example.com/old.pck", "sha256": "{hash}" }}
+            ] }}"#
+        );
+        let catalogue = parse(body.as_bytes()).unwrap();
+        assert_eq!(catalogue.godot.len(), 1);
+        assert_eq!(catalogue.godot[0].id, "neon");
+        assert!(catalogue.godot[0].runs_here());
+        assert_eq!(catalogue.skipped.len(), 2, "{:?}", catalogue.skipped);
+        assert!(catalogue.skipped[0].starts_with("Godot theme plain-two: the download"));
+    }
+
+    #[test]
     fn parses_and_skips_bad_entries_with_the_reason() {
         let hash = "a".repeat(64);
         let body = format!(
@@ -453,6 +506,7 @@ mod tests {
         let catalogue = Catalogue {
             themes: vec![entry(&v2, "1.1.0")],
             addons: vec![],
+            godot: vec![],
             skipped: vec![],
         };
         assert_eq!(catalogue.update_for(&theme).unwrap().version, "1.1.0");

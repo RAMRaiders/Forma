@@ -162,6 +162,17 @@ fn rooms_here(
     rooms
 }
 
+/// The theme catalogue to use: the user's setting, else Forma's own.
+fn catalogue_url(library: &Library) -> String {
+    use forma_core::themes::catalogue::{CATALOGUE_URL_SETTING, DEFAULT_CATALOGUE_URL};
+    library
+        .setting_text(CATALOGUE_URL_SETTING)
+        .ok()
+        .flatten()
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_CATALOGUE_URL.to_owned())
+}
+
 /// What a task on a thread of its own has to say, handed to Godot at the next frame.
 enum TaskNote {
     Progress(i64, String),
@@ -1421,6 +1432,74 @@ impl FormaCore {
             return Variant::nil();
         };
         serialised("unlisted", core.library.unlisted_games(&system.to_string()))
+    }
+
+    /// The catalogue's themes for this UI, as a task (see `bluetooth`): `{ themes: [{ id, name,
+    /// version, author, description, previews, contract, runsHere }], stale, skipped }`, or
+    /// `{ error }`. From the cache while it is young; offline, the last one fetched (`stale`).
+    #[func]
+    fn theme_catalogue(&mut self) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (paths, url) = (core.paths.clone(), catalogue_url(&core.library));
+        self.spawn_task(move |_| {
+            let http = forma_core::net::UreqHttp::default();
+            let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
+            answer(
+                forma_core::themes::catalogue::fetch_catalogue(&http, &cache, &url).map(|f| {
+                    let themes: Vec<serde_json::Value> = f
+                        .data
+                        .godot
+                        .iter()
+                        .map(|t| {
+                            let mut v = serde_json::to_value(t).unwrap_or_default();
+                            v["runsHere"] = t.runs_here().into();
+                            v
+                        })
+                        .collect();
+                    serde_json::json!({
+                        "themes": themes, "stale": f.stale, "skipped": f.data.skipped,
+                    })
+                }),
+            )
+        })
+    }
+
+    /// Installs the catalogue's theme `id` (its pack checked against the catalogue), as a task:
+    /// answers the pack's file, or `{ error }`.
+    #[func]
+    fn theme_install(&mut self, id: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (paths, url, id) = (
+            core.paths.clone(),
+            catalogue_url(&core.library),
+            id.to_string(),
+        );
+        self.spawn_task(move |_| {
+            let http = forma_core::net::UreqHttp::default();
+            let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
+            answer(
+                forma_core::themes::catalogue::fetch_catalogue(&http, &cache, &url).and_then(|f| {
+                    let entry = f.data.godot.iter().find(|t| t.id == id).ok_or_else(|| {
+                        forma_core::Error::NotFound(format!("{id} is not in the catalogue"))
+                    })?;
+                    forma_core::themes::godot::install(&http, &paths, entry)
+                }),
+            )
+        })
+    }
+
+    /// Installs the theme pack at an `https://` link, checked by no one, as a task: answers
+    /// `[id, file]`, or `{ error }`. Its id is the link's file name.
+    #[func]
+    fn theme_install_link(&mut self, url: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (paths, url) = (core.paths.clone(), url.to_string());
+        self.spawn_task(move |_| {
+            let http = forma_core::net::UreqHttp::default();
+            answer(forma_core::themes::godot::install_from_link(
+                &http, &paths, &url,
+            ))
+        })
     }
 
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at
