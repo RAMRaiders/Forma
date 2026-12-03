@@ -16,6 +16,7 @@ pub mod gamelist;
 pub mod hierarchy;
 pub mod host;
 pub mod iconic;
+pub mod identify;
 pub mod import;
 pub mod input;
 pub mod launch;

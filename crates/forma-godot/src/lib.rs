@@ -233,6 +233,42 @@ pub struct FormaCore {
     jobs: Arc<forma_core::tasks::Tasks>,
     /// The jobs as they last changed, from their threads, emitted at the next frame.
     jobs_seen: Arc<Mutex<Option<Vec<forma_core::tasks::Task>>>>,
+    /// Identifies the games in the background (RetroAchievements, dumps); told what changed.
+    identifier: Arc<std::sync::OnceLock<forma_core::identify::Identifier>>,
+}
+
+/// What the background identification asks of Godot's Forma, and tells it.
+struct IdentifyEvents {
+    playing: Arc<AtomicBool>,
+    synced: Arc<Mutex<Vec<SyncNote>>>,
+    since: Instant,
+}
+
+impl forma_core::identify::Events for IdentifyEvents {
+    fn playing(&self) -> bool {
+        self.playing.load(Ordering::SeqCst)
+    }
+
+    /// The first screens are drawn by then: they never wait for the disk.
+    fn ui_started(&self) -> bool {
+        self.since.elapsed() > std::time::Duration::from_secs(3)
+    }
+
+    fn library_changed(&self, systems: Vec<String>) {
+        self.synced
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(SyncNote::Refreshed(systems));
+    }
+}
+
+impl FormaCore {
+    /// Tells the background identification, once it runs.
+    fn identify(&self, tell: impl FnOnce(&forma_core::identify::Identifier)) {
+        if let Some(identifier) = self.identifier.get() {
+            tell(identifier);
+        }
+    }
 }
 
 impl FormaCore {
@@ -726,6 +762,7 @@ impl FormaCore {
         // the loading screen waits for a moment; then the folders are watched.
         let synced = self.synced.clone();
         let passes = self.passes.clone();
+        let identifier = self.identifier.clone();
         let sync = forma_core::sync::spawn(
             paths.clone(),
             paths.database(),
@@ -734,6 +771,12 @@ impl FormaCore {
                 let note = match event {
                     SyncEvent::Refreshed(report) => {
                         passes.fetch_add(1, Ordering::SeqCst);
+                        // Files read again only when files changed, not each gamelist written.
+                        if !report.files_changed.is_empty()
+                            && let Some(identifier) = identifier.get()
+                        {
+                            identifier.systems_changed(&report.files_changed);
+                        }
                         SyncNote::Refreshed(report.changed_systems)
                     }
                     SyncEvent::ViewsChanged => SyncNote::Views,
@@ -752,6 +795,34 @@ impl FormaCore {
                     .push(note);
             },
         );
+        let _ = self
+            .identifier
+            .set(forma_core::identify::start(forma_core::identify::Context {
+                paths: paths.clone(),
+                http: Box::new(forma_core::net::UreqHttp::default()),
+                tasks: self.jobs.clone(),
+                events: Box::new(IdentifyEvents {
+                    playing: self.playing.clone(),
+                    synced: self.synced.clone(),
+                    since: Instant::now(),
+                }),
+            }));
+        // LaunchBox's data built again when an older Forma built it (a job, after the first
+        // screens and never during a game), so the scrape pages have its alternate names.
+        {
+            let (paths, jobs, playing) = (paths.clone(), self.jobs.clone(), self.playing.clone());
+            let _ = std::thread::Builder::new()
+                .name("forma-launchbox".into())
+                .spawn(move || {
+                    forma_core::scraper::upgrade_launchbox_job(
+                        &forma_core::net::UreqHttp::default(),
+                        &paths,
+                        &jobs,
+                        std::time::Duration::from_secs(90),
+                        || playing.load(Ordering::SeqCst),
+                    );
+                });
+        }
         // The connection for the status, looked at every few seconds on a thread of its own:
         // connman answers through a command, too slow for a frame.
         if let Some(network) = &network {
@@ -1131,7 +1202,10 @@ impl FormaCore {
         };
         let http = forma_core::net::UreqHttp::default();
         match batocera.ra_login(&http, &username.to_string(), &password.to_string()) {
-            Ok(name) => out.set("name", name.as_str()),
+            Ok(name) => {
+                out.set("name", name.as_str());
+                self.identify(|i| i.account_changed());
+            }
             Err(e) => out.set("error", e.to_string().as_str()),
         }
         out
@@ -1144,7 +1218,10 @@ impl FormaCore {
             return GString::from("Only on Batocera");
         };
         match batocera.ra_logout() {
-            Ok(()) => GString::new(),
+            Ok(()) => {
+                self.identify(|i| i.account_changed());
+                GString::new()
+            }
             Err(e) => GString::from(e.to_string().as_str()),
         }
     }
@@ -1170,10 +1247,23 @@ impl FormaCore {
             return false;
         };
         let json = (!value.is_nil()).then(|| from_variant(&value).to_string());
-        core.library
+        let saved = core
+            .library
             .set_setting(&key.to_string(), json.as_deref())
             .map_err(|e| godot_error!("forma: setting {key}: {e}"))
-            .is_ok()
+            .is_ok();
+        let key = key.to_string();
+        if saved
+            && (key == forma_core::net::achievements::API_KEY_SETTING
+                || key == forma_core::net::achievements::USERNAME_SETTING)
+        {
+            self.identify(|i| i.account_changed());
+        }
+        // Turned on: check what is hashed (off, the results stay until it is on again).
+        if saved && key == forma_core::dumps::SETTING && json.as_deref() != Some("false") {
+            self.identify(|i| i.dumps_changed());
+        }
+        saved
     }
 
     /// The BIOS files of every system with games that lists some: `{ system, fullname,
@@ -1689,6 +1779,10 @@ impl FormaCore {
             )
             .map_err(fail)
         })();
+        // Another account's achievements: matched and their progress asked again.
+        if result.is_ok() {
+            self.identify(|i| i.account_changed());
+        }
         GString::from(result.err().unwrap_or_default().as_str())
     }
 
@@ -2643,6 +2737,7 @@ impl FormaCore {
             .unwrap_or_default()
             .to_owned();
         let since = number("since");
+        let identifier = self.identifier.clone();
         self.spawn_task(move |_| {
             let http = forma_core::net::UreqHttp::default();
             let cache = forma_core::net::Cache::new(paths.cache_dir().join("http"));
@@ -2681,6 +2776,10 @@ impl FormaCore {
                             &http, &cache, &account, game.id, ra, "", started,
                         ) {
                             Ok(Some(session)) if !session.unlocked.is_empty() => {
+                                // What lists show of the console's games is behind now.
+                                if let Some(identifier) = identifier.get() {
+                                    identifier.unlocked_in(game.system.clone());
+                                }
                                 return serde_json::to_value(session).unwrap_or_default();
                             }
                             Ok(_) => {}
