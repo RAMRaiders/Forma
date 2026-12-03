@@ -35,6 +35,7 @@ pub mod store;
 pub mod sync;
 pub mod system_settings;
 pub mod systems;
+pub mod tasks;
 pub mod themes;
 pub mod thumbs;
 mod time;

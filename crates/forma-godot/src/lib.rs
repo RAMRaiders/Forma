@@ -229,6 +229,10 @@ pub struct FormaCore {
     passes: Arc<AtomicI64>,
     /// The connection as last looked at (every few seconds, off Godot's thread), for the status.
     link: Arc<Mutex<Option<forma_core::network::Link>>>,
+    /// Forma's heavy background work, one at a time (a scrape of systems…): the shell's cards.
+    jobs: Arc<forma_core::tasks::Tasks>,
+    /// The jobs as they last changed, from their threads, emitted at the next frame.
+    jobs_seen: Arc<Mutex<Option<Vec<forma_core::tasks::Task>>>>,
 }
 
 impl FormaCore {
@@ -454,6 +458,16 @@ impl INode for FormaCore {
                 }
             }
         }
+        let jobs = self
+            .jobs_seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(jobs) = jobs {
+            self.signals()
+                .jobs_changed()
+                .emit(&to_variant(&serde_json::to_value(jobs).unwrap_or_default()));
+        }
         let synced =
             std::mem::take(&mut *self.synced.lock().unwrap_or_else(PoisonError::into_inner));
         for note in synced {
@@ -521,6 +535,11 @@ impl FormaCore {
     #[signal]
     fn views_changed();
 
+    /// Forma's background work changed (`jobs()`'s list): one began, moved on, or ended (its
+    /// `ended` then says what it did, and it leaves the list).
+    #[signal]
+    fn jobs_changed(jobs: Variant);
+
     /// What the status shows: `{ controllers: [{ player, name, kind }], network: { kind,
     /// internet } | null }`; `kind` of a pad is xbox, playstation, nintendo or generic, of the
     /// connection ethernet, wifi or none. The network is null where Forma cannot tell.
@@ -557,6 +576,10 @@ impl FormaCore {
     #[func]
     fn start(&mut self) -> bool {
         let since = Instant::now();
+        let seen = self.jobs_seen.clone();
+        self.jobs.on_change(move |list| {
+            *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(list);
+        });
         let paths = Paths::from_env();
         let _ = forma_core::warm_library(&paths.database());
         // Theme packs from before themes were add-ons become theme add-ons, once.
@@ -2391,6 +2414,13 @@ impl FormaCore {
     /// systems, names }` or `{ kind: all }`), as a task: each progress message is the run's
     /// status as JSON; the answer its last status, or `{ error }` (one run at a time). The
     /// systems it wrote are read into the library again as it ends. The admin's only.
+    /// Forma's heavy background work now, waiting or running: `[{ id, kind, title, running,
+    /// done, total, current, ended }]`.
+    #[func]
+    fn jobs(&self) -> Variant {
+        to_variant(&serde_json::to_value(self.jobs.list()).unwrap_or_default())
+    }
+
     #[func]
     fn scrape(&mut self, scope: VarDictionary) -> i64 {
         let Some(core) = &self.core else { return -1 };
@@ -2405,19 +2435,57 @@ impl FormaCore {
                 .begin(&core.library, &scope)
                 .map_err(|e| e.to_string()),
         };
-        let (service, paths) = (core.scraper.clone(), core.paths.clone());
+        let (service, paths, jobs) = (core.scraper.clone(), core.paths.clone(), self.jobs.clone());
         self.spawn_task(move |say| {
             let ids = match begun {
                 Ok((_, ids)) => ids,
                 Err(e) => return serde_json::json!({ "error": e }),
             };
+            use forma_core::scraper::service::RunStatus;
+            use forma_core::tasks::{TaskKind, Tasks, Turn};
+            /// A run over systems is one of Forma's jobs, its card on screen, taking turns with
+            /// the others; one game's own is over in moments, and is not.
             struct Hooks<'a> {
                 say: &'a dyn Fn(&str),
                 paths: &'a forma_core::paths::Paths,
+                jobs: &'a Tasks,
+                job: Option<u64>,
+                turn: Option<Turn<'a>>,
+                stopping: &'a std::sync::atomic::AtomicBool,
             }
             impl forma_core::scraper::service::RunHooks for Hooks<'_> {
-                fn progress(&mut self, status: &forma_core::scraper::service::RunStatus) {
+                fn progress(&mut self, status: &RunStatus) {
                     (self.say)(&serde_json::to_string(status).unwrap_or_default());
+                    if let (Some(job), Some(current)) = (self.job, &status.current) {
+                        self.jobs.update(job, |t| {
+                            t.done = status.done;
+                            t.total = status.total;
+                            t.current = Some(current.clone());
+                        });
+                    }
+                }
+                fn before_game(&mut self, _status: &RunStatus) {
+                    if let Some(job) = self.job {
+                        match self.turn.as_mut() {
+                            Some(turn) => turn.share(),
+                            None => self.turn = self.jobs.turn_unless(job, self.stopping),
+                        }
+                    }
+                }
+                fn ended(&mut self, status: &RunStatus) {
+                    self.turn = None;
+                    if let Some(job) = self.job {
+                        self.jobs.update(job, |t| {
+                            t.done = status.done;
+                            t.title = if status.stopped {
+                                "Scraping stopped"
+                            } else {
+                                "Scraping done"
+                            }
+                            .to_owned();
+                        });
+                        self.jobs.end(job, Some(status.summary()));
+                    }
                 }
                 fn refresh(&mut self, system: &str) {
                     let refreshed =
@@ -2430,13 +2498,27 @@ impl FormaCore {
                 }
             }
             let http = forma_core::net::UreqHttp::default();
+            let status = service.status();
+            let job = (!status.single).then(|| {
+                jobs.add(
+                    TaskKind::Scrape,
+                    format!("Scraping {}", status.scope.as_deref().unwrap_or_default()).trim_end(),
+                )
+            });
             service.run(
                 &http,
                 &paths,
                 || Library::open(&paths.database()).map(Box::new),
                 None,
                 &ids,
-                &mut Hooks { say, paths: &paths },
+                &mut Hooks {
+                    say,
+                    paths: &paths,
+                    jobs: &jobs,
+                    job,
+                    turn: None,
+                    stopping: service.stopping(),
+                },
             );
             serde_json::to_value(service.status()).unwrap_or_default()
         })
