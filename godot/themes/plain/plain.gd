@@ -7,7 +7,8 @@ extends FormaTheme
 
 ## The column the selected group and the games stand in, and the band's height.
 const COLUMN_X := 560.0
-const BAR_Y := 300.0
+## The band of groups in the middle of the screen; over a game list it goes up.
+const BAR_Y := 460.0
 const BAR_Y_GAMES := 120.0
 const GROUP_GAP := 330.0
 const GROUP_SIZE := Vector2(440, 110)
@@ -72,9 +73,9 @@ func _ready() -> void:
 	add_child(_background)
 	_paint_background()
 
-	_clock = _label(34, TEXT)
-	_clock.position = Vector2(1480, 48)
-	_clock.size = Vector2(380, 50)
+	_clock = _label(28, TEXT)
+	_clock.position = Vector2(1480, 22)
+	_clock.size = Vector2(380, 40)
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_clock)
 	var tick := Timer.new()
@@ -226,7 +227,7 @@ func _put_logo(label: Label, system: String) -> void:
 
 ## Forma's status left of the clock, level with it.
 func status_corner() -> Vector2:
-	return Vector2(1660, 56)
+	return Vector2(1680, 26)
 
 
 func _tick() -> void:
