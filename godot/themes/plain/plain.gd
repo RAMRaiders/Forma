@@ -150,6 +150,8 @@ func _label(size: int, color: Color) -> Label:
 
 ## A logo fills more of its box than this: a badge, drawn on a filled plate.
 const BADGE_COVER := 0.6
+## The box a logo fits in, within a group's: wide ones keep clear of their neighbours.
+const LOGO_SIZE := Vector2(360, 96)
 
 
 ## A system's logo in place of its name, once made; the name stays where it has none.
@@ -180,7 +182,7 @@ func _make_logo(system: String, file: String) -> void:
 				opaque += 1
 	var badge := float(opaque) / (small.get_width() * small.get_height()) > BADGE_COVER
 	var native := Vector2(small.get_size()) * 10.0
-	var fit := minf(GROUP_SIZE.x / native.x, GROUP_SIZE.y / native.y)
+	var fit := minf(LOGO_SIZE.x / native.x, LOGO_SIZE.y / native.y)
 	var image := Image.new()
 	if image.load_svg_from_string(svg, fit) != OK:
 		return
@@ -211,7 +213,8 @@ func _put_logo(label: Label, system: String) -> void:
 	var logo := TextureRect.new()
 	logo.texture = made.texture
 	logo.material = _logo_badge if made.badge else _logo_plain
-	logo.size = GROUP_SIZE
+	logo.size = LOGO_SIZE
+	logo.position = (GROUP_SIZE - LOGO_SIZE) / 2
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -310,7 +313,8 @@ func _place_groups(index: int, animate: bool) -> void:
 	for i in _groups.size():
 		var label := _groups[i]
 		var offset: int = i - index
-		var near := offset >= -2 and offset <= GROUPS_SHOWN
+		# Over a game list the band is at the top, where the status and clock are on the right.
+		var near := offset >= -2 and offset <= (2 if in_games else GROUPS_SHOWN)
 		if not near:
 			label.visible = false
 			continue

@@ -12,5 +12,6 @@ void fragment() {
 		float light = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
 		a *= clamp((light - 0.15) / 0.6, 0.12, 1.0);
 	}
-	COLOR = vec4(tint.rgb, a * tint.a);
+	// COLOR comes in as the item's fade (its label's modulate): kept.
+	COLOR = vec4(tint.rgb, a * tint.a * COLOR.a);
 }
