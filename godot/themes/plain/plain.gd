@@ -161,16 +161,17 @@ func _show_kind(label: Label, kind: String) -> void:
 		_kinds[kind] = ImageTexture.create_from_image(image)
 	var picture := TextureRect.new()
 	picture.texture = _kinds[kind]
-	picture.position = Vector2(0, -14)
-	picture.size = Vector2(GROUP_SIZE.x, KIND_HEIGHT)
+	# Told to fit before it is sized: otherwise it keeps the picture's own size.
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.position = Vector2(0, -22)
+	picture.size = Vector2(GROUP_SIZE.x, KIND_HEIGHT)
 	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_child(picture)
 	var word := _label(30, TEXT)
 	word.text = label.text
-	word.position = Vector2(0, KIND_HEIGHT - 6)
+	word.position = Vector2(0, KIND_HEIGHT - 10)
 	word.size = Vector2(GROUP_SIZE.x, 44)
 	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_child(word)
@@ -242,10 +243,10 @@ func _put_logo(label: Label, system: String) -> void:
 	var logo := TextureRect.new()
 	logo.texture = made.texture
 	logo.material = _logo_badge if made.badge else _logo_plain
-	logo.size = LOGO_SIZE
-	logo.position = (GROUP_SIZE - LOGO_SIZE) / 2
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	logo.size = LOGO_SIZE
+	logo.position = (GROUP_SIZE - LOGO_SIZE) / 2
 	logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_child(logo)
