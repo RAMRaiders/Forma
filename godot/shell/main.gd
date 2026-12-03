@@ -74,6 +74,7 @@ func _ready() -> void:
 		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
 	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
 	_tell_ready()
+	_screensaver.apply()
 	if OS.get_environment("FORMA_BENCH") != "1":
 		Core.music("menu", {})
 	_watch_music()

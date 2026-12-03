@@ -93,7 +93,6 @@ func _ready() -> void:
 	clock_timer.timeout.connect(_tick)
 	add_child(clock_timer)
 	clock_timer.start()
-	apply()
 
 
 func _label(size: int, color: Color) -> Label:
@@ -131,7 +130,7 @@ static func read() -> Dictionary:
 	return s
 
 
-## The settings were changed: read again; the wait starts over.
+## The settings were changed, or the core has just started: read them; the wait starts over.
 func apply() -> void:
 	_settings = read()
 	if not active:
