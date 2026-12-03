@@ -151,7 +151,8 @@ func _label(size: int, color: Color) -> Label:
 
 ## A kind's picture above its name, made once per kind.
 var _kinds := {}
-const KIND_HEIGHT := 64.0
+## Within the group's box (a label clips what is outside it): the picture, then the name.
+const KIND_HEIGHT := 60.0
 
 
 func _show_kind(label: Label, kind: String) -> void:
@@ -164,14 +165,14 @@ func _show_kind(label: Label, kind: String) -> void:
 	# Told to fit before it is sized: otherwise it keeps the picture's own size.
 	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.position = Vector2(0, -22)
+	picture.position = Vector2(0, 2)
 	picture.size = Vector2(GROUP_SIZE.x, KIND_HEIGHT)
 	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	label.add_child(picture)
 	var word := _label(30, TEXT)
 	word.text = label.text
-	word.position = Vector2(0, KIND_HEIGHT - 10)
+	word.position = Vector2(0, KIND_HEIGHT + 4)
 	word.size = Vector2(GROUP_SIZE.x, 44)
 	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	label.add_child(word)
