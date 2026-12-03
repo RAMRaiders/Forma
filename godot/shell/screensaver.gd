@@ -32,6 +32,7 @@ const MAX_MISSES := 8
 ## How long "At the start" shows the game's name.
 const INFO_SECONDS := 5.0
 const FADE := 0.9
+const WAKE_SWALLOW_MS := 400
 
 ## What it asks of Forma: `blocked() -> bool` (a game runs, the keyboard is up), `active(on)`
 ## (it came or went), `see_through(on)` (a video shows under the window: nothing of Forma's may
@@ -52,6 +53,9 @@ var _clock: Label
 var _games: Array = []
 var _at := -1
 var _misses := 0
+## When it last went: what comes just after (the waking button held, repeating) is swallowed, so
+## the theme does not act on it.
+var _woke_at := -100000
 ## Counts each start and stop, so a late answer is dropped.
 var _run := 0
 var _systems := {}
@@ -149,13 +153,16 @@ func poke() -> void:
 
 
 func _input(event: InputEvent) -> void:
-	var pressed := event.is_pressed() and not event.is_echo()
-	if event is InputEventJoypadMotion:
-		pressed = absf(event.axis_value) > 0.5
-	elif event is InputEventMouseMotion:
-		pressed = false
+	# Pads reach Forma through the core, as actions: Godot's own reading of them is not used.
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		if active:
+			get_viewport().set_input_as_handled()
+		return
+	var pressed := event.is_pressed() and not event.is_echo() and not event is InputEventMouseMotion
 	if not active:
-		if pressed:
+		if Time.get_ticks_msec() - _woke_at < WAKE_SWALLOW_MS:
+			get_viewport().set_input_as_handled()
+		elif pressed:
 			poke()
 		return
 	get_viewport().set_input_as_handled()
@@ -236,6 +243,7 @@ func stop() -> void:
 	_run += 1
 	active = false
 	visible = false
+	_woke_at = Time.get_ticks_msec()
 	_swap.stop()
 	for picture in _pictures:
 		picture.texture = null
@@ -299,8 +307,8 @@ func _picture(game: Dictionary) -> bool:
 		return false
 	_front = 1 - _front
 	var picture := _pictures[_front]
-	move_child(picture, _pictures[1 - _front].get_index())
-	move_child(_pictures[1 - _front], picture.get_index())
+	# Over the last one, which it fades in on.
+	move_child(picture, maxi(picture.get_index(), _pictures[1 - _front].get_index()))
 	picture.texture = got[0]
 	picture.modulate.a = 0.0
 	picture.create_tween().tween_property(picture, "modulate:a", 1.0, FADE)
