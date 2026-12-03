@@ -62,9 +62,6 @@ var _frame_times: PackedFloat32Array = []
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(BG)
-	# Drawn straight to the window, not into a picture copied there after: one full-screen pass
-	# less for every frame, a good part of what a Pi's GPU spends on one. Nothing reads the screen.
-	RenderingServer.viewport_set_render_direct_to_screen(get_viewport().get_viewport_rid(), true)
 	_build()
 	_show_loading()
 	Core.game_started.connect(_on_game_started)
