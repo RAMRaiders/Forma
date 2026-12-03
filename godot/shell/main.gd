@@ -48,6 +48,7 @@ var _pick: ScrapePick
 var _addons: AddonsPage
 ## What a game earned, shown after it.
 var _unlocks: Unlocks
+var _status: StatusCorner
 var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
@@ -92,6 +93,8 @@ func _ready() -> void:
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
 	_open_view(view)
+	_status.visible = true
+	_show_user()
 	# More than the admin: who plays is asked first (B keeps the one in last).
 	if UsersPage.others() and OS.get_environment("FORMA_BENCH") != "1":
 		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
@@ -278,6 +281,9 @@ func _build() -> void:
 	_viewer.hooks = { "see_through": _see_through }
 	_unlocks = Unlocks.new()
 	add_child(_unlocks)
+	_status = StatusCorner.new()
+	_status.visible = false
+	add_child(_status)
 	_pick = ScrapePick.new(_menu, _keyboard, _viewer, func(id: int) -> void:
 		_theme.forget_art(id)
 		_reload_games(id))
@@ -1230,6 +1236,11 @@ func _tell_ready() -> void:
 	FileAccess.open(file + ".up", FileAccess.WRITE)
 
 
+## Who is playing, in the status: only where there is more than the admin to tell apart.
+func _show_user() -> void:
+	_status.set_user(UsersPage.current().get("name", "") if UsersPage.others() else "")
+
+
 ## Another user entered: their games, from the top of the view.
 func _entered(user: Dictionary) -> void:
 	_menu.close()
@@ -1237,6 +1248,7 @@ func _entered(user: Dictionary) -> void:
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
 	_open_view(view)
+	_show_user()
 	_menu.notify("%s is playing" % user.name)
 
 
@@ -1264,6 +1276,7 @@ func _on_game_started(_game_id: int, name: String) -> void:
 	screen = Screen.PLAYING
 	_stop_video()
 	_theme.show_screen("")
+	_status.visible = false
 	_loading.text = "Starting %s…" % name
 	_loading.visible = true
 	await get_tree().create_timer(STEP_ASIDE).timeout
@@ -1273,6 +1286,7 @@ func _on_game_started(_game_id: int, name: String) -> void:
 
 func _on_game_ended(game_id: int, seconds: int, _exit_code: int, error: String) -> void:
 	RenderingServer.render_loop_enabled = true
+	_status.visible = true
 	print("forma: game ended after %d s %s" % [seconds, error])
 	_loading.visible = false
 	_loading.text = "Forma"
@@ -1439,7 +1453,10 @@ func _use_theme(theme: Dictionary) -> bool:
 	_theme_id = theme.id
 	_theme.quality = ThemeStore.quality()
 	_theme.systems = systems
+	_status.corner = _theme.status_corner()
+	_status.theme_draws = _theme.show_status
 	add_child(_theme)
+	_status.redraw()
 	move_child(_theme, 0)
 	for rect in _backdrop:
 		move_child(rect, 0)
@@ -1913,6 +1930,10 @@ func _bench() -> void:
 		var hosting: bool = Core.launch_with(games[game_index].id, { "netplay": { "mode": "host", "password": "pw" } })
 		ended = await Core.game_ended
 		print("forma bench: netplay host started %s, error '%s'" % [hosting, ended[3]])
+	_status.set_user("Bench")
+	await get_tree().process_frame
+	await get_tree().process_frame
+	print("forma bench: status %s, %d drawn, ends at %s" % [JSON.stringify(Core.status()), _status.get_child_count() - 1, _status.position + _status.size])
 	# A game put in a folder: the watcher finds it, and the list shown has it.
 	var rom := OS.get_environment("FORMA_USERDATA").path_join("roms/nes/Bench Newcomer.nes")
 	var items_before: int = levels[-1].listing.items.size()

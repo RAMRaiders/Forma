@@ -227,6 +227,8 @@ pub struct FormaCore {
     synced: Arc<Mutex<Vec<SyncNote>>>,
     /// Passes the sync has made over the disk, the start's first among them.
     passes: Arc<AtomicI64>,
+    /// The connection as last looked at (every few seconds, off Godot's thread), for the status.
+    link: Arc<Mutex<Option<forma_core::network::Link>>>,
 }
 
 impl FormaCore {
@@ -519,6 +521,30 @@ impl FormaCore {
     #[signal]
     fn views_changed();
 
+    /// What the status shows: `{ controllers: [{ player, name, kind }], network: { kind,
+    /// internet } | null }`; `kind` of a pad is xbox, playstation, nintendo or generic, of the
+    /// connection ethernet, wifi or none. The network is null where Forma cannot tell.
+    #[func]
+    fn status(&self) -> Variant {
+        let controllers: Vec<serde_json::Value> = self
+            .core
+            .as_ref()
+            .and_then(|core| core.input.as_ref())
+            .map(InputHandle::controllers)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|c| {
+                serde_json::json!({
+                    "player": c.index + 1,
+                    "kind": input::controller_kind(&c.guid, &c.name),
+                    "name": c.name,
+                })
+            })
+            .collect();
+        let network = *self.link.lock().unwrap_or_else(PoisonError::into_inner);
+        to_variant(&serde_json::json!({ "controllers": controllers, "network": network }))
+    }
+
     /// The sync's passes over the disk so far: the loading screen waits for the first.
     #[func]
     fn passes(&self) -> i64 {
@@ -703,6 +729,23 @@ impl FormaCore {
                     .push(note);
             },
         );
+        // The connection for the status, looked at every few seconds on a thread of its own:
+        // connman answers through a command, too slow for a frame.
+        if let Some(network) = &network {
+            let network = network.clone();
+            let link = self.link.clone();
+            std::thread::Builder::new()
+                .name("forma-link".into())
+                .spawn(move || {
+                    loop {
+                        let now = network.link().ok();
+                        *link.lock().unwrap_or_else(PoisonError::into_inner) = now;
+                        std::thread::sleep(std::time::Duration::from_secs(5));
+                    }
+                })
+                .map_err(|e| godot_warn!("forma: no connection status: {e}"))
+                .ok();
+        }
         self.core = Some(Core {
             paths,
             library,

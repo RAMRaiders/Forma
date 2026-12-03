@@ -129,13 +129,25 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, done)))
 
 
-## A game's art changed (turned, removed): what is kept of it goes, so it is read again.
 ## After a game, what it earned on RetroAchievements (`{ game, unlocked, points }`): a theme
 ## that draws it itself answers true; otherwise Forma shows its own card.
 func show_unlocks(_session: Dictionary) -> bool:
 	return false
 
 
+## Who is playing, the pads and the connection (`{ user, controllers: [{ player, name, kind }],
+## network: { kind, internet } | null }`), each time it changes: a theme that draws it itself
+## answers true; otherwise Forma draws its own, ending at `status_corner`.
+func show_status(_status: Dictionary) -> bool:
+	return false
+
+
+## The top-right corner of Forma's status, in screen pixels (1920×1080): it grows leftwards.
+func status_corner() -> Vector2:
+	return Vector2(1872, 52)
+
+
+## A game's art changed (turned, removed): what is kept of it goes, so it is read again.
 func forget_art(game_id: int) -> void:
 	for key: String in _art_cache.keys():
 		if key.begins_with("%d/" % game_id):
