@@ -35,6 +35,8 @@ var _video_rest := 0
 var _theme: FormaTheme
 var _screensaver: Screensaver
 var _viewer: Viewer
+## Kept: an update installed is remembered while Forma runs (its page then offers the restart).
+var _updates: UpdatesPage
 var _theme_id := ""
 var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
@@ -184,6 +186,7 @@ func _build() -> void:
 		"art": func(id: int, kind: String, width: int, done: Callable) -> void:
 			_theme.request_art(id, kind, width, done),
 	}
+	_updates = UpdatesPage.new(_menu, _power)
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
 	add_child(_viewer)
@@ -306,7 +309,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "Screensaver", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -369,6 +372,10 @@ func _all_start_rows() -> Array:
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
+		{ "label": "Batocera updates", "detail": "The version this box runs, and the newest",
+			"run": func() -> void:
+				_menu.notify("Checking…")
+				_menu.push("Batocera updates", await _updates.rows()) },
 		{ "label": "Controllers", "detail": "Pads in use, Bluetooth, pairing a new one",
 			"run": func() -> void: _menu.push("Controllers", await ControllersPage.new(_menu).rows()) },
 		{ "label": "Network", "detail": "Wi-Fi and Ethernet",
@@ -1552,6 +1559,8 @@ func _bench() -> void:
 		_screensaver.active, _screensaver._games.size(), _screensaver._pictures[_screensaver._front].texture != null])
 	_screensaver.stop()
 	Core.set_setting("screensaver", null)
+	var update_rows := await _updates.rows()
+	print("forma bench: updates %d rows, first %s · %s" % [update_rows.size(), update_rows[0].label, update_rows[0].get("detail", "")])
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _catalogue_rows()
