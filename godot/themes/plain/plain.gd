@@ -144,6 +144,11 @@ func _label(size: int, color: Color) -> Label:
 	return label
 
 
+## Forma's status left of the clock, level with it.
+func status_corner() -> Vector2:
+	return Vector2(1660, 56)
+
+
 func _tick() -> void:
 	var now := Time.get_datetime_dict_from_system()
 	_clock.text = "%d/%d  %02d:%02d" % [now.day, now.month, now.hour, now.minute]
