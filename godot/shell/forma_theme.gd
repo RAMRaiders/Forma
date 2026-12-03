@@ -1,0 +1,137 @@
+# The theme contract (#341). A theme draws the browsing, and only that: a level of groups
+# (systems, makers, genres, years, the user's own) and a group's games. Forma keeps everything
+# else: where the user is, the pad, the menus, the loading screen, launching. It calls these as
+# the user moves, and a theme answers by drawing.
+#
+# A theme is a script (or a scene whose root has one) extending FormaTheme, drawn full screen at
+# 1920×1080 under Forma's menus. Its files are a Godot pack (.pck or .zip) holding
+# res://themes/<id>/theme.json and what that names, installed as <id>.pck in Forma's themes
+# folder (see ThemeStore). theme.json: { "name", "version", "author", "description", "main":
+# "res://themes/<id>/<file>.gd or .tscn" }. A pack cannot replace Forma's own files.
+#
+# Keep the Pi in mind (the PC has room to spare): move things with tweens of position, scale and
+# opacity; no endless animations at `light`; art comes decoded off the main thread
+# (`request_art`).
+class_name FormaTheme
+extends Control
+
+## How much the box can draw: `light` (Pi 4), `normal` (Pi 5) or `full` (a PC). Set by Forma
+## before `warm_up`; a theme draws less at `light`.
+var quality := "normal"
+## The systems by name, `{ name, fullname, maker, year, games }`, for what a system's card says.
+var systems := {}
+
+var _art_cache := {}
+## Decodes still running: waited for before the theme goes, so none ends on a freed one.
+var _decoding: Array[int] = []
+
+
+# --- What Forma calls ------------------------------------------------------------------------
+
+## Behind the loading screen, once: draw what the first screens will show, so that nothing is
+## prepared on the first real move (on the Pi that was a 135 ms pause). `groups`: the first
+## level's items; `games`: a few games. May be awaited.
+func warm_up(_groups: Array, _games: Array) -> void:
+	pass
+
+
+## Which screen shows: `groups`, `games`, or `` (none: loading, or a game running).
+func show_screen(_which: String) -> void:
+	pass
+
+
+## A level of groups to draw. `group_by` is `system` when they are systems (each item's `key`
+## is then the system's name: `system_of`), else the property grouped by (`genre`, `year`…).
+func show_groups(_items: Array, _group_by: String) -> void:
+	pass
+
+
+## The group at `index` is selected. `animate` is false when a level is first shown.
+func select_group(_index: int, _animate: bool) -> void:
+	pass
+
+
+## A group's games to draw: the core's games, `{ id, name, system, releaseDate, genre, players,
+## favorite… }`.
+func show_games(_games: Array) -> void:
+	pass
+
+
+func select_game(_index: int, _animate: bool) -> void:
+	pass
+
+
+## How many games left and right move by.
+func page_size() -> int:
+	return 13
+
+
+## A word for the user where the selection is: `No games yet`, a game that did not start.
+func show_message(_text: String) -> void:
+	pass
+
+
+# --- Helpers for themes ----------------------------------------------------------------------
+
+static func item_name(item: Dictionary) -> String:
+	if item.has("label"):
+		return item.label if item.label != "" else "Unknown"
+	return item.get("name", "")
+
+
+## The system a group is, when the level groups by system; empty otherwise.
+func system_of(item: Dictionary, group_by: String) -> Dictionary:
+	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
+
+
+## A game's year, genre and players, as words: ["1991", "Platform", "1-2 players"].
+static func game_facts(game: Dictionary) -> Array[String]:
+	var out: Array[String] = []
+	var released = game.get("releaseDate")
+	if released is String and released.length() >= 4:
+		out.append(released.substr(0, 4))
+	if game.get("genre") is String:
+		out.append(game.genre)
+	var players = game.get("players")
+	if players is String:
+		out.append("1 player" if players == "1" else "%s players" % players)
+	return out
+
+
+## A game's art of `kind` (`image`, `thumbnail`, `marquee`…) at `width`, decoded off the main
+## thread: `done(game_id, texture)` follows, at once when it is cached, never when there is none.
+## Check the game is still the one wanted before showing it.
+func request_art(game_id: int, kind: String, width: int, done: Callable) -> void:
+	var key := "%d/%s/%d" % [game_id, kind, width]
+	if _art_cache.has(key):
+		done.call(game_id, _art_cache[key])
+		return
+	var file: String = Core.art(game_id, kind, width)
+	if file == "":
+		return
+	# Finished decodes are waited for (each must be, once) and let go.
+	for task in _decoding.duplicate():
+		if WorkerThreadPool.is_task_completed(task):
+			WorkerThreadPool.wait_for_task_completion(task)
+			_decoding.erase(task)
+	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, done)))
+
+
+func _decode(key: String, game_id: int, file: String, done: Callable) -> void:
+	var image := Image.load_from_file(file)
+	if image != null:
+		_decoded.call_deferred(key, game_id, image, done)
+
+
+func _decoded(key: String, game_id: int, image: Image, done: Callable) -> void:
+	var texture := ImageTexture.create_from_image(image)
+	if _art_cache.size() > 64:
+		_art_cache.clear()
+	_art_cache[key] = texture
+	done.call(game_id, texture)
+
+
+func _exit_tree() -> void:
+	for task in _decoding:
+		WorkerThreadPool.wait_for_task_completion(task)
+	_decoding.clear()

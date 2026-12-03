@@ -1,0 +1,7 @@
+{
+  "name": "Plain",
+  "version": "1.0.0",
+  "author": "Forma",
+  "description": "Forma's own look: cards for the groups, a list beside the box art",
+  "main": "res://themes/plain/plain.gd"
+}
