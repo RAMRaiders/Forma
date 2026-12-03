@@ -1064,7 +1064,7 @@ func _bench() -> void:
 	_menu.open("Netplay", netplay.rows())
 	await _settle()
 	_shot(shots, "netplay")
-	var lobby = Core.netplay_lobby(false)
+	var lobby = await Core.task(Core.netplay_lobby(false))
 	var joinable := 0
 	if lobby is Dictionary and lobby.has("data"):
 		for room: Dictionary in lobby.data:

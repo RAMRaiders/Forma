@@ -79,22 +79,15 @@ func _save(key: String, value: String, done: String) -> void:
 	_menu.notify(done)
 
 
-## Lets a message draw before the next call waits on the network.
-func _waiting(message: String) -> void:
-	_menu.notify(message)
-	await _menu.get_tree().process_frame
-	await _menu.get_tree().process_frame
-
-
 func _lobby_rows() -> Array:
-	await _waiting("Asking the lobby…")
+	_menu.notify("Asking the lobby…")
 	var toggle := { "label": "Showing: every room" if _everything else "Showing: rooms for your games",
 		"detail": "A: only games on this box" if _everything \
 			else "Games on this box, answering within a second. A: every room",
 		"run": func() -> void:
 			_everything = not _everything
 			_menu.refresh(await _lobby_rows()) }
-	var got = Core.netplay_lobby(not _everything)
+	var got = await Core.task(Core.netplay_lobby(not _everything))
 	if not got is Dictionary or got.has("error"):
 		return [toggle, { "label": "The lobby does not answer",
 			"detail": "%s. A: try again" % (got.error if got is Dictionary else "No answer"),
@@ -111,8 +104,8 @@ func _lobby_rows() -> Array:
 
 
 func _lan_rows() -> Array:
-	await _waiting("Listening on this network…")
-	var rooms = Core.netplay_lan()
+	_menu.notify("Listening on this network…")
+	var rooms = await Core.task(Core.netplay_lan())
 	var out := [{ "label": "Look again", "detail": "RetroArch hosts answer on this network; not those behind a relay",
 		"run": func() -> void: _menu.refresh(await _lan_rows()) }]
 	for room: Dictionary in (rooms if rooms is Array else []):
