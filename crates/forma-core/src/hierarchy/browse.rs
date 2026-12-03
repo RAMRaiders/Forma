@@ -484,7 +484,8 @@ fn label(key: GroupKey, value: &str) -> String {
         (GroupKey::Hardware, "computer") => "Computers".to_owned(),
         (GroupKey::Hardware, "arcade") => "Arcade".to_owned(),
         (GroupKey::Hardware, "port") => "Ports".to_owned(),
-        (GroupKey::Hardware, "library") => "Apps".to_owned(),
+        // Systems that run games made for an engine (pygame and the like).
+        (GroupKey::Hardware, "library") => "Engines".to_owned(),
         (GroupKey::Hardware, "system") => "Tools".to_owned(),
         (_, v) => v.to_owned(),
     }
