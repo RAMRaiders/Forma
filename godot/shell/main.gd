@@ -41,6 +41,9 @@ var _theme_id := ""
 var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
 var _song: Label
+## A scraper run's progress, bottom right; the page that sets it up.
+var _scrape_line: Label
+var _scraper: ScraperPage
 var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
@@ -187,6 +190,7 @@ func _build() -> void:
 			_theme.request_art(id, kind, width, done),
 	}
 	_updates = UpdatesPage.new(_menu, _power)
+	_scraper = ScraperPage.new(_menu, _keyboard, _scrape)
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
 	add_child(_viewer)
@@ -206,6 +210,13 @@ func _build() -> void:
 	_song.modulate.a = 0.0
 	add_child(_song)
 	move_child(_song, _menu.get_index())
+	_scrape_line = _label(26, TEXT)
+	_scrape_line.position = Vector2(960, 1000)
+	_scrape_line.size = Vector2(912, 40)
+	_scrape_line.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_scrape_line.visible = false
+	add_child(_scrape_line)
+	move_child(_scrape_line, _menu.get_index())
 
 	_hud = _label(22, ACCENT)
 	_hud.position = Vector2(24, 16)
@@ -309,7 +320,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Scraper", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -355,6 +366,8 @@ func _all_start_rows() -> Array:
 			"run": func() -> void: _menu.push("Magazines", _magazine_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
+		{ "label": "Scraper", "detail": "Boxes, videos and details from the web: accounts, regions, scraping",
+			"run": func() -> void: _menu.push("Scraper", _scraper.rows()) },
 		{ "heading": "Play", "label": "Achievements",
 			"detail": "Your RetroAchievements account and how achievements work",
 			"run": func() -> void: _menu.push("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows()) },
@@ -465,6 +478,10 @@ func _game_rows(game: Dictionary, same := []) -> Array:
 	if UsersPage.current().admin:
 		rows.insert(at, { "label": "Edit details", "detail": "Its name, description and more, by hand",
 			"run": func() -> void: _menu.push("Edit %s" % game.name, _edit_rows(game.id)) })
+		rows.insert(at, { "label": "Scrape this game", "detail": "Its box, video and details, from the services on under Start → Scraper",
+			"run": func() -> void:
+				_menu.close()
+				_scrape({ "kind": "game", "id": game.id }) })
 		return rows
 	# Another user's: their list, not the pool, the emulators nor the collections.
 	rows = rows.filter(func(r: Dictionary) -> bool:
@@ -701,6 +718,39 @@ func _reload_games(id: int) -> void:
 			at = i
 	_theme.show_games(games)
 	_select_game(at, false)
+
+
+# --- Scraping ------------------------------------------------------------------------------
+
+## Scrapes `scope` in the background, its progress on a line at the bottom; at the end, what it
+## did, and the games shown read again with their new art.
+func _scrape(scope: Dictionary) -> void:
+	_scrape_line.visible = true
+	_scrape_line.text = "Scraping…"
+	var follow := func(message: String) -> void:
+		var status = JSON.parse_string(message)
+		if not status is Dictionary or not status.get("running", false):
+			return
+		var bits := ["Scraping %s" % status.get("scope", "")]
+		if status.get("total", 0) > 1:
+			bits.append("%d of %d" % [status.done, status.total])
+		if status.get("current") is String:
+			bits.append(status.current)
+		_scrape_line.text = " · ".join(bits)
+	var got = await Core.task(Core.scrape(scope), follow)
+	_scrape_line.visible = false
+	if not got is Dictionary:
+		return
+	if got.has("error"):
+		_menu.notify("Not scraped: %s" % got.error)
+		return
+	_menu.notify("%s: %s" % ["Scraping stopped" if got.get("stopped", false) else "Scraping done", ScraperPage.summary(got)])
+	if scope.kind == "game":
+		_theme.forget_art(scope.id)
+	if screen == Screen.GAMES and game_index >= 0 and game_index < games.size():
+		var id: int = games[game_index].id
+		_theme.forget_art(id)
+		_reload_games(id)
 
 
 func _in_collections(game_id: int) -> String:
@@ -1561,6 +1611,19 @@ func _bench() -> void:
 	Core.set_setting("screensaver", null)
 	var update_rows := await _updates.rows()
 	print("forma bench: updates %d rows, first %s · %s" % [update_rows.size(), update_rows[0].label, update_rows[0].get("detail", "")])
+	var scraper_rows := _scraper.rows()
+	var scraper_settings: Dictionary = Core.scraper("settings", {})
+	var sources: Array = scraper_settings.sources.map(func(x: Dictionary) -> Dictionary: return { "id": x.id, "enabled": x.enabled })
+	print("forma bench: scraper %d rows (%s · %s), %d sources, profile %d rows, accounts %d rows, scrape %d rows" % [
+		scraper_rows.size(), scraper_rows[0].label, scraper_rows[0].get("detail", ""), sources.size(),
+		_scraper._profile_rows().size(), _scraper._accounts_rows().size(), _scraper._scrape_rows().size()])
+	if test_library:
+		# Offline: every source off, so a run finds nobody to ask, and says so.
+		Core.scraper("configure", { "sources": sources.map(func(x: Dictionary) -> Dictionary: return { "id": x.id, "enabled": false }) })
+		var ran = await Core.task(Core.scrape({ "kind": "game", "id": games[game_index].id }))
+		var again = await Core.task(Core.scrape({ "kind": "nothing" }))
+		Core.scraper("configure", { "sources": sources })
+		print("forma bench: scrape with no sources: %s; bad scope: %s" % [ScraperPage.summary(ran), again.get("error", "")])
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _catalogue_rows()
