@@ -36,6 +36,8 @@ const BACKGROUND_SIZE := Vector2i(960, 540)
 var _background: TextureRect
 var _hole: ShaderMaterial
 var _clock: Label
+## Breadcrumbs, top left, level with the clock.
+var _trail: Label
 
 var _bar: Control
 var _groups: Array[Label] = []
@@ -78,6 +80,10 @@ func _ready() -> void:
 	_clock.size = Vector2(380, 40)
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_clock)
+	_trail = _label(24, DIM)
+	_trail.position = Vector2(96, 26)
+	_trail.size = Vector2(1100, 36)
+	add_child(_trail)
 	var tick := Timer.new()
 	tick.wait_time = 10.0
 	tick.timeout.connect(_tick)
@@ -255,6 +261,10 @@ func _put_logo(label: Label, system: String) -> void:
 	label.self_modulate.a = 0.0
 
 
+func show_trail(labels: Array) -> void:
+	_trail.text = "  ›  ".join(PackedStringArray(labels))
+
+
 ## Kinds of system (consoles, handhelds…), then systems, then games.
 func suggested_view() -> String:
 	return "kind-system"
@@ -288,6 +298,7 @@ func show_screen(which: String) -> void:
 	var games := which == "games"
 	_bar.visible = which != ""
 	_clock.visible = which != ""
+	_trail.visible = which != ""
 	# In a group the band moves up, its neighbours fade, and the games come in below.
 	var tween := _bar.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	tween.tween_property(_bar, "position:y", BAR_Y_GAMES if games else BAR_Y, MOVE)

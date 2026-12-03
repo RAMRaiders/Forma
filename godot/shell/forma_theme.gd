@@ -113,6 +113,12 @@ func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
 
 
+## Where the user is, from the view's top: the groups opened to get here (`["Consoles",
+## "Mega Drive"]`), empty at the top. A theme may show it as breadcrumbs.
+func show_trail(_labels: Array) -> void:
+	pass
+
+
 ## The view this theme shows the library best in, used where the user chose none: a view's
 ## id (`kind-system`, `systems`…), or "" for Forma's default.
 func suggested_view() -> String:
