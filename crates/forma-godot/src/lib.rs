@@ -1686,6 +1686,37 @@ impl FormaCore {
         })
     }
 
+    /// Up to `limit` (at most 200) games in a random order, each with one of the `media` kinds;
+    /// only favourites, or only `system`'s (when not empty). The screensaver's come from here.
+    #[func]
+    fn random_games(
+        &self,
+        media: PackedStringArray,
+        limit: i64,
+        favorites: bool,
+        system: GString,
+    ) -> Variant {
+        let Some(core) = &self.core else {
+            return Variant::nil();
+        };
+        let media: Vec<String> = media.as_slice().iter().map(ToString::to_string).collect();
+        let kinds: Vec<&str> = media.iter().map(String::as_str).collect();
+        let system = system.to_string();
+        let limit = usize::try_from(limit.clamp(0, 200)).unwrap_or(0);
+        match core.library.random_games(
+            &kinds,
+            limit,
+            favorites,
+            (!system.is_empty()).then_some(system.as_str()),
+        ) {
+            Ok(games) => to_variant(&serde_json::to_value(games).unwrap_or_default()),
+            Err(e) => {
+                godot_error!("forma: random games: {e}");
+                Variant::nil()
+            }
+        }
+    }
+
     /// The file to show for a game's art of `kind` (`image`, `thumbnail`, `marquee`…) at
     /// `width`: the resized copy when it is made, else the original (and the copy is made in
     /// the background). Empty when the game has none.

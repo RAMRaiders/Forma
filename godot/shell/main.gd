@@ -33,6 +33,7 @@ var _video_on := false
 ## Counts rests: a video asked for after a move that came later is not shown.
 var _video_rest := 0
 var _theme: FormaTheme
+var _screensaver: Screensaver
 var _theme_id := ""
 var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
@@ -166,6 +167,25 @@ func _build() -> void:
 	# Over the menu: it answers what the menu asks.
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
+	_screensaver = Screensaver.new()
+	_screensaver.hooks = {
+		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open(),
+		"active": func(on: bool) -> void:
+			# The theme's video goes while it shows, and comes back after.
+			if on:
+				_stop_video()
+			elif screen == Screen.GAMES:
+				_rest_on_game(),
+		"see_through": func(on: bool) -> void:
+			_set_hole(get_viewport_rect() if on else Rect2())
+			_theme.visible = not on
+			_menu.visible = not on,
+		"system": _shown_system,
+		"launch": _launch,
+		"art": func(id: int, kind: String, width: int, done: Callable) -> void:
+			_theme.request_art(id, kind, width, done),
+	}
+	add_child(_screensaver)
 	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
 		func(key: String, value) -> String:
 			var error: String = Core.set_system_setting(key, value)
@@ -284,7 +304,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Emulator options", "Theme", "Audio", "Screensaver", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -338,6 +358,8 @@ func _all_start_rows() -> Array:
 			"run": _open_options.bind("", -1, "Emulator options") },
 		{ "label": "Audio", "detail": "The menu music: what plays, volume, web radios",
 			"run": func() -> void: _menu.push("Audio", await MusicPage.new(_menu, _keyboard).rows()) },
+		{ "label": "Screensaver", "detail": "When it starts, and what it shows",
+			"run": func() -> void: _menu.push("Screensaver", _screensaver.rows(_menu)) },
 		{ "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
 			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
 		{ "heading": "System", "label": "System settings",
@@ -1120,6 +1142,20 @@ func _back() -> void:
 		get_tree().quit()
 
 
+## The system shown, for the screensaver's "Selected system": the selected game's, or the
+## selected group's when the groups are systems; else none.
+func _shown_system() -> String:
+	if screen == Screen.GAMES and not games.is_empty():
+		return games[game_index].system
+	var level: Dictionary = levels[-1] if not levels.is_empty() else {}
+	if screen == Screen.GROUPS and level.listing.get("groupBy", "") == "system":
+		var items: Array = level.listing.items
+		var at: int = level.get("index", 0)
+		if at < items.size():
+			return items[at].get("key", "")
+	return ""
+
+
 func _select_group(index: int, animate := true) -> void:
 	var level: Dictionary = levels[-1]
 	level.index = clampi(index, 0, level.listing.items.size() - 1)
@@ -1253,6 +1289,14 @@ func _bench() -> void:
 	var themes := ThemeStore.themes()
 	print("forma bench: themes %s; in use %s at %s; %d rows" % [", ".join(themes.map(func(t: Dictionary) -> String: return t.id)),
 		_theme_id, _theme.quality, _theme_rows().size()])
+	var saver := _screensaver.rows(_menu)
+	Core.set_setting("screensaver", { "type": "slideshow", "after": 0 })
+	_screensaver.start()
+	await get_tree().create_timer(1.0).timeout
+	print("forma bench: screensaver %d rows, active %s, %d games, picture %s" % [saver.size(),
+		_screensaver.active, _screensaver._games.size(), _screensaver._pictures[_screensaver._front].texture != null])
+	_screensaver.stop()
+	Core.set_setting("screensaver", null)
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
 	var shop := await _catalogue_rows()
