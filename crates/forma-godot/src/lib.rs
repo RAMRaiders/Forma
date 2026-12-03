@@ -2098,6 +2098,82 @@ impl FormaCore {
         })
     }
 
+    /// What every source that is on and set up offers for one game, to pick from by hand, as
+    /// a task: the core's `Offers`, or `{ error }`. The admin's only.
+    #[func]
+    fn scraper_offers(&mut self, game_id: i64) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let (service, paths) = (core.scraper.clone(), core.paths.clone());
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can scrape" });
+            }
+            let http = forma_core::net::UreqHttp::default();
+            let offers = Library::open(&paths.database())
+                .and_then(|library| service.offers(&http, &paths, &library, None, game_id));
+            match offers {
+                Ok(offers) => serde_json::to_value(offers).unwrap_or_default(),
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
+    /// A small picture of one of the offers, as a task: `{ preview }`, a JPEG data URL, or
+    /// empty when it is not a picture or cannot be fetched.
+    #[func]
+    fn scraper_preview(&mut self, offer: i64) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let service = core.scraper.clone();
+        self.spawn_task(move |_| {
+            let http = forma_core::net::UreqHttp::default();
+            let preview = usize::try_from(offer)
+                .ok()
+                .and_then(|offer| service.preview(&http, offer));
+            serde_json::json!({ "preview": preview.unwrap_or_default() })
+        })
+    }
+
+    /// Writes what was picked from the offers for a game (`text`: field to value; `media`: the
+    /// offers' ids), then reads its system again; as a task. Answers `{ problems }` (what could
+    /// not be saved) or `{ error }`. The admin's only.
+    #[func]
+    fn scraper_apply(&mut self, game_id: i64, text: VarDictionary, media: VarArray) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let (service, paths) = (core.scraper.clone(), core.paths.clone());
+        let text: std::collections::BTreeMap<String, String> =
+            serde_json::from_value(from_variant(&text.to_variant())).unwrap_or_default();
+        let media: Vec<usize> =
+            serde_json::from_value(from_variant(&media.to_variant())).unwrap_or_default();
+        self.spawn_task(move |_| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can scrape" });
+            }
+            let http = forma_core::net::UreqHttp::default();
+            let applied = service.apply(
+                &http,
+                &paths,
+                || Library::open(&paths.database()).map(Box::new),
+                game_id,
+                &text,
+                &media,
+                |system| {
+                    let refreshed = Library::open(&paths.database()).and_then(|mut library| {
+                        library.refresh_systems(&paths, &[system.to_owned()])
+                    });
+                    if let Err(e) = refreshed {
+                        eprintln!("forma: {system} not read again: {e}");
+                    }
+                },
+            );
+            match applied {
+                Ok(problems) => serde_json::json!({ "problems": problems }),
+                Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
     /// Batocera's own updates, as a task. `check`: `{ current, latest, channel, available }`
     /// from Batocera's update server. `install`: runs `batocera-upgrade` (gigabytes; it takes
     /// effect after a restart), saying `message` or `message N%` on the way; `{}` when done.

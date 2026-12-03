@@ -44,6 +44,7 @@ var _song: Label
 ## A scraper run's progress, bottom right; the page that sets it up.
 var _scrape_line: Label
 var _scraper: ScraperPage
+var _pick: ScrapePick
 var _last_song := ""
 var _cover: ColorRect
 var _menu: Menu
@@ -193,6 +194,9 @@ func _build() -> void:
 	_scraper = ScraperPage.new(_menu, _keyboard, _scrape)
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
+	_pick = ScrapePick.new(_menu, _keyboard, _viewer, func(id: int) -> void:
+		_theme.forget_art(id)
+		_reload_games(id))
 	add_child(_viewer)
 	add_child(_screensaver)
 	_system_settings = SettingsPages.new(_menu, _keyboard, Core.system_settings,
@@ -478,6 +482,8 @@ func _game_rows(game: Dictionary, same := []) -> Array:
 	if UsersPage.current().admin:
 		rows.insert(at, { "label": "Edit details", "detail": "Its name, description and more, by hand",
 			"run": func() -> void: _menu.push("Edit %s" % game.name, _edit_rows(game.id)) })
+		rows.insert(at, { "label": "Pick what is saved", "detail": "What each scraper has for it, to choose from by hand",
+			"run": _pick.open.bind(game) })
 		rows.insert(at, { "label": "Scrape this game", "detail": "Its box, video and details, from the services on under Start → Scraper",
 			"run": func() -> void:
 				_menu.close()
@@ -1622,7 +1628,16 @@ func _bench() -> void:
 		Core.scraper("configure", { "sources": sources.map(func(x: Dictionary) -> Dictionary: return { "id": x.id, "enabled": false }) })
 		var ran = await Core.task(Core.scrape({ "kind": "game", "id": games[game_index].id }))
 		var again = await Core.task(Core.scrape({ "kind": "nothing" }))
+		await _pick.open(games[game_index])
+		var picking: Array = _menu._pages[-1].rows if _menu.is_open() else []
+		var asked_first := _menu.showing() if _menu.is_open() else ""
+		_pick._text["developer"] = "Bench"
+		var stays := _pick._leave()
+		var asks := _menu.showing()
+		_menu.close()
 		Core.scraper("configure", { "sources": sources })
+		print("forma bench: pick page %s, %d rows (%s · %s); leaving with a change: goes %s, asks %s" % [asked_first, picking.size(),
+			picking[0].label if not picking.is_empty() else "", picking[0].get("detail", "") if not picking.is_empty() else "", stays, asks])
 		print("forma bench: scrape with no sources: %s; bad scope: %s" % [ScraperPage.summary(ran), again.get("error", "")])
 	var audio := await MusicPage.new(_menu, _keyboard).rows()
 	print("forma bench: audio %d rows, first %s · %s" % [audio.size(), audio[0].label, audio[0].get("detail", "")])
