@@ -7,7 +7,7 @@
 //! waits on the network or on decoding art.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Instant, SystemTime};
 
@@ -18,6 +18,7 @@ use forma_core::input::{self, Action, InputEvent, InputHandle, InputOptions};
 use forma_core::launch::{self, LaunchRequest};
 use forma_core::net::netplay;
 use forma_core::options::{Options, Scope};
+use forma_core::sync::{SyncEvent, SyncHandle, SyncOptions};
 use forma_core::system_settings::SystemSettings;
 use forma_core::systems::{System, load_systems};
 use forma_core::thumbs::{self, Thumbnailer, Thumbs};
@@ -97,6 +98,9 @@ struct Core {
     pages: Arc<forma_core::magazines::Reader>,
     /// The scraper: its sources (add-ons among them), settings and the run.
     scraper: Arc<forma_core::scraper::service::Scraping>,
+    /// Keeps the library in line with the disk: a pass at start, then the folders watched.
+    /// Dropped last, which stops it.
+    _sync: SyncHandle,
 }
 
 impl Core {
@@ -184,6 +188,14 @@ fn catalogue_url(library: &Library) -> String {
         .unwrap_or_else(|| DEFAULT_CATALOGUE_URL.to_owned())
 }
 
+/// What the library's sync found, from its thread, emitted at the next frame.
+enum SyncNote {
+    /// A pass ended: the systems whose shown content changed (none: nothing to redraw).
+    Refreshed(Vec<String>),
+    /// A view file in the user's folder changed.
+    Views,
+}
+
 /// What a task on a thread of its own has to say, handed to Godot at the next frame.
 enum TaskNote {
     Progress(i64, String),
@@ -211,6 +223,10 @@ pub struct FormaCore {
     /// Tasks' notes, from their threads, emitted at the next frame.
     tasks: Arc<Mutex<Vec<TaskNote>>>,
     last_task: i64,
+    /// The sync's notes, from its thread, emitted at the next frame.
+    synced: Arc<Mutex<Vec<SyncNote>>>,
+    /// Passes the sync has made over the disk, the start's first among them.
+    passes: Arc<AtomicI64>,
 }
 
 impl FormaCore {
@@ -436,6 +452,23 @@ impl INode for FormaCore {
                 }
             }
         }
+        let synced =
+            std::mem::take(&mut *self.synced.lock().unwrap_or_else(PoisonError::into_inner));
+        for note in synced {
+            match note {
+                SyncNote::Refreshed(systems) => {
+                    let systems: PackedStringArray =
+                        systems.iter().map(|s| GString::from(s.as_str())).collect();
+                    self.signals().library_changed().emit(&systems);
+                }
+                SyncNote::Views => {
+                    if let Some(core) = &mut self.core {
+                        core.views = load_views(&core.paths);
+                    }
+                    self.signals().views_changed().emit();
+                }
+            }
+        }
         let ended = self
             .ended
             .lock()
@@ -476,6 +509,21 @@ impl FormaCore {
     /// A task finished: its answer, or `{ error }`.
     #[signal]
     fn task_done(task: i64, result: Variant);
+
+    /// After each of the sync's passes over the disk: the systems whose games or details
+    /// changed (empty: nothing to draw again).
+    #[signal]
+    fn library_changed(systems: PackedStringArray);
+
+    /// A view file in the user's folder changed; the views were read again.
+    #[signal]
+    fn views_changed();
+
+    /// The sync's passes over the disk so far: the loading screen waits for the first.
+    #[func]
+    fn passes(&self) -> i64 {
+        self.passes.load(Ordering::SeqCst)
+    }
 
     /// Opens the library (reading it into memory first) and the thumbnail cache. On the first
     /// run, with nothing in the library yet, it imports the ROM folders once. False, with the
@@ -624,6 +672,37 @@ impl FormaCore {
             Arc::new(forma_core::net::UreqHttp::default()),
             Arc::new(forma_core::host::SystemShell),
         ));
+        // The library brought in line with the disk: a first pass (only what changed since the
+        // last start is read: folders by name, size and time, gamelists that changed), which
+        // the loading screen waits for a moment; then the folders are watched.
+        let synced = self.synced.clone();
+        let passes = self.passes.clone();
+        let sync = forma_core::sync::spawn(
+            paths.clone(),
+            paths.database(),
+            SyncOptions::default(),
+            move |event| {
+                let note = match event {
+                    SyncEvent::Refreshed(report) => {
+                        passes.fetch_add(1, Ordering::SeqCst);
+                        SyncNote::Refreshed(report.changed_systems)
+                    }
+                    SyncEvent::ViewsChanged => SyncNote::Views,
+                    SyncEvent::Failed(e) => {
+                        eprintln!("forma: library refresh failed: {e}");
+                        return;
+                    }
+                    SyncEvent::WatchUnavailable(w) => {
+                        eprintln!("forma: {}: {}", w.file.display(), w.message);
+                        return;
+                    }
+                };
+                synced
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(note);
+            },
+        );
         self.core = Some(Core {
             paths,
             library,
@@ -641,6 +720,7 @@ impl FormaCore {
             video,
             pages,
             scraper,
+            _sync: sync,
         });
         godot_print!("forma: core started in {} ms", since.elapsed().as_millis());
         true
