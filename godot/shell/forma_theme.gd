@@ -113,6 +113,11 @@ func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
 
 
+## The screensaver shows (`on`) or has gone: anything that moves by itself should stop meanwhile.
+func rest(_on: bool) -> void:
+	pass
+
+
 ## Where the user is, from the view's top: the groups opened to get here (`["Consoles",
 ## "Mega Drive"]`), empty at the top. A theme may show it as breadcrumbs.
 func show_trail(_labels: Array) -> void:

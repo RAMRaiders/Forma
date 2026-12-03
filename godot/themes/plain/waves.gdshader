@@ -1,5 +1,5 @@
-// Plain's background: a deep blue gradient with soft bands of light across it. Drawn once, small,
-// into a picture the theme then shows (see plain.gd): never per frame.
+// Plain's background: a deep blue gradient with soft bands of light across it. Drawn small, off
+// screen (see plain.gd): once at light, else a few times a second as `phase` moves; never per frame.
 shader_type canvas_item;
 
 uniform vec4 top_color : source_color = vec4(0.03, 0.07, 0.18, 1.0);
