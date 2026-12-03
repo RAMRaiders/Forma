@@ -113,6 +113,11 @@ func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
 
 
+## Someone pressed something: what a theme lets settle when nobody uses Forma may move again.
+func pressed() -> void:
+	pass
+
+
 ## The screensaver shows (`on`) or has gone: anything that moves by itself should stop meanwhile.
 func rest(_on: bool) -> void:
 	pass

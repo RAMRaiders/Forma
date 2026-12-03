@@ -133,6 +133,11 @@ const BANDS_PICTURE := Vector2i(1024, 256)
 var _sky: SubViewport
 var _bands_material: ShaderMaterial
 var _time := 0.0
+## The bands move while someone uses Forma: a minute after the last press they slow to a stop
+## (nothing drawn from then on), and move again at the next.
+const STILL_AFTER := 60.0
+const SETTLE := 2.0
+var _last_press := 0
 var _video_on := false
 var _resting := false
 
@@ -192,11 +197,16 @@ func _paint(size: Vector2i, shader: String, parameters: Dictionary) -> Image:
 	return image if image != null and not image.is_empty() else null
 
 
-## The bands move on: a frame drawn each time, only while something shows and nothing rests.
+## The bands move on: a frame drawn each time, only while something shows, nothing rests and
+## someone used Forma in the last minute.
 func _process(delta: float) -> void:
 	if _sky == null or _resting or _video_on or not _clock.visible or not is_visible_in_tree():
 		return
-	_time += delta
+	var idle := (Time.get_ticks_msec() - _last_press) / 1000.0
+	var speed := clampf((STILL_AFTER - idle) / SETTLE, 0.0, 1.0)
+	if speed == 0.0:
+		return
+	_time += delta * speed
 	_bands_material.set_shader_parameter("time", _time)
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
@@ -317,6 +327,10 @@ func _put_logo(label: Label, system: String) -> void:
 	label.add_child(logo)
 	# The name is still the label's (for a theme reading it), only not drawn.
 	label.self_modulate.a = 0.0
+
+
+func pressed() -> void:
+	_last_press = Time.get_ticks_msec()
 
 
 func rest(on: bool) -> void:
