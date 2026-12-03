@@ -1,5 +1,5 @@
-// Plain's background, drawn once (see plain.gd): shown as is, but for `hole` (x, y, width,
-// height, as fractions of the screen), left open for a game's video under the window.
+// Plain's background, drawn once (see plain.gd), while a video shows: left open at `hole` (x, y, width,
+// height, as fractions of the screen) for a game's video under the window. Not used otherwise.
 shader_type canvas_item;
 
 uniform vec4 hole = vec4(0.0);

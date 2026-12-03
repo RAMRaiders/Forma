@@ -71,7 +71,6 @@ func _ready() -> void:
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hole = ShaderMaterial.new()
 	_hole.shader = load("res://themes/plain/hole.gdshader")
-	_background.material = _hole
 	add_child(_background)
 	_paint_background()
 
@@ -133,6 +132,9 @@ const BANDS_PICTURE := Vector2i(1024, 256)
 var _bands: TextureRect
 var _bands_material: ShaderMaterial
 var _time := 0.0
+var _video_on := false
+## The bands standing still with a video's hole in them: while a video shows.
+var _bands_hole: ShaderMaterial
 var _resting := false
 
 
@@ -151,7 +153,11 @@ func _paint_background() -> void:
 		return
 	_bands_material = ShaderMaterial.new()
 	_bands_material.shader = load("res://themes/plain/bands.gdshader")
-	_bands_material.set_shader_parameter("bands", ImageTexture.create_from_image(picture))
+	var texture := ImageTexture.create_from_image(picture)
+	_bands_material.set_shader_parameter("bands", texture)
+	_bands_hole = ShaderMaterial.new()
+	_bands_hole.shader = load("res://themes/plain/bands_holed.gdshader")
+	_bands_hole.set_shader_parameter("bands", texture)
 	_bands = TextureRect.new()
 	# Its own picture is the strip's size; the shader draws over all of it.
 	_bands.texture = PlaceholderTexture2D.new()
@@ -187,7 +193,7 @@ func _paint(size: Vector2i, shader: String, parameters: Dictionary) -> Image:
 
 ## The bands move on: a frame drawn each time, only while something shows and nothing rests.
 func _process(delta: float) -> void:
-	if _bands == null or _resting or not _clock.visible or not is_visible_in_tree():
+	if _bands == null or _resting or _video_on or not _clock.visible or not is_visible_in_tree():
 		return
 	_time += delta
 	_bands_material.set_shader_parameter("time", _time)
@@ -495,15 +501,20 @@ func video_area() -> Rect2:
 
 func video_shown(on: bool) -> void:
 	_art.visible = not on
+	_video_on = on
+	# The hole only while a video shows: its discard costs every pixel of every frame.
+	_background.material = _hole if on else null
 	var hole := Vector4.ZERO
 	if on:
 		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
 	_hole.set_shader_parameter("hole", hole)
-	if _bands_material != null:
-		# The same hole, in the strip's own fractions.
-		var top := BANDS_TOP
-		_bands_material.set_shader_parameter("hole", Vector4(hole.x, (hole.y - top) / BANDS_HEIGHT,
-			hole.z, hole.w / BANDS_HEIGHT) if on else Vector4.ZERO)
+	if _bands != null:
+		# The bands stand still over the video, where they were, with its hole.
+		if on:
+			_bands_hole.set_shader_parameter("time", _time)
+			_bands_hole.set_shader_parameter("hole", Vector4(hole.x, (hole.y - BANDS_TOP) / BANDS_HEIGHT,
+				hole.z, hole.w / BANDS_HEIGHT))
+		_bands.material = _bands_hole if on else _bands_material
 
 
 func show_message(text: String) -> void:
