@@ -249,6 +249,9 @@ impl FormaCore {
 
 /// The core's answers, as Godot values: objects become Dictionaries, arrays Arrays, whole
 /// numbers ints. One conversion for everything serialisable the core returns.
+/// One Batocera update at a time: a second would unpack over the first.
+static UPDATING: AtomicBool = AtomicBool::new(false);
+
 /// Forma's setting holding where the user is in each magazine: `{ id: page }` (the same as
 /// the current Forma's).
 const READING_SETTING: &str = "magazines.reading";
@@ -1968,6 +1971,44 @@ impl FormaCore {
             match removed {
                 Ok(problems) => serde_json::json!({ "problems": problems }),
                 Err(e) => serde_json::json!({ "error": e.to_string() }),
+            }
+        })
+    }
+
+    /// Batocera's own updates, as a task. `check`: `{ current, latest, channel, available }`
+    /// from Batocera's update server. `install`: runs `batocera-upgrade` (gigabytes; it takes
+    /// effect after a restart), saying `message` or `message N%` on the way; `{}` when done.
+    /// The admin's only, on Batocera only, one at a time. Nothing ever starts one by itself.
+    #[func]
+    fn updates(&mut self, action: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let conf = core.paths.batocera_conf();
+        let action = action.to_string();
+        self.spawn_task(move |say| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can update Batocera" });
+            }
+            if !forma_core::host::on_batocera() {
+                return serde_json::json!({ "error": "Batocera updates are only on Batocera" });
+            }
+            let updates = forma_core::updates::Updates::new(conf);
+            match action.as_str() {
+                "check" => answer(updates.check(&forma_core::net::UreqHttp::default())),
+                "install" => {
+                    if UPDATING.swap(true, Ordering::SeqCst) {
+                        return serde_json::json!({ "error": "An update is already running" });
+                    }
+                    let done = updates.install(|p| {
+                        say(&match p.percent {
+                            Some(n) => format!("{} {n}%", p.message),
+                            None => p.message,
+                        });
+                    });
+                    UPDATING.store(false, Ordering::SeqCst);
+                    answer(done)
+                }
+                other => serde_json::json!({ "error": format!("no updates action `{other}`") }),
             }
         })
     }
