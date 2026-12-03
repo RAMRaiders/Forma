@@ -58,7 +58,9 @@ var _systems := {}
 
 
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	# Under main, which has no size: the screen's, for what fills it.
+	position = Vector2.ZERO
+	size = get_viewport_rect().size
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	_shade = ColorRect.new()
