@@ -219,9 +219,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("ui_up", true):
 				_select_game(game_index - 1)
 			elif event.is_action_pressed("ui_right", true):
-				_select_game(game_index + _theme.page_size())
+				if not (_theme.turns() and _theme.turn(1)):
+					_select_game(game_index + _theme.page_size())
 			elif event.is_action_pressed("ui_left", true):
-				_select_game(game_index - _theme.page_size())
+				if not (_theme.turns() and _theme.turn(-1)):
+					_select_game(game_index - _theme.page_size())
 			elif event.is_action_pressed("ui_accept"):
 				_play(games[game_index])
 			elif event.is_action_pressed("ui_cancel"):
@@ -611,6 +613,11 @@ func _game_rows(game: Dictionary, same := []) -> Array:
 			"detail": "Its files go from the box, saves kept. Press A twice", "danger": true,
 			"run": _delete_game.bind(game) },
 	]
+	var theme_rows := _theme_setting_rows(_theme_id, _theme.declared, "games", func() -> void:
+		_menu.refresh(_game_rows(game, same)))
+	if not theme_rows.is_empty():
+		theme_rows[0].heading = ThemeStore.chosen().get("name", _theme_id)
+		rows.append_array(theme_rows)
 	var at := 2
 	var full = Core.game(game.id)
 	var media: Dictionary = full.get("media", {}) if full is Dictionary else {}
@@ -1411,6 +1418,54 @@ func _theme_rows() -> Array:
 	return out
 
 
+## Rows for a theme's settings (those Select offers on `list` alone, when it is given):
+## a toggle flips in place, a choice opens its choices. `refresh` redraws the page after.
+func _theme_setting_rows(theme_id: String, declared: Array, list: String, refresh: Callable) -> Array:
+	var out := []
+	var group := ""
+	for one: Dictionary in declared:
+		if list != "" and not list in one.get("select", []):
+			continue
+		var key: String = one.get("key", "")
+		var stored := "theme.%s.%s" % [theme_id, key]
+		var value = Core.setting(stored)
+		if value == null:
+			value = one.get("default")
+		var row := { "label": one.get("label", key), "detail": one.get("description", "") }
+		if list == "" and one.get("group", "") != group:
+			group = one.get("group", "")
+			row.heading = group
+		if one.get("type") == "toggle":
+			row.label = "%s: %s" % [row.label, "On" if value == true else "Off"]
+			row.run = func() -> void:
+				_set_theme_setting(theme_id, key, not (value == true))
+				refresh.call()
+		else:
+			var shown := str(value)
+			for choice: Dictionary in one.get("choices", []):
+				if choice.get("value") == value:
+					shown = choice.get("label", shown)
+			row.label = "%s: %s" % [row.label, shown]
+			row.run = func() -> void:
+				var choices := []
+				for choice: Dictionary in one.get("choices", []):
+					choices.append({ "label": ("● " if choice.get("value") == value else "") + choice.get("label", ""),
+						"run": func() -> void:
+							_set_theme_setting(theme_id, key, choice.get("value"))
+							_menu.back()
+							refresh.call() })
+				_menu.push(one.get("label", key), choices)
+		out.append(row)
+	return out
+
+
+func _set_theme_setting(theme_id: String, key: String, value: Variant) -> void:
+	Core.set_setting("theme.%s.%s" % [theme_id, key], value)
+	if theme_id == _theme_id:
+		_theme.setting_changed(key, value)
+		_reshow_theme()
+
+
 func _one_theme_rows(theme: Dictionary) -> Array:
 	var out := [{ "label": "Use it", "detail": "In use now" if theme.id == _theme_id else "Browse with it from now on",
 		"run": func() -> void:
@@ -1445,6 +1500,9 @@ func _one_theme_rows(theme: Dictionary) -> Array:
 				_menu.back()
 				_menu.refresh(_theme_rows())
 				_menu.notify("Could not remove it: %s" % error if error != "" else "%s removed" % theme.get("name", theme.id)) })
+	var settings: Array = theme.get("settings", []) if theme.get("settings") is Array else []
+	out.append_array(_theme_setting_rows(theme.id, settings, "", func() -> void:
+		_menu.refresh(_one_theme_rows(theme))))
 	return out
 
 
@@ -1464,6 +1522,8 @@ func _use_theme(theme: Dictionary) -> bool:
 		_theme.queue_free()
 	_theme = made
 	_theme_id = theme.id
+	_theme.id = theme.id
+	_theme.declared = theme.get("settings", []) if theme.get("settings") is Array else []
 	_theme.quality = ThemeStore.quality()
 	_theme.systems = systems
 	_status.corner = _theme.status_corner()
@@ -1537,8 +1597,10 @@ func _show_hints() -> void:
 	var list := []
 	var in_games := screen == Screen.GAMES
 	if in_games:
-		list = [{ "button": "pad:v", "label": "Game" }, { "button": "A", "label": "Play" },
-			{ "button": "Y", "label": "Favourite" }]
+		list = [{ "button": "pad:v", "label": "Game" }, { "button": "A", "label": "Play" }]
+		if _theme.turns():
+			list.append({ "button": "pad:h", "label": "Turn" })
+		list.append({ "button": "Y", "label": "Favourite" })
 	elif screen == Screen.GROUPS:
 		list = [{ "button": "pad:h", "label": "Browse" }, { "button": "A", "label": "Open" }]
 	else:

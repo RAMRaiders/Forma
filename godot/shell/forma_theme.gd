@@ -21,6 +21,11 @@ var quality := "normal"
 ## The systems by name, `{ name, fullname, maker, year, hardware, games }`, for what a
 ## system's card says.
 var systems := {}
+## The theme's id, and the settings its theme.json declares (`[{ key, label, description,
+## group, select, type: toggle | choice, choices: [{ value, label }], default }]`): Forma's menu
+## shows and sets them (Start → Theme, and Select on the lists in `select`).
+var id := ""
+var declared: Array = []
 
 var _art_cache := {}
 ## Decodes still running: waited for before the theme goes, so none ends on a freed one.
@@ -111,6 +116,32 @@ func systems_of_kind(kind: String) -> Array:
 ## The system a group is, when the level groups by system; empty otherwise.
 func system_of(item: Dictionary, group_by: String) -> Dictionary:
 	return systems.get(item.get("key", ""), {}) if group_by == "system" else {}
+
+
+## One of the theme's settings: as set, else its default.
+func setting(key: String) -> Variant:
+	var value = Core.setting("theme.%s.%s" % [id, key])
+	if value != null:
+		return value
+	for one: Dictionary in declared:
+		if one.get("key") == key:
+			return one.get("default")
+	return null
+
+
+## One of the theme's settings was changed in Forma's menu (Forma then shows the screen again).
+func setting_changed(_key: String, _value: Variant) -> void:
+	pass
+
+
+## Whether left and right turn something of the selected game here (a box), not page the list.
+func turns() -> bool:
+	return false
+
+
+## Left (-1) or right (1) on a game, when `turns` says the theme turns: true when it did.
+func turn(_direction: int) -> bool:
+	return false
 
 
 ## Someone pressed something: what a theme lets settle when nobody uses Forma may move again.
