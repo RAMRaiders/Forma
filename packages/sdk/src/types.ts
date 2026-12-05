@@ -11,6 +11,8 @@ export interface SystemSummary {
   hardware: string | null;
   /** Visible games: present on disk and not hidden. */
   gameCount: number;
+  /** The name Batocera's themes know it by (`atarijaguar` for `jaguar`), else its own name. */
+  theme: string;
 }
 
 /**

@@ -8003,7 +8003,8 @@
       "hardware": "console",
       "manufacturer": "Nintendo",
       "name": "nes",
-      "releaseYear": 1985
+      "releaseYear": 1985,
+      "theme": "nes"
     },
     {
       "fullname": "Super Famicom",
@@ -8011,7 +8012,8 @@
       "hardware": "console",
       "manufacturer": "Nintendo",
       "name": "snes",
-      "releaseYear": 1990
+      "releaseYear": 1990,
+      "theme": "snes"
     },
     {
       "fullname": "Mega Drive",
@@ -8019,7 +8021,8 @@
       "hardware": "console",
       "manufacturer": "Sega",
       "name": "megadrive",
-      "releaseYear": 1988
+      "releaseYear": 1988,
+      "theme": "megadrive"
     },
     {
       "fullname": "PlayStation",
@@ -8027,7 +8030,8 @@
       "hardware": "console",
       "manufacturer": "Sony",
       "name": "psx",
-      "releaseYear": 1994
+      "releaseYear": 1994,
+      "theme": "psx"
     },
     {
       "fullname": "Homebrew",
@@ -8035,7 +8039,8 @@
       "hardware": null,
       "manufacturer": null,
       "name": "homebrew",
-      "releaseYear": null
+      "releaseYear": null,
+      "theme": "homebrew"
     }
   ],
   "views": [

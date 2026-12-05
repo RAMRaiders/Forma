@@ -63,6 +63,9 @@ pub struct SystemSummary {
     pub hardware: Option<String>,
     /// Visible games: present on disk and not hidden.
     pub game_count: i64,
+    /// The name Batocera's themes know it by (its `<theme>`: `atarijaguar` for `jaguar`), else
+    /// its own name.
+    pub theme: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -141,7 +144,8 @@ pub struct GameFile {
 
 /// Systems with visible games, and how many; counted from the `game_visible` index alone.
 const SYSTEMS_SQL: &str =
-    "SELECT s.name, s.fullname, s.manufacturer, s.release_year, s.hardware, COUNT(g.id)
+    "SELECT s.name, s.fullname, s.manufacturer, s.release_year, s.hardware, COUNT(g.id),
+            COALESCE(json_extract(s.definition, '$.theme'), s.name)
      FROM system s JOIN game g ON g.system = s.name AND g.present = 1 AND g.hidden = 0
      GROUP BY s.name ORDER BY s.sort_order";
 
@@ -221,6 +225,7 @@ impl Library {
                 release_year: r.get(3)?,
                 hardware: r.get(4)?,
                 game_count: r.get(5)?,
+                theme: r.get(6)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

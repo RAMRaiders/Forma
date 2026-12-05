@@ -18,8 +18,8 @@ extends Control
 ## How much the box can draw: `light` (Pi 4), `normal` (Pi 5) or `full` (a PC). Set by Forma
 ## before `warm_up`; a theme draws less at `light`.
 var quality := "normal"
-## The systems by name, `{ name, fullname, maker, year, hardware, games }`, for what a
-## system's card says.
+## The systems by name, `{ name, fullname, maker, year, hardware, games, theme }`, for what a
+## system's card says (`theme`: the name Batocera's themes know it by).
 var systems := {}
 ## The theme's id, and the settings its theme.json declares (`[{ key, label, description,
 ## group, select, type: toggle | choice, choices: [{ value, label }], default }]`): Forma's menu
@@ -215,9 +215,15 @@ const SYSTEM_LOGOS := "/usr/share/emulationstation/themes/es-theme-carbon/art/lo
 
 
 ## A system's logo as Batocera has it, an SVG file; "" where there is none (or off Batocera).
-static func system_logo_file(system: String) -> String:
-	var file := SYSTEM_LOGOS.path_join(system + ".svg")
-	return file if system != "" and FileAccess.file_exists(file) else ""
+## Batocera files it under the system's theme name (`atarijaguar.svg` for `jaguar`).
+func system_logo_file(system: String) -> String:
+	if system == "":
+		return ""
+	for name in [str(systems.get(system, {}).get("theme", system)), system]:
+		var file := SYSTEM_LOGOS.path_join(name + ".svg")
+		if FileAccess.file_exists(file):
+			return file
+	return ""
 
 
 ## A game's year, genre and players, as words: ["1991", "Platform", "1-2 players"].
