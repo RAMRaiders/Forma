@@ -134,6 +134,20 @@ func setting_changed(_key: String, _value: Variant) -> void:
 	pass
 
 
+## The levels above the one showing, from the top: `[{ items, groupBy, index }]` (the groups
+## each showed and the one opened), each time a level shows, before it. A theme may keep them in
+## sight: the kinds across while a kind's systems run down under the one opened, say.
+func show_path(_parents: Array) -> void:
+	pass
+
+
+## Whether these groups (`group_by`: `system`, `hardware`…) run down here: up and down choose
+## among them, and left and right step the level above to its next group and open it (another
+## kind's systems). False: they run across, left and right choose (the default).
+func groups_down(_group_by: String) -> bool:
+	return false
+
+
 ## Whether left and right turn something of the selected game here (a box), not page the list.
 func turns() -> bool:
 	return false

@@ -205,10 +205,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_hud.visible = not _hud.visible
 	match screen:
 		Screen.GROUPS:
-			if event.is_action_pressed("ui_right", true):
+			var down := _groups_down()
+			if event.is_action_pressed("ui_down" if down else "ui_right", true):
 				_select_group(levels[-1].index + 1)
-			elif event.is_action_pressed("ui_left", true):
+			elif event.is_action_pressed("ui_up" if down else "ui_left", true):
 				_select_group(levels[-1].index - 1)
+			elif down and event.is_action_pressed("ui_right", true):
+				_step_parent(1)
+			elif down and event.is_action_pressed("ui_left", true):
+				_step_parent(-1)
 			elif event.is_action_pressed("ui_accept"):
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
@@ -1577,6 +1582,8 @@ func _go(path: PackedStringArray) -> bool:
 func _show_level() -> void:
 	var level: Dictionary = levels[-1]
 	_loading.visible = false
+	_theme.show_path(levels.slice(0, -1).map(func(l: Dictionary) -> Dictionary:
+		return { "items": l.listing.items, "groupBy": l.listing.get("groupBy", ""), "index": l.index }))
 	_theme.show_trail(level.get("trail", []))
 	if level.listing.kind == "games":
 		screen = Screen.GAMES
@@ -1602,6 +1609,8 @@ func _show_hints() -> void:
 		if _theme.turns():
 			list.append({ "button": "pad:h", "label": "Turn" })
 		list.append({ "button": "Y", "label": "Favourite" })
+	elif screen == Screen.GROUPS and _groups_down():
+		list = [{ "button": "pad:v", "label": "Browse" }, { "button": "pad:h", "label": "Switch" }, { "button": "A", "label": "Open" }]
 	elif screen == Screen.GROUPS:
 		list = [{ "button": "pad:h", "label": "Browse" }, { "button": "A", "label": "Open" }]
 	else:
@@ -1654,6 +1663,31 @@ func _select_group(index: int, animate := true) -> void:
 	_theme.select_group(level.index, animate)
 
 
+## Whether the groups showing run down (FormaTheme.groups_down): only below another level.
+func _groups_down() -> bool:
+	return levels.size() > 1 and _theme.groups_down(levels[-1].listing.get("groupBy", ""))
+
+
+## Left or right on groups that run down: the level above steps to its next group and opens it
+## (another kind's systems), as backing out, moving and opening again would.
+func _step_parent(direction: int) -> void:
+	var parent: Dictionary = levels[-2]
+	var to := clampi(parent.index + direction, 0, parent.listing.items.size() - 1)
+	if to == parent.index:
+		return
+	var showing: Dictionary = levels.pop_back()
+	var was: int = parent.index
+	parent.index = to
+	var item: Dictionary = parent.listing.items[to]
+	var path: PackedStringArray = parent.path.duplicate()
+	path.append(item.key if item.has("key") else item.id)
+	# One that cannot be opened (nothing in it): what shows stays, and says so.
+	if not _go(path):
+		parent.index = was
+		levels.append(showing)
+		_menu.notify("Nothing in %s" % FormaTheme.item_name(item))
+
+
 func _open_group() -> void:
 	var level: Dictionary = levels[-1]
 	var item: Dictionary = level.listing.items[level.index]
@@ -1680,6 +1714,16 @@ func _bench() -> void:
 	# The start's view is the theme's (Plain: kinds, then systems); the walk below is the
 	# Systems view's.
 	print("forma bench: opened on %s, %d groups" % [view, levels[-1].listing.items.size()])
+	# A kind opened: where the theme runs its systems down, right goes on to the next kind's.
+	_press("ui_accept")
+	await _settle()
+	var opened := " › ".join(levels[-1].get("trail", []))
+	_press("ui_down")
+	_press("ui_right")
+	await _settle()
+	print("forma bench: kind %s, its groups down %s, right → %s" % [opened, _groups_down(), " › ".join(levels[-1].get("trail", []))])
+	_press("ui_cancel")
+	await _settle()
 	_open_view("systems")
 	await _settle()
 	_shot(shots, "systems")
