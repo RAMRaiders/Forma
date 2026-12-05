@@ -58,6 +58,8 @@ const AWAY_SCALE := 0.8
 const CATS_AWAY_SCALE := 0.7
 ## The selected group on the band while the selection is on it: bigger than a category.
 const FOCUS_SCALE := 1.3
+## The systems under the categories while the selection is on those: well below them.
+const UNDER_CATS_SCALE := 0.65
 const CATS_AWAY_RISE := 12.0
 ## The soft light behind what is selected, on the row the selection is on.
 const SPOT_CATS := Vector2(400, 220)
@@ -827,7 +829,7 @@ func _place_groups(animate: bool) -> void:
 		var scale := Vector2.ONE * ((FOCUS_SCALE if _band_focused and not open else 1.0) if offset == 0 else OTHER_SCALE)
 		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
 		if not _band_focused:
-			alpha *= 0.6
+			alpha *= 0.4 if _cats_focused else 0.6
 		if animate and cell.visible:
 			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tween.tween_property(cell, "position", target, MOVE)
@@ -845,7 +847,7 @@ func _place_groups(animate: bool) -> void:
 		and _group_index < _groups.size() and not _groups[_group_index].get_meta("words", false)
 	_caption_more.visible = _caption.visible
 	# The band full size only while the selection is on it.
-	var band_scale := Vector2.ONE * (1.0 if _band_focused and not open else AWAY_SCALE)
+	var band_scale := Vector2.ONE * (1.0 if _band_focused and not open else UNDER_CATS_SCALE if _cats_focused else AWAY_SCALE)
 	if _band_tween:
 		_band_tween.kill()
 	if animate:
