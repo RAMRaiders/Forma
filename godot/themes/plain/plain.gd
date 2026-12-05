@@ -73,9 +73,11 @@ const MOVE := 0.18
 const ICONS_AFTER := 0.25
 const DETAILS_AFTER := 0.6
 ## Two facts a line, each in its own width (a long name is cut short, never pushed off).
-const FACTS := Rect2(1264, 680, 560, 104)
-const FACT_WIDTH := 270.0
-const ABOUT := Rect2(1264, 814, 560, 90)
+## Under the picture: the game's box on the left, its facts and words beside it.
+const BOX := Rect2(1264, 680, 150, 224)
+const FACTS := Rect2(1434, 680, 390, 104)
+const FACT_WIDTH := 190.0
+const ABOUT := Rect2(1434, 812, 390, 108)
 const BACKDROP := Rect2(0, 0, 1920, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -160,6 +162,7 @@ var _details: Control
 var _backdrop: TextureRect
 var _details_facts: GridContainer
 var _about: Label
+var _box: TextureRect
 
 
 func _ready() -> void:
@@ -717,7 +720,7 @@ func select_game(index: int, animate: bool) -> void:
 	_select_row(index, animate)
 	var g: Dictionary = _entries[index]
 	_facts.text = " · ".join(game_facts(g))
-	_show_art(g.id, "image")
+	_show_art(g.id)
 	_hide_details()
 	var turn := _turn
 	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
@@ -1190,25 +1193,19 @@ func _logo_materials() -> void:
 
 # --- A game's picture and details --------------------------------------------------------------
 
-## The picture on the right: the game in play (`image`), or its box (`thumbnail`) while its video
-## plays behind. Where it has no box, the picture in play stays.
-var _art_kind := ""
-
-
-func _show_art(game_id: int, kind: String) -> void:
-	if game_id != _art_wanted or kind == "image":
-		_art.texture = null
+## The picture on the right: the game in play.
+func _show_art(game_id: int) -> void:
+	_art.texture = null
 	_art_wanted = game_id
-	_art_kind = kind
-	request_art(game_id, kind, ART_WIDTH, func(id: int, texture: Texture2D) -> void:
-		if kind == _art_kind:
-			_art_ready(id, texture))
+	request_art(game_id, "image", ART_WIDTH, _art_ready)
 
 
 func _art_ready(game_id: int, texture: Texture2D) -> void:
 	if game_id != _art_wanted:
 		return
 	_art.texture = texture
+	if _video_on:
+		return
 	_art.modulate.a = 0.0
 	_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
 
@@ -1218,9 +1215,9 @@ func video_area() -> Rect2:
 	return Rect2(0, 0, 1920, 1080)
 
 
-## The video came in: the background and the game's art fade away to it, under the veil, and the
-## picture on the right turns to the game's box. It went (the selection moved): all at once
-## back as it was. The bands stand still meanwhile.
+## The video came in: the background, the game's art behind and its picture on the right fade
+## away to it, under the veil. It went (the selection moved): all at once back as it was. The
+## bands stand still meanwhile.
 func video_shown(on: bool) -> void:
 	_video_on = on
 	if _video_fade:
@@ -1229,8 +1226,7 @@ func video_shown(on: bool) -> void:
 		_background.modulate.a = 1.0
 		_backdrop.modulate.a = 1.0
 		_veil.visible = false
-		if _art_wanted >= 0 and _art_kind != "image":
-			_show_art(_art_wanted, "image")
+		_art.modulate.a = 1.0
 		return
 	_veil.visible = true
 	_veil.modulate.a = 0.0
@@ -1238,8 +1234,7 @@ func video_shown(on: bool) -> void:
 	_video_fade.tween_property(_background, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_backdrop, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_veil, "modulate:a", 1.0, VIDEO_FADE)
-	if _art_wanted >= 0:
-		_show_art(_art_wanted, "thumbnail")
+	_video_fade.tween_property(_art, "modulate:a", 0.0, VIDEO_FADE)
 
 
 func show_message(text: String) -> void:
@@ -1267,8 +1262,15 @@ func _make_details() -> void:
 	_about.size = ABOUT.size
 	_about.clip_text = false
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_about.max_lines_visible = 3
+	_about.max_lines_visible = 4
 	_details.add_child(_about)
+	_box = TextureRect.new()
+	_box.position = BOX.position
+	_box.size = BOX.size
+	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_box.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(_box)
 
 
 func _hide_details() -> void:
@@ -1296,6 +1298,13 @@ func _show_details(game: Dictionary) -> void:
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
+	# Its box beside them, when it has one.
+	_box.texture = null
+	request_art(game.id, "thumbnail", int(BOX.size.x * 1.5), func(id: int, texture: Texture2D) -> void:
+		if id == _art_wanted and _details.visible:
+			_box.texture = texture
+			_box.modulate.a = 0.0
+			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
 	# The game's art behind, faint: its fan art, else its picture in play. Until its video comes.
 	var asked: int = game.id
 	request_art(game.id, "fanart", 960, _backdrop_ready)
