@@ -58,7 +58,7 @@ const DETAILS_AFTER := 0.6
 const FACTS := Rect2(1264, 680, 560, 104)
 const FACT_WIDTH := 270.0
 const ABOUT := Rect2(1264, 814, 560, 90)
-const BACKDROP := Rect2(560, 0, 1360, 1080)
+const BACKDROP := Rect2(0, 0, 1920, 1080)
 
 const TEXT := Color("f4f7ff")
 const DIM := Color(0.88, 0.92, 1.0, 0.62)
@@ -72,11 +72,15 @@ class Row extends Control:
 	var tween: Tween
 
 
-## The background picture (half the screen's size, stretched: it is soft anyway) and the
-## material that leaves the video's hole in it.
+## The background picture (half the screen's size, stretched: it is soft anyway).
 const BACKGROUND_SIZE := Vector2i(960, 540)
 var _background: TextureRect
-var _hole: ShaderMaterial
+## While a game's video plays full screen behind everything, the background gives way to it and
+## this darkens it: most on the left, where the list is read.
+var _veil: TextureRect
+## The background and the veil crossing over as a video comes in.
+var _video_fade: Tween
+const VIDEO_FADE := 0.6
 var _clock: Label
 ## Breadcrumbs, top left, level with the clock.
 var _trail: Label
@@ -142,9 +146,14 @@ func _ready() -> void:
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_background.stretch_mode = TextureRect.STRETCH_SCALE
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hole = ShaderMaterial.new()
-	_hole.shader = load("res://themes/plain/hole.gdshader")
 	add_child(_background)
+	_veil = TextureRect.new()
+	_veil.size = Vector2(1920, 1080)
+	_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_veil.stretch_mode = TextureRect.STRETCH_SCALE
+	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.visible = false
+	add_child(_veil)
 	_paint_background()
 
 	_clock = _label(28, TEXT)
@@ -265,6 +274,7 @@ func _colours() -> Array[Color]:
 func _paint_background() -> void:
 	_painted_month = Time.get_date_dict_from_system().month
 	var colours := _colours()
+	_veil.texture = _veil_texture(colours[0])
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
 		"band_strength": 0.0 if moving else 1.0, "top_color": colours[0],
@@ -300,6 +310,19 @@ func _paint_background() -> void:
 	_sky.add_child(strip)
 	add_child(_sky)
 	_background.texture = _sky.get_texture()
+
+
+## The veil: `colour`, thick on the left, thinner to the right, a little thicker again low on
+## the right where a game's words are.
+static func _veil_texture(colour: Color) -> Texture2D:
+	var across := Gradient.new()
+	across.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	across.colors = PackedColorArray([Color(colour, 0.9), Color(colour, 0.74), Color(colour, 0.5)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = across
+	texture.width = 256
+	texture.height = 1
+	return texture
 
 
 ## `shader` drawn once at `size`, off screen, as a picture.
@@ -565,9 +588,7 @@ func select_game(index: int, animate: bool) -> void:
 	_select_row(index, animate)
 	var g: Dictionary = _entries[index]
 	_facts.text = " · ".join(game_facts(g))
-	_art_wanted = g.id
-	_art.texture = null
-	request_art(g.id, "image", ART_WIDTH, _art_ready)
+	_show_art(g.id, "image")
 	_hide_details()
 	var turn := _turn
 	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
@@ -1004,6 +1025,21 @@ func _logo_materials() -> void:
 
 # --- A game's picture and details --------------------------------------------------------------
 
+## The picture on the right: the game in play (`image`), or its box (`thumbnail`) while its video
+## plays behind. Where it has no box, the picture in play stays.
+var _art_kind := ""
+
+
+func _show_art(game_id: int, kind: String) -> void:
+	if game_id != _art_wanted or kind == "image":
+		_art.texture = null
+	_art_wanted = game_id
+	_art_kind = kind
+	request_art(game_id, kind, ART_WIDTH, func(id: int, texture: Texture2D) -> void:
+		if kind == _art_kind:
+			_art_ready(id, texture))
+
+
 func _art_ready(game_id: int, texture: Texture2D) -> void:
 	if game_id != _art_wanted:
 		return
@@ -1012,21 +1048,33 @@ func _art_ready(game_id: int, texture: Texture2D) -> void:
 	_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
 
 
+## A game's video plays full screen, behind everything.
 func video_area() -> Rect2:
-	return ART
+	return Rect2(0, 0, 1920, 1080)
 
 
+## The video came in: the background and the game's art fade away to it, under the veil, and the
+## picture on the right turns to the game's box. It went (the selection moved): all at once
+## back as it was. The bands stand still meanwhile.
 func video_shown(on: bool) -> void:
-	_art.visible = not on
 	_video_on = on
-	# The hole only while a video shows: its discard costs every pixel of every frame.
-	_background.material = _hole if on else null
-	var hole := Vector4.ZERO
-	if on:
-		hole = Vector4(ART.position.x / 1920.0, ART.position.y / 1080.0, ART.size.x / 1920.0, ART.size.y / 1080.0)
-	_hole.set_shader_parameter("hole", hole)
-	(_backdrop.material as ShaderMaterial).set_shader_parameter("hole", hole)
-	# The bands stand still meanwhile: the last picture of them stays, with the hole.
+	if _video_fade:
+		_video_fade.kill()
+	if not on:
+		_background.modulate.a = 1.0
+		_backdrop.modulate.a = 1.0
+		_veil.visible = false
+		if _art_wanted >= 0 and _art_kind != "image":
+			_show_art(_art_wanted, "image")
+		return
+	_veil.visible = true
+	_veil.modulate.a = 0.0
+	_video_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
+	_video_fade.tween_property(_background, "modulate:a", 0.0, VIDEO_FADE)
+	_video_fade.tween_property(_backdrop, "modulate:a", 0.0, VIDEO_FADE)
+	_video_fade.tween_property(_veil, "modulate:a", 1.0, VIDEO_FADE)
+	if _art_wanted >= 0:
+		_show_art(_art_wanted, "thumbnail")
 
 
 func show_message(text: String) -> void:
@@ -1083,8 +1131,13 @@ func _show_details(game: Dictionary) -> void:
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
-	if quality != "light":
-		request_art(game.id, "fanart", 960, _backdrop_ready)
+	# The game's art behind, faint: its fan art, else its picture in play. Until its video comes.
+	var asked: int = game.id
+	request_art(game.id, "fanart", 960, _backdrop_ready)
+	if _backdrop.texture == null:
+		get_tree().create_timer(0.3).timeout.connect(func() -> void:
+			if _backdrop.texture == null and asked == _art_wanted and _details.visible:
+				request_art(asked, "image", 960, _backdrop_ready))
 
 
 ## One of the details' facts: its name, small and faint, over it.
@@ -1105,7 +1158,7 @@ func _add_fact(name: String, value: String) -> void:
 
 ## The game's fan art arrived: faded in behind, if its game is still the one wanted.
 func _backdrop_ready(game_id: int, texture: Texture2D) -> void:
-	if game_id != _art_wanted or not _details.visible:
+	if game_id != _art_wanted or not _details.visible or _video_on:
 		return
 	_backdrop.texture = texture
 	_backdrop.modulate.a = 0.0
