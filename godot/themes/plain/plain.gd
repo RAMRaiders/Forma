@@ -127,7 +127,7 @@ func _ready() -> void:
 	_backdrop.size = BACKDROP.size
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Blue-tinted, faint: Plain's sky still shows through it.
-	_backdrop.self_modulate = Color(0.62, 0.72, 1.0, 0.42)
+	_backdrop.self_modulate = Color(0.62, 0.72, 1.0, 0.34)
 	var fade := ShaderMaterial.new()
 	fade.shader = load("res://themes/plain/backdrop.gdshader")
 	fade.set_shader_parameter("origin", BACKDROP.position)
@@ -637,10 +637,13 @@ func _add_fact(name: String, value: String) -> void:
 	var fact := VBoxContainer.new()
 	fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fact.add_theme_constant_override("separation", 0)
+	# Sized to their words (Plain's labels clip, which in a row leaves them no width).
 	var named := _label(16, DIM)
+	named.clip_text = false
 	named.text = name.to_upper()
 	fact.add_child(named)
 	var said := _label(22, TEXT)
+	said.clip_text = false
 	said.text = value
 	fact.add_child(said)
 	_details_facts.add_child(fact)
