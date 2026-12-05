@@ -174,10 +174,12 @@ impl Library {
         let expr = key_expr(key);
         let natural = match key {
             GroupKey::System => "MIN(s.sort_order)",
-            // Consoles first, then handhelds, computers, arcade, ports; anything else after.
+            // Consoles first, then handhelds, computers, arcade, virtual and educational
+            // consoles, ports; anything else after.
             GroupKey::Hardware => {
                 "CASE k WHEN 'console' THEN 0 WHEN 'portable' THEN 1 WHEN 'computer' THEN 2 \
-                 WHEN 'arcade' THEN 3 WHEN 'port' THEN 4 ELSE 5 END, k COLLATE NOCASE"
+                 WHEN 'arcade' THEN 3 WHEN 'virtual' THEN 4 WHEN 'educational' THEN 5 \
+                 WHEN 'port' THEN 6 ELSE 7 END, k COLLATE NOCASE"
             }
             k if is_numeric(k) => "k",
             _ => "k COLLATE NOCASE",
@@ -483,6 +485,8 @@ fn label(key: GroupKey, value: &str) -> String {
         (GroupKey::Hardware, "portable") => "Handhelds".to_owned(),
         (GroupKey::Hardware, "computer") => "Computers".to_owned(),
         (GroupKey::Hardware, "arcade") => "Arcade".to_owned(),
+        (GroupKey::Hardware, "virtual") => "Virtual Consoles".to_owned(),
+        (GroupKey::Hardware, "educational") => "Educational Consoles".to_owned(),
         (GroupKey::Hardware, "port") => "Ports".to_owned(),
         // Systems that run games made for an engine (pygame and the like).
         (GroupKey::Hardware, "library") => "Engines".to_owned(),
