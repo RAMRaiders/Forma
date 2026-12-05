@@ -40,17 +40,24 @@ const FACTS_GAP := 44.0
 const ABOVE_Y := 160.0
 const ROWS_ABOVE := 2
 const ROWS_BELOW := 6
+## The opened system's logo under its kind's picture, in the caption's place (band's own
+## coordinates).
+const PARENT_LOGO := Vector2(180, 50)
+const PARENT_AT := Vector2(COLUMN_X - 90, 50)
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
-const ART := Rect2(1270, 250, 580, 435)
+## The picture and the details keep within the screen's safe area (96 px from its sides).
+const ART := Rect2(1264, 240, 560, 420)
 const ART_WIDTH := 600
 const MOVE := 0.18
 ## How long the selection rests before the rows' pictures are read, and a game's details come in.
 const ICONS_AFTER := 0.25
 const DETAILS_AFTER := 0.6
-const FACTS := Rect2(1270, 712, 580, 56)
-const ABOUT := Rect2(1270, 786, 580, 90)
+## Two facts a line, each in its own width (a long name is cut short, never pushed off).
+const FACTS := Rect2(1264, 680, 560, 104)
+const FACT_WIDTH := 270.0
+const ABOUT := Rect2(1264, 814, 560, 90)
 const BACKDROP := Rect2(560, 0, 1360, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -88,6 +95,9 @@ var _items: Array = []
 var _group_by := ""
 var _group_index := 0
 var _caption: Label
+## The system whose games show, under its kind in the band: its logo, risen from its row.
+var _parent_logo: TextureRect
+var _parent_system := ""
 ## The levels above the one showing (FormaTheme.show_path); the band shows the nearest of them
 ## that runs across when what shows runs down.
 var _parents: Array = []
@@ -114,7 +124,7 @@ var _art: TextureRect
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
-var _details_facts: HBoxContainer
+var _details_facts: GridContainer
 var _about: Label
 
 
@@ -188,6 +198,9 @@ func _ready() -> void:
 	_caption.size = Vector2(600, 40)
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption)
+	_parent_logo = _picture(null, PARENT_LOGO)
+	_parent_logo.visible = false
+	_band.add_child(_parent_logo)
 
 	_rows_layer = Control.new()
 	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -484,6 +497,7 @@ func show_screen(which: String) -> void:
 
 func show_groups(items: Array, group_by: String) -> void:
 	_message.text = ""
+	_lower_parent()
 	if groups_down(group_by):
 		# The kinds stay across; the opened kind's systems run down the column.
 		var band := _band_level()
@@ -507,6 +521,14 @@ func show_games(games: Array) -> void:
 		_group_index = band.index
 	# Under the band's picture, the name of what is open (a system, under its kind).
 	_caption.text = str(_trail_labels[-1]) if not _trail_labels.is_empty() else ""
+	# Opened from a kind's systems: that system's logo rises from its row to under its kind.
+	var from_column := _in_column and _row_index >= 0 and _row_index < _entries.size()
+	var system := ""
+	if _parents.size() > 1 and _parents[-1].groupBy == "system":
+		var level: Dictionary = _parents[-1]
+		if level.index < level.items.size():
+			system = str(level.items[level.index].get("key", ""))
+	_raise_parent(system, from_column)
 	_in_column = false
 	_set_entries(games, "games")
 
@@ -661,7 +683,53 @@ func _place_groups(animate: bool) -> void:
 		cell.visible = true
 	# A group shown by its name is not named again under it.
 	_caption.visible = _group_index >= 0 and _group_index < _groups.size() \
-		and not _groups[_group_index].get_meta("words", false)
+		and not _groups[_group_index].get_meta("words", false) and _parent_system == ""
+
+
+## The band-coordinates of the selected row's picture, where an opened system's logo starts.
+func _row_picture_at() -> Rect2:
+	var size := ICON * SELECTED_SCALE
+	var y := SELECTED_Y + ROW_HEIGHT / 2 - size.y / 2 - BAND_Y
+	return Rect2(Vector2(ROW_X, y), size)
+
+
+## `system`'s logo under its kind in the band (its name, as the caption, where it has none);
+## `rising`: it moves up there from the selected row.
+func _raise_parent(system: String, rising: bool) -> void:
+	_parent_system = ""
+	if system == "" or not _logo_into(_parent_logo, system):
+		_parent_logo.visible = false
+		return
+	_parent_system = system
+	_caption.visible = false
+	_parent_logo.visible = true
+	var target := Rect2(PARENT_AT, PARENT_LOGO)
+	if rising and _parent_logo.position != target.position:
+		var start := _row_picture_at()
+		_parent_logo.position = start.position
+		_parent_logo.size = start.size
+		var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		tween.tween_property(_parent_logo, "position", target.position, MOVE * 1.4)
+		tween.tween_property(_parent_logo, "size", target.size, MOVE * 1.4)
+	else:
+		_parent_logo.position = target.position
+		_parent_logo.size = target.size
+
+
+## Back out of a system's games: its logo goes back down to its row, and fades as the row comes.
+func _lower_parent() -> void:
+	if _parent_system == "":
+		return
+	_parent_system = ""
+	var row := _row_picture_at()
+	var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_parent_logo, "position", row.position, MOVE)
+	tween.tween_property(_parent_logo, "size", row.size, MOVE)
+	tween.tween_property(_parent_logo, "modulate:a", 0.0, MOVE)
+	tween.chain().tween_callback(func() -> void:
+		if _parent_system == "":
+			_parent_logo.visible = false
+		_parent_logo.modulate.a = 1.0)
 
 
 # --- The column --------------------------------------------------------------------------------
@@ -973,10 +1041,12 @@ func _make_details() -> void:
 	_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.visible = false
 	_games_view.add_child(_details)
-	_details_facts = HBoxContainer.new()
+	_details_facts = GridContainer.new()
+	_details_facts.columns = 2
 	_details_facts.position = FACTS.position
 	_details_facts.size = FACTS.size
-	_details_facts.add_theme_constant_override("separation", 30)
+	_details_facts.add_theme_constant_override("h_separation", int(FACTS.size.x - 2 * FACT_WIDTH))
+	_details_facts.add_theme_constant_override("v_separation", 6)
 	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.add_child(_details_facts)
 	_about = _label(20, DIM)
@@ -1022,15 +1092,12 @@ func _add_fact(name: String, value: String) -> void:
 	var fact := VBoxContainer.new()
 	fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	fact.add_theme_constant_override("separation", 0)
-	# Sized to their words (Plain's labels clip, which in a row leaves them no width).
 	var named := _label(16, DIM)
-	named.clip_text = false
-	named.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	named.custom_minimum_size.x = FACT_WIDTH
 	named.text = name.to_upper()
 	fact.add_child(named)
 	var said := _label(22, TEXT)
-	said.clip_text = false
-	said.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+	said.custom_minimum_size.x = FACT_WIDTH
 	said.text = value
 	fact.add_child(said)
 	_details_facts.add_child(fact)
