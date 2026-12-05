@@ -5,7 +5,7 @@
 # before it pass up through the band. Up from the first row comes back out. Left and right go on
 # to the next group (or, in a kind's systems, the next kind's).
 #
-# Each row has its picture: a game its box, a system its logo. Resting on a game, its picture
+# A system's row has its logo; a game's its marquee (its name drawn as a logo) where it has one. Resting on a game, its picture
 # shows on the right and its details come in under it, its fan art faint behind.
 #
 # Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
@@ -40,6 +40,8 @@ const FACTS_GAP := 44.0
 const ABOVE_Y := 160.0
 const ROWS_ABOVE := 2
 const ROWS_BELOW := 6
+## A game's picture in its row: its marquee, the name drawn as a logo. None where it has none.
+const ROW_ART := "marquee"
 ## The opened system's logo under its kind's picture, in the caption's place (band's own
 ## coordinates).
 const PARENT_LOGO := Vector2(180, 50)
@@ -888,22 +890,17 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 	row.icon.material = null
 	row.icon.self_modulate = Color.WHITE
 	if _entries_kind == "games":
-		var box = _art_cache.get("%d/thumbnail/%d" % [entry.id, int(ICON.x)])
-		if box != null:
-			row.icon.texture = box
-			return
-		var system: Dictionary = systems.get(entry.get("system", ""), {})
-		row.icon.texture = _kind_texture(str(system.get("hardware", "")))
-		row.icon.self_modulate.a = 0.35
+		# Its marquee (its name drawn as a logo) where it has one and it was read; else its
+		# name alone.
+		row.icon.texture = _art_cache.get("%d/%s/%d" % [entry.id, ROW_ART, int(ICON.x)])
 		return
+	# A system's logo; its name alone where it has none.
 	var key := str(entry.get("key", ""))
-	if systems.has(key) and _logo_into(row.icon, key):
-		return
-	row.icon.texture = _kind_texture(str(systems.get(key, {}).get("hardware", key)))
-	row.icon.self_modulate.a = 0.5
+	if not (systems.has(key) and _logo_into(row.icon, key)):
+		row.icon.texture = null
 
 
-## The shown rows' boxes, read now that the selection rests: one a frame (finding each is a
+## The shown rows' marquees, read now that the selection rests: one a frame (finding each is a
 ## call to the core), the selected one first, until the selection moves.
 func _read_icons() -> void:
 	if _entries_kind != "games":
@@ -916,12 +913,13 @@ func _read_icons() -> void:
 		if turn != _turn or not _rows.has(key):
 			return
 		var row: Row = _rows[key]
-		if row.icon.self_modulate.a == 1.0:
+		if row.icon.texture != null:
 			continue
-		request_art(int(key), "thumbnail", int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
+		request_art(int(key), ROW_ART, int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
 			if row.key == str(game_id):
 				row.icon.texture = texture
-				row.icon.self_modulate = Color.WHITE)
+				row.icon.self_modulate.a = 0.0
+				row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
 		await get_tree().process_frame
 
 
