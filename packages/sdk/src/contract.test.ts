@@ -81,7 +81,8 @@ describe('contract with the engine', () => {
       'manufacturer',
       'releaseYear',
       'hardware',
-      'gameCount'
+      'gameCount',
+      'theme'
     );
     for (const s of data.systems) expect(sorted(s)).toEqual(system);
     const view = keys<ViewInfo>()('id', 'name', 'description', 'origin');

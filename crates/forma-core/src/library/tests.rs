@@ -563,6 +563,7 @@ fn summary(name: &str, fullname: &str, maker: Option<&str>, year: Option<i64>) -
         release_year: year,
         hardware: None,
         game_count: 1,
+        theme: name.into(),
     }
 }
 
