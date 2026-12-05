@@ -27,15 +27,15 @@ const ROWS_ABOVE := 3
 const ROWS_BELOW := 7
 ## Under the selected game, its facts: the rows after it start this much lower.
 const FACTS_GAP := 46.0
-const ART := Rect2(1180, 260, 660, 500)
+const ART := Rect2(1180, 190, 660, 500)
 const ART_WIDTH := 660
 const MOVE := 0.2
 ## How long the selection rests on a game before its details come in.
 const DETAILS_AFTER := 0.6
 ## The details under the picture (or video), its box over the picture's corner, its fan art
 ## over the right of the screen.
-const LOGO := Rect2(1180, 782, 500, 78)
-const BOX := Rect2(1700, 600, 160, 210)
+const LOGO := Rect2(1180, 712, 500, 78)
+const BOX := Rect2(1700, 530, 160, 210)
 const BACKDROP := Rect2(560, 0, 1360, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -660,7 +660,7 @@ func _show_details(game: Dictionary) -> void:
 	record.append(_played(game))
 	_record.text = "   ".join(record)
 	var about = game.get("description")
-	_about.text = about.strip_edges() if about is String else ""
+	_about.text = _one_paragraph(about) if about is String else ""
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
@@ -669,6 +669,15 @@ func _show_details(game: Dictionary) -> void:
 	request_art(id, "thumbnail", int(BOX.size.x * 1.5), _picture_ready.bind(_box, false))
 	if quality != "light":
 		request_art(id, "fanart", 960, _picture_ready.bind(_backdrop, false))
+
+
+## A description as one paragraph: its line breaks and runs of spaces made single spaces, a
+## trailing "..." (scrapers' cut) dropped.
+static func _one_paragraph(text: String) -> String:
+	var out := RegEx.create_from_string("\\s+").sub(text, " ", true).strip_edges()
+	while out.ends_with("...") or out.ends_with("…"):
+		out = out.trim_suffix("...").trim_suffix("…").strip_edges()
+	return out
 
 
 ## The player's record with a game: how long, how often; or that it is new to them.
