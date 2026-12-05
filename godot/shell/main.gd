@@ -124,6 +124,7 @@ func _on_library_changed(changed: PackedStringArray) -> void:
 		_stale = true
 		return
 	_stale = false
+	_forget_reads()
 	systems.clear()
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
@@ -208,6 +209,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			var down := _groups_down()
 			if event.is_action_pressed("ui_down" if down else "ui_right", true):
 				_select_group(levels[-1].index + 1)
+			elif down and event.is_action_pressed("ui_up") and _up_closes():
+				_back()
 			elif event.is_action_pressed("ui_up" if down else "ui_left", true):
 				_select_group(levels[-1].index - 1)
 			elif down and event.is_action_pressed("ui_right", true):
@@ -224,6 +227,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		Screen.GAMES:
 			if event.is_action_pressed("ui_down", true):
 				_select_game(game_index + 1)
+			elif event.is_action_pressed("ui_up") and _up_closes():
+				_back()
 			elif event.is_action_pressed("ui_up", true):
 				_select_game(game_index - 1)
 			elif event.is_action_pressed("ui_right", true):
@@ -278,6 +283,8 @@ func _build() -> void:
 
 	_menu = Menu.new()
 	add_child(_menu)
+	# What a menu did may change what is in the groups: previews are read again.
+	_menu.closed.connect(_forget_reads)
 	# Over the menu: it answers what the menu asks.
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
@@ -878,6 +885,7 @@ func _edit_rows(id: int) -> Array:
 
 ## The list read again (after an edit), the same game selected.
 func _reload_games(id: int) -> void:
+	_forget_reads()
 	if screen != Screen.GAMES:
 		return
 	var level: Dictionary = levels[-1]
@@ -1075,6 +1083,7 @@ func _apply_filter(filter: Dictionary) -> void:
 
 
 func _toggle_favourite(game: Dictionary) -> void:
+	_forget_reads()
 	var on: bool = not game.get("favorite", false)
 	if not Core.set_favorite(game.id, on):
 		_menu.notify("Could not change the favourite")
@@ -1557,7 +1566,10 @@ func _show_loading() -> void:
 func _open_view(id: String) -> void:
 	view = id
 	levels.clear()
-	if not _go(PackedStringArray()):
+	_read.clear()
+	if _go(PackedStringArray()):
+		_read_ahead()
+	else:
 		_loading.visible = false
 		screen = Screen.GROUPS
 		_theme.show_groups([], "")
@@ -1568,7 +1580,9 @@ func _open_view(id: String) -> void:
 ## Opens the level at `path`: groups in the carousel, games in the list. False when it is empty.
 func _go(path: PackedStringArray) -> bool:
 	var started := Time.get_ticks_usec()
-	var page = Core.browse(view, path, 0, PAGE)
+	var page = _read.get(_read_key(path))
+	if page == null:
+		page = Core.browse(view, path, 0, PAGE)
 	if not page is Dictionary:
 		return false
 	var listing: Dictionary = page.listing
@@ -1664,6 +1678,104 @@ func _select_group(index: int, animate := true) -> void:
 	var level: Dictionary = levels[-1]
 	level.index = clampi(index, 0, level.listing.items.size() - 1)
 	_theme.select_group(level.index, animate)
+	if not _groups_down() and _theme.previews(level.listing.get("groupBy", "")):
+		_preview(_child_path(level))
+
+
+## The path of the selected group of `level`.
+func _child_path(level: Dictionary) -> PackedStringArray:
+	var item: Dictionary = level.listing.items[level.index]
+	var path: PackedStringArray = level.path.duplicate()
+	path.append(item.key if item.has("key") else item.id)
+	return path
+
+
+## Listings read for the theme's previews, by view and path: moving back and forth reads each
+## once, and opening a group takes what its preview read. Dropped when anything may have changed
+## them (the library, a favourite, an edit, a menu).
+var _read := {}
+var _preview_turn := 0
+## A group's preview not read yet is read once the selection rests this long: holding a
+## direction reads nothing on the way.
+const PREVIEW_AFTER := 0.15
+
+
+## What is in the group at `path`, for the theme: at once if read already, else when the
+## selection rests on it (none meanwhile).
+func _preview(path: PackedStringArray) -> void:
+	_preview_turn += 1
+	var key := _read_key(path)
+	if _read.has(key):
+		_show_preview(_read[key])
+		return
+	_theme.show_preview([], "")
+	var turn := _preview_turn
+	get_tree().create_timer(PREVIEW_AFTER).timeout.connect(func() -> void:
+		# Still on that group, not opened meanwhile.
+		if turn == _preview_turn and screen == Screen.GROUPS and not _groups_down() \
+				and _child_path(levels[-1]) == path:
+			_show_preview(_read_listing(path)))
+
+
+func _show_preview(page: Variant) -> void:
+	var inside: Dictionary = page.listing if page is Dictionary else {}
+	_theme.show_preview(inside.get("items", []), inside.get("kind", ""))
+
+
+func _read_key(path: PackedStringArray) -> String:
+	return view + "/" + "/".join(path)
+
+
+## The listing at `path`, kept for the next preview or opening of it.
+func _read_listing(path: PackedStringArray) -> Variant:
+	var page = Core.browse(view, path, 0, PAGE)
+	if page is Dictionary:
+		_read[_read_key(path)] = page
+	return page
+
+
+## What was read for previews may be out of date: it goes, and is read ahead again.
+func _forget_reads() -> void:
+	_read.clear()
+	_read_ahead()
+
+
+## The previews of the first level's groups, read ahead one at a time while nobody presses
+## anything, nearest the selection first, up to this many: moving along them then reads nothing.
+const READ_AHEAD := 16
+var _reading_ahead := 0
+
+
+func _read_ahead() -> void:
+	_reading_ahead += 1
+	var turn := _reading_ahead
+	var at_view := view
+	if levels.is_empty() or not _theme.previews(levels[0].listing.get("groupBy", "")):
+		return
+	var root: Dictionary = levels[0]
+	var order := range(root.listing.items.size())
+	order.sort_custom(func(a: int, b: int) -> bool: return absi(a - root.index) < absi(b - root.index))
+	for i: int in order.slice(0, READ_AHEAD):
+		var path: PackedStringArray = root.path.duplicate()
+		var item: Dictionary = root.listing.items[i]
+		path.append(item.key if item.has("key") else item.id)
+		# Between presses only, and only while the view is the same one.
+		while Time.get_ticks_msec() < _awake_until or screen == Screen.PLAYING:
+			await get_tree().create_timer(0.5).timeout
+		if turn != _reading_ahead or view != at_view or levels.is_empty() or not is_same(levels[0], root):
+			return
+		if not _read.has(_read_key(path)):
+			_read_listing(path)
+		await get_tree().create_timer(0.1).timeout
+
+
+## Up on the first row of what down opened (a list under groups that run across): back to them.
+func _up_closes() -> bool:
+	if levels.size() < 2 or levels[-1].index != 0:
+		return false
+	var parent: Dictionary = levels[-2]
+	var parent_down := levels.size() > 2 and _theme.groups_down(parent.listing.get("groupBy", ""))
+	return not parent_down and _theme.down_opens(parent.listing.get("groupBy", ""))
 
 
 ## Whether the groups showing run down (FormaTheme.groups_down): only below another level.

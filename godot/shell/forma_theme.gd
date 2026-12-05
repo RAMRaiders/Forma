@@ -147,6 +147,18 @@ func down_opens(_group_by: String) -> bool:
 	return false
 
 
+## Whether what is in the selected group shows under it before it is opened (`group_by`:
+## `hardware`, `system`…): Forma then reads it at each selection and gives it to `show_preview`.
+func previews(_group_by: String) -> bool:
+	return false
+
+
+## What is in the selected group, for a theme that `previews` it: the first of its groups or
+## games (`kind`: `groups` or `games`), as `show_groups` or `show_games` would get them.
+func show_preview(_items: Array, _kind: String) -> void:
+	pass
+
+
 ## Whether these groups (`group_by`: `system`, `hardware`…) run down here: up and down choose
 ## among them, and left and right step the level above to its next group and open it (another
 ## kind's systems). False: they run across, left and right choose (the default).
@@ -238,7 +250,7 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 		if WorkerThreadPool.is_task_completed(task):
 			WorkerThreadPool.wait_for_task_completion(task)
 			_decoding.erase(task)
-	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, done)))
+	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, width, done)))
 
 
 ## After a game, what it earned on RetroAchievements (`{ game, unlocked, points }`): a theme
@@ -272,8 +284,12 @@ func forget_art(game_id: int) -> void:
 			_art_cache.erase(key)
 
 
-func _decode(key: String, game_id: int, file: String, done: Callable) -> void:
+## On a worker: the file read, and made `width` wide when it is much wider (a picture whose
+## thumbnail is not made yet), so that no large picture goes to the GPU from the main thread.
+func _decode(key: String, game_id: int, file: String, width: int, done: Callable) -> void:
 	var image := Image.load_from_file(file)
+	if image != null and image.get_width() > width * 3 / 2:
+		image.resize(width, maxi(1, image.get_height() * width / image.get_width()), Image.INTERPOLATE_LANCZOS)
 	if image != null:
 		_decoded.call_deferred(key, game_id, image, done)
 
