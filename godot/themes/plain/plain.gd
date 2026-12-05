@@ -1,12 +1,15 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross that stays put: the
 # groups run across a band in the upper third, the selected one at a fixed column, named under
 # its picture; what is in it runs down that column at all times, so the next step is always in
-# sight. Down goes into it: the selected row grows at a fixed place under the band, and the rows
-# before it pass up through the band. Up from the first row comes back out. Left and right go on
-# to the next group (or, in a kind's systems, the next kind's).
+# sight. Over the band, the categories (kinds of system) in a row of their own: browsing starts
+# there, the selected one's systems across the band under it. Down goes to the systems (LB and
+# RB still step the categories), down again into a system's games: the selected row grows at a
+# fixed place under the band, the rows before it going up out of sight. Left and right there go
+# on to the next system's games; up comes back out, a row at a time.
 #
-# A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one. Resting on a game, its picture
-# shows on the right and its details come in under it, its fan art faint behind.
+# A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one.
+# Resting on a game, its picture shows on the right and its details come in under it, its fan
+# art faint behind; its video, once it comes, full screen under a veil.
 #
 # Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
 # at start into a small picture: the box draws nothing while nothing moves. Only position, scale
@@ -38,15 +41,31 @@ const SELECTED_Y := 430.0
 const SELECTED_SCALE := 1.2
 const FACTS_GAP := 44.0
 const ABOVE_Y := 160.0
-const ROWS_ABOVE := 2
+## Rows passed go up out of sight: the band and the categories are above.
+const ROWS_ABOVE := 0
 const ROWS_BELOW := 6
 ## A game's picture in its row: its logo (scrapers call it the wheel; a few gamelists only a
 ## marquee), the first of these it has. None where it has neither.
 const ROW_ART: Array[String] = ["wheel", "marquee"]
-## The opened system's logo under its kind's picture, in the caption's place (band's own
-## coordinates).
-const PARENT_LOGO := Vector2(180, 50)
-const PARENT_AT := Vector2(COLUMN_X - 90, 50)
+## The categories (kinds of system) in a row of their own above the band, the selected one
+## at the column: its centre's height, a category's cell, its picture, the gap between them.
+const CATS_Y := 135.0
+const CAT_CELL := Vector2(200, 96)
+const CAT_GAP := 220.0
+## A row the selection is not on (the categories, the systems' band) shrinks to this: the one it
+## is on stands out. The categories also rise a little, out of the way.
+const AWAY_SCALE := 0.8
+const CATS_AWAY_SCALE := 0.7
+## The selected group on the band while the selection is on it: bigger than a category.
+const FOCUS_SCALE := 1.3
+## The systems under the categories while the selection is on those: well below them.
+const UNDER_CATS_SCALE := 0.65
+const CATS_AWAY_RISE := 12.0
+## The soft light behind what is selected, on the row the selection is on.
+const SPOT_CATS := Vector2(400, 220)
+const SPOT_BAND := Vector2(520, 210)
+## The light across the selected row of a list, under it all.
+const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
@@ -58,9 +77,11 @@ const MOVE := 0.18
 const ICONS_AFTER := 0.25
 const DETAILS_AFTER := 0.6
 ## Two facts a line, each in its own width (a long name is cut short, never pushed off).
-const FACTS := Rect2(1264, 680, 560, 104)
-const FACT_WIDTH := 270.0
-const ABOUT := Rect2(1264, 814, 560, 90)
+## Under the picture: the game's box on the left, its facts and words beside it.
+const BOX := Rect2(1264, 680, 150, 224)
+const FACTS := Rect2(1434, 680, 390, 104)
+const FACT_WIDTH := 190.0
+const ABOUT := Rect2(1434, 812, 390, 108)
 const BACKDROP := Rect2(0, 0, 1920, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -102,12 +123,26 @@ var _items: Array = []
 var _group_by := ""
 var _group_index := 0
 var _caption: Label
-## The system whose games show, under its kind in the band: its logo, risen from its row.
-var _parent_logo: TextureRect
-var _parent_system := ""
-## The levels above the one showing (FormaTheme.show_path); the band shows the nearest of them
-## that runs across when what shows runs down.
+## The levels above the one showing (FormaTheme.show_path): over games, the band shows the
+## groups they are in.
 var _parents: Array = []
+## The categories' row: its cells, what they are, the one selected, its name under it.
+var _cats: Control
+var _cat_cells: Array[Control] = []
+var _cat_keys := ""
+var _cat_index := 0
+var _cat_name: Label
+var _cat_items: Array = []
+var _spot: TextureRect
+var _bar: TextureRect
+var _light_tween: Tween
+var _band_tween: Tween
+var _cats_tween: Tween
+## Under the selected system's name: its maker, year and games.
+var _caption_more: Label
+## Where the selection is: on the categories' row, or on the band (or under it).
+var _cats_focused := false
+var _band_focused := true
 ## What the band holds now, to keep it as it is when it is shown again.
 var _band_holds := ""
 
@@ -115,8 +150,6 @@ var _band_holds := ""
 ## `_entries_kind` `groups` or `games`. `_row_index` is the selected one, -1 in a preview.
 var _entries: Array = []
 var _entries_kind := ""
-## The groups showing run down the column (a kind's systems), not across the band.
-var _in_column := false
 var _row_index := -1
 var _rows_layer: Control
 var _rows := {}
@@ -133,6 +166,7 @@ var _details: Control
 var _backdrop: TextureRect
 var _details_facts: GridContainer
 var _about: Label
+var _box: TextureRect
 
 
 func _ready() -> void:
@@ -168,6 +202,22 @@ func _ready() -> void:
 	_trail.position = Vector2(96, 26)
 	_trail.size = Vector2(1100, 36)
 	add_child(_trail)
+	_spot = TextureRect.new()
+	_spot.texture = _glow_texture()
+	_spot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spot.modulate.a = 0.0
+	add_child(_spot)
+	_cats = Control.new()
+	_cats.position = Vector2(0, CATS_Y)
+	_cats.pivot_offset = Vector2(COLUMN_X, 0)
+	_cats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_cats)
+	_cat_name = _label(26, TEXT)
+	_cat_name.position = Vector2(COLUMN_X - 150, CAT_CELL.y / 2 + 2)
+	_cat_name.size = Vector2(300, 36)
+	_cat_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cats.add_child(_cat_name)
 	var tick := Timer.new()
 	tick.wait_time = 10.0
 	tick.timeout.connect(_tick)
@@ -202,17 +252,29 @@ func _ready() -> void:
 
 	_band = Control.new()
 	_band.position = Vector2(0, BAND_Y)
+	_band.pivot_offset = Vector2(COLUMN_X, 0)
 	_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_band.visible = false
 	add_child(_band)
 	_caption = _label(28, TEXT)
-	_caption.position = Vector2(COLUMN_X - 300, 50)
+	_caption.position = Vector2(COLUMN_X - 300, 58)
 	_caption.size = Vector2(600, 40)
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption)
-	_parent_logo = _picture(null, PARENT_LOGO)
-	_parent_logo.visible = false
-	_band.add_child(_parent_logo)
+	_caption_more = _label(22, DIM)
+	_caption_more.position = Vector2(COLUMN_X - 300, 93)
+	_caption_more.size = Vector2(600, 30)
+	_caption_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_band.add_child(_caption_more)
+
+	_bar = TextureRect.new()
+	_bar.texture = _bar_texture()
+	_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bar.position = BAR.position
+	_bar.size = BAR.size
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.modulate.a = 0.0
+	add_child(_bar)
 
 	_rows_layer = Control.new()
 	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -416,7 +478,7 @@ func show_trail(labels: Array) -> void:
 	_trail.text = "  ›  ".join(PackedStringArray(labels))
 
 
-## Kinds of system (consoles, handhelds…), then systems, then games.
+## Kinds of system (along the top), their systems across, each one's games straight under it.
 func suggested_view() -> String:
 	return "kind-system"
 
@@ -482,9 +544,9 @@ func show_path(parents: Array) -> void:
 	_parents = parents
 
 
-## A kind's systems run down under the band; systems at the top of a view run across.
-func groups_down(group_by: String) -> bool:
-	return group_by == "system" and not _parents.is_empty()
+## Kinds of system at the top: LB and RB step them from their systems and games.
+func steps_top(group_by: String) -> bool:
+	return group_by == "hardware"
 
 
 ## Down goes into the selected group: what it holds is already showing under it.
@@ -496,20 +558,79 @@ func previews(_group_by: String) -> bool:
 	return true
 
 
-## The level the band shows when what shows runs down: the nearest above that runs across.
-func _band_level() -> Dictionary:
-	for i in range(_parents.size() - 1, -1, -1):
-		var level: Dictionary = _parents[i]
-		if not (level.groupBy == "system" and i > 0):
-			return level
-	return {}
+## Whether the categories' row shows: the view starts with the kinds.
+func _with_cats(group_by: String) -> bool:
+	return steps_top(group_by if _parents.is_empty() else str(_parents[0].groupBy))
+
+
+## The categories' row: bright where the selection is on it, quieter once it is below.
+func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
+	var keys := ",".join(items.map(func(item: Dictionary) -> String: return _key(item)))
+	if keys != _cat_keys:
+		_cat_keys = keys
+		for cell in _cat_cells:
+			cell.queue_free()
+		_cat_cells.clear()
+		for item: Dictionary in items:
+			var cell := Control.new()
+			cell.size = CAT_CELL
+			cell.pivot_offset = CAT_CELL / 2
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cell.add_child(_picture(_kind_texture(str(item.get("key", ""))), CAT_CELL))
+			_cats.add_child(cell)
+			_cat_cells.append(cell)
+		animate = false
+	_cat_index = index
+	_cat_name.text = item_name(items[index]) if index >= 0 and index < items.size() else ""
+	var away := Vector2.ONE * (1.0 if focused else CATS_AWAY_SCALE)
+	var y := CATS_Y - (0.0 if focused else CATS_AWAY_RISE)
+	if _cats_tween:
+		_cats_tween.kill()
+	if animate:
+		_cats_tween = _cats.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_cats_tween.tween_property(_cats, "scale", away, MOVE * 1.5)
+		_cats_tween.tween_property(_cats, "position:y", y, MOVE * 1.5)
+		_cats_tween.tween_property(_cats, "modulate:a", 1.0 if focused else 0.7, MOVE * 1.5)
+	else:
+		_cats.scale = away
+		_cats.position.y = y
+		_cats.modulate.a = 1.0 if focused else 0.7
+	for i in _cat_cells.size():
+		var cell := _cat_cells[i]
+		var offset := i - index
+		if offset < -2 or offset > 8:
+			cell.visible = false
+			continue
+		var target := Vector2(COLUMN_X - CAT_CELL.x / 2 + offset * CAT_GAP, -CAT_CELL.y / 2)
+		var scale := Vector2.ONE * (1.0 if offset == 0 else 0.75)
+		var alpha := (1.0 if focused else 0.9) if offset == 0 else (0.5 if focused else 0.3)
+		if animate and cell.visible:
+			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(cell, "position", target, MOVE)
+			tween.tween_property(cell, "scale", scale, MOVE)
+			tween.tween_property(cell, "modulate:a", alpha, MOVE)
+		else:
+			cell.position = target
+			cell.scale = scale
+			cell.modulate.a = alpha
+		cell.visible = true
+
+
+## Under the categories, from below: their row from the level they are (the view's top).
+func _cats_from_path() -> void:
+	var on := not _parents.is_empty() and _with_cats("")
+	_cats.visible = on and _band.visible
+	_trail.visible = not on and _band.visible and not _cats_focused
+	if on:
+		_show_cats(_parents[0].items, _parents[0].index, false, true)
 
 
 func show_screen(which: String) -> void:
 	_band.visible = which != ""
 	_rows_layer.visible = which != ""
 	_clock.visible = which != ""
-	_trail.visible = which != ""
+	_cats.visible = which != "" and (_cats_focused or not _parents.is_empty() and _with_cats(""))
+	_trail.visible = which != "" and not _cats.visible
 	var games := which == "games"
 	if games and not _games_view.visible:
 		_games_view.modulate.a = 0.0
@@ -523,43 +644,49 @@ func show_screen(which: String) -> void:
 
 func show_groups(items: Array, group_by: String) -> void:
 	_message.text = ""
-	_lower_parent()
-	if groups_down(group_by):
-		# The kinds stay across; the opened kind's systems run down the column.
-		var band := _band_level()
-		_fill_band(band.items, band.groupBy)
-		_group_index = band.index
-		_caption.text = item_name(_items[_group_index]) if _group_index < _items.size() else ""
-		_set_entries(items, "groups")
-		_in_column = true
-		return
-	_in_column = false
-	_fill_band(items, group_by)
 	_set_entries([], "")
+	# The categories themselves: their own row, the band under it waiting for the selected one's
+	# systems (its preview).
+	_cats_focused = _parents.is_empty() and _with_cats(group_by)
+	if _cats_focused:
+		_cat_items = items
+		_cats.visible = _band.visible
+		_trail.visible = false
+		_band_focused = false
+		_lay_rows(true)
+		return
+	_band_focused = true
+	_cats_from_path()
+	_fill_band(items, group_by)
 
 
 func show_games(games: Array) -> void:
 	_message.text = ""
-	# The band shows the level that runs across above it: the kinds over a system's games.
-	var band := _band_level()
-	if not band.is_empty():
+	_cats_focused = false
+	_band_focused = true
+	_cats_from_path()
+	# The band shows the groups the games are in: a system's games under the systems.
+	if not _parents.is_empty():
+		var band: Dictionary = _parents[-1]
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
-	# Under the band's picture, the name of what is open (a system, under its kind).
-	_caption.text = str(_trail_labels[-1]) if not _trail_labels.is_empty() else ""
-	# Opened from a kind's systems: that system's logo rises from its row to under its kind.
-	var from_column := _in_column and _row_index >= 0 and _row_index < _entries.size()
-	var system := ""
-	if _parents.size() > 1 and _parents[-1].groupBy == "system":
-		var level: Dictionary = _parents[-1]
-		if level.index < level.items.size():
-			system = str(level.items[level.index].get("key", ""))
-	_raise_parent(system, from_column)
-	_in_column = false
+		_name_band()
 	_set_entries(games, "games")
 
 
 func show_preview(items: Array, kind: String) -> void:
+	# On the categories, the selected one's systems show across the band under them.
+	if _cats_focused:
+		_fill_band(items, "system")
+		_group_index = 0
+		# Under them, what the category holds.
+		var games := 0
+		for item: Dictionary in items:
+			games += int(item.get("gameCount", 0))
+		_caption.text = "%d systems" % items.size() if items.size() != 1 else "1 system"
+		_caption_more.text = "%s games" % number(games) if games != 1 else "1 game"
+		_place_groups(true)
+		return
 	_set_entries(items, kind)
 	_lay_rows(true)
 
@@ -571,18 +698,24 @@ func _set_entries(entries: Array, kind: String) -> void:
 
 
 func select_group(index: int, animate: bool) -> void:
-	if _in_column:
-		if animate and index == _row_index:
-			return
-		_select_row(index, animate)
-		_facts.text = " · ".join(_group_words(_entries[index], "system"))
+	if _cats_focused:
+		_show_cats(_cat_items, index, true, animate)
 		return
 	_group_index = index
 	_place_groups(animate)
-	_caption.text = item_name(_items[index]) if index >= 0 and index < _items.size() else ""
+	_name_band()
 	if animate:
-		_caption.modulate.a = 0.4
-		_caption.create_tween().tween_property(_caption, "modulate:a", 1.0, MOVE)
+		for label in [_caption, _caption_more]:
+			label.modulate.a = 0.4
+			label.create_tween().tween_property(label, "modulate:a", 1.0, MOVE)
+
+
+## The selected group named under the band, with a few words on it (a system's maker, year and
+## games).
+func _name_band() -> void:
+	var item: Dictionary = _items[_group_index] if _group_index >= 0 and _group_index < _items.size() else {}
+	_caption.text = item_name(item) if not item.is_empty() else ""
+	_caption_more.text = " · ".join(_group_words(item, _group_by)) if not item.is_empty() else ""
 
 
 func select_game(index: int, animate: bool) -> void:
@@ -591,7 +724,7 @@ func select_game(index: int, animate: bool) -> void:
 	_select_row(index, animate)
 	var g: Dictionary = _entries[index]
 	_facts.text = " · ".join(game_facts(g))
-	_show_art(g.id, "image")
+	_show_art(g.id)
 	_hide_details()
 	var turn := _turn
 	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
@@ -693,8 +826,10 @@ func _place_groups(animate: bool) -> void:
 			cell.visible = false
 			continue
 		var target := Vector2(COLUMN_X - CELL.x / 2 + offset * gap, -CELL.y / 2)
-		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
+		var scale := Vector2.ONE * ((FOCUS_SCALE if _band_focused and not open else 1.0) if offset == 0 else OTHER_SCALE)
 		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
+		if not _band_focused:
+			alpha *= 0.4 if _cats_focused else 0.6
 		if animate and cell.visible:
 			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tween.tween_property(cell, "position", target, MOVE)
@@ -706,54 +841,79 @@ func _place_groups(animate: bool) -> void:
 			cell.modulate.a = alpha
 		cell.visible = true
 	# A group shown by its name is not named again under it.
-	_caption.visible = _group_index >= 0 and _group_index < _groups.size() \
-		and not _groups[_group_index].get_meta("words", false) and _parent_system == ""
-
-
-## The band-coordinates of the selected row's picture, where an opened system's logo starts.
-func _row_picture_at() -> Rect2:
-	var size := ICON * SELECTED_SCALE
-	var y := SELECTED_Y + ROW_HEIGHT / 2 - size.y / 2 - BAND_Y
-	return Rect2(Vector2(ROW_X, y), size)
-
-
-## `system`'s logo under its kind in the band (its name, as the caption, where it has none);
-## `rising`: it moves up there from the selected row.
-func _raise_parent(system: String, rising: bool) -> void:
-	_parent_system = ""
-	if system == "" or not _logo_into(_parent_logo, system):
-		_parent_logo.visible = false
-		return
-	_parent_system = system
-	_caption.visible = false
-	_parent_logo.visible = true
-	var target := Rect2(PARENT_AT, PARENT_LOGO)
-	if rising and _parent_logo.position != target.position:
-		var start := _row_picture_at()
-		_parent_logo.position = start.position
-		_parent_logo.size = start.size
-		var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(_parent_logo, "position", target.position, MOVE * 1.4)
-		tween.tween_property(_parent_logo, "size", target.size, MOVE * 1.4)
+	# A group shown by its name is not named again under it; on the categories, what the
+	# selected one holds is said there instead.
+	_caption.visible = _cats_focused or _band_focused and _group_index >= 0 \
+		and _group_index < _groups.size() and not _groups[_group_index].get_meta("words", false)
+	_caption_more.visible = _caption.visible
+	# The band full size only while the selection is on it.
+	var band_scale := Vector2.ONE * (1.0 if _band_focused and not open else UNDER_CATS_SCALE if _cats_focused else AWAY_SCALE)
+	if _band_tween:
+		_band_tween.kill()
+	if animate:
+		_band_tween = _band.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_band_tween.tween_property(_band, "scale", band_scale, MOVE * 1.5)
 	else:
-		_parent_logo.position = target.position
-		_parent_logo.size = target.size
+		_band.scale = band_scale
+	_light(animate)
 
 
-## Back out of a system's games: its logo goes back down to its row, and fades as the row comes.
-func _lower_parent() -> void:
-	if _parent_system == "":
+## The soft light behind the selection: on the categories or the band, where the selection is;
+## across the selected row once in a list.
+func _light(animate: bool) -> void:
+	var in_list := _row_index >= 0
+	var box := SPOT_CATS if _cats_focused else SPOT_BAND
+	var centre := Vector2(COLUMN_X, CATS_Y if _cats_focused else BAND_Y)
+	var spot := 0.0 if in_list else 1.0
+	var bar := 1.0 if in_list else 0.0
+	if _light_tween:
+		_light_tween.kill()
+	if not animate:
+		_spot.position = centre - box / 2
+		_spot.size = box
+		_spot.modulate.a = spot
+		_bar.modulate.a = bar
 		return
-	_parent_system = ""
-	var row := _row_picture_at()
-	var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tween.tween_property(_parent_logo, "position", row.position, MOVE)
-	tween.tween_property(_parent_logo, "size", row.size, MOVE)
-	tween.tween_property(_parent_logo, "modulate:a", 0.0, MOVE)
-	tween.chain().tween_callback(func() -> void:
-		if _parent_system == "":
-			_parent_logo.visible = false
-		_parent_logo.modulate.a = 1.0)
+	_light_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_light_tween.tween_property(_spot, "position", centre - box / 2, MOVE * 1.5)
+	_light_tween.tween_property(_spot, "size", box, MOVE * 1.5)
+	_light_tween.tween_property(_spot, "modulate:a", spot, MOVE * 1.5)
+	_light_tween.tween_property(_bar, "modulate:a", bar, MOVE * 1.5)
+
+
+## A round soft light, white at its middle, gone at its edge: stretched to its box.
+static func _glow_texture() -> Texture2D:
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	gradient.colors = PackedColorArray([Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.08), Color(1, 1, 1, 0.0)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(0.5, 0.0)
+	texture.width = 128
+	texture.height = 128
+	return texture
+
+
+## A band of light across the selected row: strongest by its picture and name, fading right,
+## its top and bottom soft.
+static func _bar_texture() -> Texture2D:
+	var image := Image.create(256, 32, false, Image.FORMAT_RGBA8)
+	for x in 256:
+		var across := float(x) / 255.0
+		var a := smoothstep(0.0, 0.08, across) * (1.0 - smoothstep(0.35, 1.0, across))
+		for y in 32:
+			var down := float(y) / 31.0
+			var edge := smoothstep(0.0, 0.3, down) * (1.0 - smoothstep(0.7, 1.0, down))
+			image.set_pixel(x, y, Color(1, 1, 1, 0.2 * a * edge))
+	return ImageTexture.create_from_image(image)
+
+
+
+
+
+
 
 
 # --- The column --------------------------------------------------------------------------------
@@ -1037,25 +1197,19 @@ func _logo_materials() -> void:
 
 # --- A game's picture and details --------------------------------------------------------------
 
-## The picture on the right: the game in play (`image`), or its box (`thumbnail`) while its video
-## plays behind. Where it has no box, the picture in play stays.
-var _art_kind := ""
-
-
-func _show_art(game_id: int, kind: String) -> void:
-	if game_id != _art_wanted or kind == "image":
-		_art.texture = null
+## The picture on the right: the game in play.
+func _show_art(game_id: int) -> void:
+	_art.texture = null
 	_art_wanted = game_id
-	_art_kind = kind
-	request_art(game_id, kind, ART_WIDTH, func(id: int, texture: Texture2D) -> void:
-		if kind == _art_kind:
-			_art_ready(id, texture))
+	request_art(game_id, "image", ART_WIDTH, _art_ready)
 
 
 func _art_ready(game_id: int, texture: Texture2D) -> void:
 	if game_id != _art_wanted:
 		return
 	_art.texture = texture
+	if _video_on:
+		return
 	_art.modulate.a = 0.0
 	_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
 
@@ -1065,9 +1219,9 @@ func video_area() -> Rect2:
 	return Rect2(0, 0, 1920, 1080)
 
 
-## The video came in: the background and the game's art fade away to it, under the veil, and the
-## picture on the right turns to the game's box. It went (the selection moved): all at once
-## back as it was. The bands stand still meanwhile.
+## The video came in: the background, the game's art behind and its picture on the right fade
+## away to it, under the veil. It went (the selection moved): all at once back as it was. The
+## bands stand still meanwhile.
 func video_shown(on: bool) -> void:
 	_video_on = on
 	if _video_fade:
@@ -1076,8 +1230,7 @@ func video_shown(on: bool) -> void:
 		_background.modulate.a = 1.0
 		_backdrop.modulate.a = 1.0
 		_veil.visible = false
-		if _art_wanted >= 0 and _art_kind != "image":
-			_show_art(_art_wanted, "image")
+		_art.modulate.a = 1.0
 		return
 	_veil.visible = true
 	_veil.modulate.a = 0.0
@@ -1085,8 +1238,7 @@ func video_shown(on: bool) -> void:
 	_video_fade.tween_property(_background, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_backdrop, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_veil, "modulate:a", 1.0, VIDEO_FADE)
-	if _art_wanted >= 0:
-		_show_art(_art_wanted, "thumbnail")
+	_video_fade.tween_property(_art, "modulate:a", 0.0, VIDEO_FADE)
 
 
 func show_message(text: String) -> void:
@@ -1114,8 +1266,15 @@ func _make_details() -> void:
 	_about.size = ABOUT.size
 	_about.clip_text = false
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_about.max_lines_visible = 3
+	_about.max_lines_visible = 4
 	_details.add_child(_about)
+	_box = TextureRect.new()
+	_box.position = BOX.position
+	_box.size = BOX.size
+	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_box.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(_box)
 
 
 func _hide_details() -> void:
@@ -1143,6 +1302,13 @@ func _show_details(game: Dictionary) -> void:
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
+	# Its box beside them, when it has one.
+	_box.texture = null
+	request_art(game.id, "thumbnail", int(BOX.size.x * 1.5), func(id: int, texture: Texture2D) -> void:
+		if id == _art_wanted and _details.visible:
+			_box.texture = texture
+			_box.modulate.a = 0.0
+			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
 	# The game's art behind, faint: its fan art, else its picture in play. Until its video comes.
 	var asked: int = game.id
 	request_art(game.id, "fanart", 960, _backdrop_ready)
