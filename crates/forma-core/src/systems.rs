@@ -194,7 +194,7 @@ fn system(el: &Element, paths: &Paths) -> std::result::Result<System, String> {
         release_year: el
             .child_text("release")
             .and_then(|r| r.get(..4)?.parse().ok()),
-        hardware: el.child_text("hardware").map(str::to_owned),
+        hardware: kind(&name, el.child_text("hardware")),
         rom_path: paths.rebase(Path::new(rom_path)),
         extensions,
         command: el.child_text("command").map(str::to_owned),
@@ -209,6 +209,23 @@ fn system(el: &Element, paths: &Paths) -> std::result::Result<System, String> {
         emulators,
         name,
     })
+}
+
+/// Fantasy consoles and homebrew machines: Batocera calls them consoles, Forma files them apart.
+const VIRTUAL: &[&str] = &["pico8", "tic80", "wasm4", "lowresnx", "uzebox"];
+/// Learning machines for children: Batocera calls them consoles or computers.
+const EDUCATIONAL: &[&str] = &["vsmile", "socrates", "beena", "pico", "segaai"];
+
+/// What a system is, as Forma browses it: Batocera's `hardware` word (`console`, `portable`…),
+/// except for virtual consoles (`virtual`) and educational ones (`educational`).
+fn kind(name: &str, hardware: Option<&str>) -> Option<String> {
+    if VIRTUAL.contains(&name) {
+        Some("virtual".to_owned())
+    } else if EDUCATIONAL.contains(&name) {
+        Some("educational".to_owned())
+    } else {
+        hardware.map(str::to_owned)
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +251,21 @@ mod tests {
         assert_eq!(nes.emulators[0].name, "libretro");
         assert_eq!(nes.emulators[0].cores.len(), 3);
         assert!(nes.emulators[0].cores[0].default);
+    }
+
+    #[test]
+    fn virtual_and_educational_consoles_are_kinds_of_their_own() {
+        assert_eq!(kind("pico8", Some("console")).as_deref(), Some("virtual"));
+        assert_eq!(
+            kind("vsmile", Some("console")).as_deref(),
+            Some("educational")
+        );
+        assert_eq!(
+            kind("segaai", Some("computer")).as_deref(),
+            Some("educational")
+        );
+        assert_eq!(kind("snes", Some("console")).as_deref(), Some("console"));
+        assert_eq!(kind("snes", None), None);
     }
 
     #[test]
