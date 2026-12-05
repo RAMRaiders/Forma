@@ -5,7 +5,7 @@
 # before it pass up through the band. Up from the first row comes back out. Left and right go on
 # to the next group (or, in a kind's systems, the next kind's).
 #
-# A system's row has its logo; a game's its marquee (its name drawn as a logo) where it has one. Resting on a game, its picture
+# A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one. Resting on a game, its picture
 # shows on the right and its details come in under it, its fan art faint behind.
 #
 # Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
@@ -40,8 +40,9 @@ const FACTS_GAP := 44.0
 const ABOVE_Y := 160.0
 const ROWS_ABOVE := 2
 const ROWS_BELOW := 6
-## A game's picture in its row: its marquee, the name drawn as a logo. None where it has none.
-const ROW_ART := "marquee"
+## A game's picture in its row: its logo (scrapers call it the wheel; a few gamelists only a
+## marquee), the first of these it has. None where it has neither.
+const ROW_ART: Array[String] = ["wheel", "marquee"]
 ## The opened system's logo under its kind's picture, in the caption's place (band's own
 ## coordinates).
 const PARENT_LOGO := Vector2(180, 50)
@@ -889,10 +890,17 @@ func _retire(row: Row, animate: bool) -> void:
 func _put_icon(row: Row, entry: Dictionary) -> void:
 	row.icon.material = null
 	row.icon.self_modulate = Color.WHITE
+	row.set_meta("logo_rank", 99)
 	if _entries_kind == "games":
-		# Its marquee (its name drawn as a logo) where it has one and it was read; else its
+		# Its logo (ROW_ART) where it has one and it was read; else its
 		# name alone.
-		row.icon.texture = _art_cache.get("%d/%s/%d" % [entry.id, ROW_ART, int(ICON.x)])
+		row.icon.texture = null
+		for rank in ROW_ART.size():
+			var logo = _art_cache.get("%d/%s/%d" % [entry.id, ROW_ART[rank], int(ICON.x)])
+			if logo != null:
+				row.icon.texture = logo
+				row.set_meta("logo_rank", rank)
+				break
 		return
 	# A system's logo; its name alone where it has none.
 	var key := str(entry.get("key", ""))
@@ -915,12 +923,18 @@ func _read_icons() -> void:
 		var row: Row = _rows[key]
 		if row.icon.texture != null:
 			continue
-		request_art(int(key), ROW_ART, int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
-			if row.key == str(game_id):
+		# Each kind asked for: the one first in ROW_ART wins, whichever arrives first.
+		for rank in ROW_ART.size():
+			request_art(int(key), ROW_ART[rank], int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
+				if row.key != str(game_id) or int(row.get_meta("logo_rank", 99)) < rank:
+					return
+				var first := row.icon.texture == null
+				row.set_meta("logo_rank", rank)
 				row.icon.texture = texture
-				row.icon.self_modulate.a = 0.0
-				row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
-		await get_tree().process_frame
+				if first:
+					row.icon.self_modulate.a = 0.0
+					row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
+			await get_tree().process_frame
 
 
 # --- Logos -------------------------------------------------------------------------------------
