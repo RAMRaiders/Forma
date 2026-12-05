@@ -216,10 +216,16 @@ const VIRTUAL: &[&str] = &["pico8", "tic80", "wasm4", "lowresnx", "uzebox"];
 /// Learning machines for children: Batocera calls them consoles or computers.
 const EDUCATIONAL: &[&str] = &["vsmile", "socrates", "beena", "pico", "segaai"];
 
+/// Programs, not games: Batocera files them as ports.
+const APPS: &[&str] = &["odcommander"];
+
 /// What a system is, as Forma browses it: Batocera's `hardware` word (`console`, `portable`…),
-/// except for virtual consoles (`virtual`) and educational ones (`educational`).
+/// except for virtual consoles (`virtual`), educational ones (`educational`) and apps (`app`:
+/// programs, and what Batocera calls `system`, its screenshots, recordings, streaming…).
 fn kind(name: &str, hardware: Option<&str>) -> Option<String> {
-    if VIRTUAL.contains(&name) {
+    if APPS.contains(&name) || hardware == Some("system") {
+        Some("app".to_owned())
+    } else if VIRTUAL.contains(&name) {
         Some("virtual".to_owned())
     } else if EDUCATIONAL.contains(&name) {
         Some("educational".to_owned())
@@ -266,6 +272,13 @@ mod tests {
         );
         assert_eq!(kind("snes", Some("console")).as_deref(), Some("console"));
         assert_eq!(kind("snes", None), None);
+    }
+
+    #[test]
+    fn programs_and_batoceras_own_systems_are_apps() {
+        assert_eq!(kind("odcommander", Some("port")).as_deref(), Some("app"));
+        assert_eq!(kind("moonlight", Some("system")).as_deref(), Some("app"));
+        assert_eq!(kind("prboom", Some("port")).as_deref(), Some("port"));
     }
 
     #[test]

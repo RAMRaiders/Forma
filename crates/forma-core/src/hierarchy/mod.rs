@@ -40,6 +40,9 @@ pub(crate) enum NodeKind {
     GroupBy {
         key: GroupKey,
         sort: GroupSort,
+        /// Groups that hold their games straight away, past the levels under them (ports
+        /// need no system each).
+        flat: Vec<String>,
         children: Box<Node>,
     },
     Branches(Vec<Branch>),
@@ -189,6 +192,7 @@ struct NodeDef {
     games: Option<GamesSpec>,
     filter: Option<Filter>,
     sort: Option<GroupSort>,
+    flat: Option<Vec<String>>,
     children: Option<Box<NodeDef>>,
 }
 
@@ -240,13 +244,21 @@ fn node(def: NodeDef, at: &str, depth: usize) -> Result<Node, String> {
         let children = def
             .children
             .ok_or_else(|| format!("{at}: `groupBy` needs `children` (what each group holds)"))?;
+        let children = node(*children, &format!("{at}.children"), depth + 1)?;
+        let flat = def.flat.unwrap_or_default();
+        if !flat.is_empty() && children.games_below().is_none() {
+            return Err(format!(
+                "{at}: `flat` needs only `groupBy` levels down to the games"
+            ));
+        }
         NodeKind::GroupBy {
             key,
             sort: def.sort.unwrap_or_default(),
-            children: Box::new(node(*children, &format!("{at}.children"), depth + 1)?),
+            flat,
+            children: Box::new(children),
         }
     } else if let Some(branches) = def.branches {
-        if def.children.is_some() || def.sort.is_some() {
+        if def.children.is_some() || def.sort.is_some() || def.flat.is_some() {
             return Err(format!(
                 "{at}: `branches` takes `children` per branch, not on the node"
             ));
@@ -278,12 +290,32 @@ fn node(def: NodeDef, at: &str, depth: usize) -> Result<Node, String> {
         }
         NodeKind::Branches(out)
     } else {
-        if def.children.is_some() || def.sort.is_some() {
+        if def.children.is_some() || def.sort.is_some() || def.flat.is_some() {
             return Err(format!("{at}: `games` is a leaf; put sorting inside it"));
         }
         NodeKind::Games(def.games.unwrap_or_default())
     };
     Ok(Node { filter, kind })
+}
+
+impl Node {
+    /// The game list at the end of a chain of `groupBy` levels from here, and the filters of
+    /// the levels passed on the way (the list's own not among them); none where a branch is in
+    /// between.
+    pub(crate) fn games_below(&self) -> Option<(Vec<&Filter>, &Node)> {
+        let mut passed = Vec::new();
+        let mut node = self;
+        loop {
+            match &node.kind {
+                NodeKind::Games(_) => return Some((passed, node)),
+                NodeKind::GroupBy { children, .. } => {
+                    passed.push(&node.filter);
+                    node = children;
+                }
+                NodeKind::Branches(_) => return None,
+            }
+        }
+    }
 }
 
 fn check_filter(f: &Filter, at: &str) -> Result<(), String> {

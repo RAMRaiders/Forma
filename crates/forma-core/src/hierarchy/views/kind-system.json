@@ -1,9 +1,10 @@
 {
   "id": "kind-system",
   "name": "By kind",
-  "description": "Consoles, handhelds, computers… then their systems, then games.",
+  "description": "Consoles, handhelds, computers… then their systems, then games. Ports and apps open on their games.",
   "root": {
     "groupBy": "hardware",
+    "flat": ["port", "app"],
     "children": {
       "groupBy": "system",
       "children": { "games": { "sort": "name" } }

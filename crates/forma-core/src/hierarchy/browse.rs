@@ -142,13 +142,27 @@ impl Library {
         for segment in path {
             conds.filter(&node.filter);
             match &node.kind {
-                NodeKind::GroupBy { key, children, .. } => {
+                NodeKind::GroupBy {
+                    key,
+                    flat,
+                    children,
+                    ..
+                } => {
                     conds.group(*key, segment);
                     trail.push(Crumb {
                         key: segment.clone(),
                         label: self.label(*key, segment)?,
                     });
                     node = children;
+                    // A flat group holds its games straight away.
+                    if flat.iter().any(|f| f == segment)
+                        && let Some((passed, games)) = node.games_below()
+                    {
+                        for f in passed {
+                            conds.filter(f);
+                        }
+                        node = games;
+                    }
                 }
                 NodeKind::Branches(branches) => {
                     let branch = branches.iter().find(|b| &b.id == segment).ok_or_else(|| {
@@ -191,11 +205,11 @@ impl Library {
         let natural = match key {
             GroupKey::System => systems,
             // Consoles first, then handhelds, computers, arcade, virtual and educational
-            // consoles, ports; anything else after.
+            // consoles, ports, apps; anything else after.
             GroupKey::Hardware => {
                 "CASE k WHEN 'console' THEN 0 WHEN 'portable' THEN 1 WHEN 'computer' THEN 2 \
                  WHEN 'arcade' THEN 3 WHEN 'virtual' THEN 4 WHEN 'educational' THEN 5 \
-                 WHEN 'port' THEN 6 ELSE 7 END, k COLLATE NOCASE"
+                 WHEN 'port' THEN 6 WHEN 'app' THEN 7 ELSE 8 END, k COLLATE NOCASE"
             }
             k if is_numeric(k) => "k",
             _ => "k COLLATE NOCASE",
@@ -518,7 +532,7 @@ fn label(key: GroupKey, value: &str) -> String {
         (GroupKey::Hardware, "port") => "Ports".to_owned(),
         // Systems that run games made for an engine (pygame and the like).
         (GroupKey::Hardware, "library") => "Engines".to_owned(),
-        (GroupKey::Hardware, "system") => "Tools".to_owned(),
+        (GroupKey::Hardware, "app") => "Apps".to_owned(),
         (_, v) => v.to_owned(),
     }
 }

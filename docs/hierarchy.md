@@ -44,21 +44,25 @@ everything below it.
 { "groupBy": "genre", "sort": "count", "children": { "games": {} } }
 ```
 
-| Key            | Groups by                                       | Natural order      |
-| -------------- | ----------------------------------------------- | ------------------ |
-| `system`       | System, labelled with its full name             | `es_systems` order |
-| `manufacturer` | The system's manufacturer                       | name               |
-| `hardware`     | The system's kind: console, portable, computer… | name               |
-| `genre`        | Game genre, as scraped                          | name               |
-| `developer`    | Game developer                                  | name               |
-| `publisher`    | Game publisher                                  | name               |
-| `region`       | Game region                                     | name               |
-| `year`         | Release year                                    | ascending          |
-| `decade`       | Release decade, labelled `1980s`                | ascending          |
-| `players`      | Maximum players, labelled `2 players`           | ascending          |
+| Key            | Groups by                                                                               | Natural order                                                  |
+| -------------- | --------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `system`       | System, labelled with its full name                                                     | the user's order: by maker, then year (`library.systemsOrder`) |
+| `manufacturer` | The system's manufacturer                                                               | name                                                           |
+| `hardware`     | The system's kind: console, portable, computer, arcade, virtual, educational, port, app | that order                                                     |
+| `genre`        | Game genre, as scraped                                                                  | name                                                           |
+| `developer`    | Game developer                                                                          | name                                                           |
+| `publisher`    | Game publisher                                                                          | name                                                           |
+| `region`       | Game region                                                                             | name                                                           |
+| `year`         | Release year                                                                            | ascending                                                      |
+| `decade`       | Release decade, labelled `1980s`                                                        | ascending                                                      |
+| `players`      | Maximum players, labelled `2 players`                                                   | ascending                                                      |
 
 `sort` is `natural` (default), `name` or `count` (largest first). Games with no value for the
 field are grouped under **Unknown**, always last. `children` is what each group contains.
+
+`flat` lists groups that hold their games straight away, past the `groupBy` levels under them:
+in `kind-system`, `"flat": ["port", "app"]` opens Ports and Apps on their games, with no
+system each.
 
 ### `branches`: a fixed menu
 

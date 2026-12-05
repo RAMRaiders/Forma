@@ -665,8 +665,14 @@ func show_games(games: Array) -> void:
 	_cats_focused = false
 	_band_focused = true
 	_cats_from_path()
-	# The band shows the groups the games are in: a system's games under the systems.
-	if not _parents.is_empty():
+	# The band shows the groups the games are in: a system's games under the systems. Under a
+	# category (ports, apps) it is empty: the categories' row names them.
+	if not _parents.is_empty() and _with_cats(str(_parents[-1].groupBy)) and _parents.size() == 1:
+		_fill_band([], "")
+		_group_index = -1
+		_caption.text = ""
+		_caption_more.text = ""
+	elif not _parents.is_empty():
 		var band: Dictionary = _parents[-1]
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
@@ -675,8 +681,19 @@ func show_games(games: Array) -> void:
 
 
 func show_preview(items: Array, kind: String) -> void:
-	# On the categories, the selected one's systems show across the band under them.
+	# On the categories, the selected one's systems show across the band under them; one that
+	# holds its games straight away (ports, apps) shows them in the list, the band empty.
+	if _cats_focused and kind == "games":
+		_fill_band([], "")
+		_caption.text = "%d games" % items.size() if items.size() != 1 else "1 game"
+		_caption_more.text = ""
+		_set_entries(items, kind)
+		_lay_rows(true)
+		_place_groups(true)
+		return
 	if _cats_focused:
+		_set_entries([], "")
+		_lay_rows(true)
 		_fill_band(items, "system")
 		_group_index = 0
 		# Under them, what the category holds.
