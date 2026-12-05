@@ -234,6 +234,12 @@ func show_status(_status: Dictionary) -> bool:
 	return false
 
 
+## The colour Forma draws its status in, on the screen showing now: light on a dark theme (the
+## default), dark on a light one. Asked each time a screen shows.
+func status_ink() -> Color:
+	return Color(0.93, 0.95, 1.0)
+
+
 ## The top-right corner of Forma's status, in screen pixels (1920×1080): it grows leftwards.
 func status_corner() -> Vector2:
 	return Vector2(1872, 52)

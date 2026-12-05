@@ -1,4 +1,4 @@
-# Forma's status, over every theme, in the menus' colours: who is playing, one icon per
+# Forma's status, over every theme, in the colour the theme asks for (light by default): who is playing, one icon per
 # pad connected (one shape for every kind, numbered by player when there are several), then the connection. Grows leftwards
 # from the theme's `status_corner`; a theme may draw its own (FormaTheme.show_status). Asked
 # once a second, drawn only when it changed.
@@ -8,8 +8,6 @@ extends HBoxContainer
 const ICON_HEIGHT := 24
 const TEXT := Color(0.93, 0.95, 1.0)
 const BG := "#0b0d14"
-const ONLINE := "#eef2ff"
-const OFFLINE := "#8a93a8"
 
 ## A pad, the same for every kind: a filled body, its D-pad and four buttons cut out of it.
 const PAD := '<path fill="currentColor" stroke="none" d="M8.5 3h15c4 0 6.3 2.6 7.1 6.8l.9 5c.6 3.4-2.3 5.6-4.9 3.6L23 15.6H9l-3.6 2.8c-2.6 2-5.5-.2-4.9-3.6l.9-5C2.2 5.6 4.5 3 8.5 3z"/><path fill="BG" stroke="none" d="M8.2 6.6h1.9v2h2v1.9h-2v2H8.2v-2h-2V8.6h2z"/><g fill="BG" stroke="none"><circle cx="22.4" cy="6.9" r="1.2"/><circle cx="25.1" cy="9.5" r="1.2"/><circle cx="22.4" cy="12.1" r="1.2"/><circle cx="19.7" cy="9.5" r="1.2"/></g>'
@@ -22,6 +20,8 @@ const PERSON := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fil
 
 ## Asked for each draw: `{ user, controllers, network }` → whether the theme drew it itself.
 var theme_draws := Callable()
+## Asked for each draw: the colour to draw in (FormaTheme.status_ink); light when not set.
+var ink_of := Callable()
 ## Where it ends, top right, in screen pixels.
 var corner := Vector2(1872, 52)
 var _user := ""
@@ -57,7 +57,8 @@ func refresh() -> void:
 	if not status is Dictionary:
 		return
 	status["user"] = _user
-	var key := JSON.stringify(status) + str(corner)
+	var ink: Color = ink_of.call() if ink_of.is_valid() else TEXT
+	var key := JSON.stringify(status) + str(corner) + ink.to_html()
 	if key == _last:
 		return
 	_last = key
@@ -69,12 +70,13 @@ func refresh() -> void:
 	if _user != "":
 		var who := HBoxContainer.new()
 		who.add_theme_constant_override("separation", 8)
-		who.add_child(_icon("person", PERSON, TEXT.to_html(false), 22))
+		who.add_child(_icon("person", PERSON, ink.to_html(false), 22))
 		var name := Label.new()
 		name.text = _user
 		name.add_theme_font_size_override("font_size", 22)
-		name.add_theme_color_override("font_color", TEXT)
-		_shadow(name)
+		name.add_theme_color_override("font_color", ink)
+		if ink.get_luminance() >= 0.5:
+			_shadow(name)
 		who.add_child(name)
 		add_child(who)
 	for c: Dictionary in status.controllers:
@@ -82,21 +84,22 @@ func refresh() -> void:
 		var pad := HBoxContainer.new()
 		pad.add_theme_constant_override("separation", 3)
 		pad.tooltip_text = "Player %d: %s" % [c.player, c.name]
-		pad.add_child(_icon("pad", _svg(PAD), TEXT.to_html(false), ICON_HEIGHT))
+		pad.add_child(_icon("pad", _svg(PAD), ink.to_html(false), ICON_HEIGHT))
 		if status.controllers.size() < 2:
 			add_child(pad)
 			continue
 		var number := Label.new()
 		number.text = str(c.player)
 		number.add_theme_font_size_override("font_size", 16)
-		number.add_theme_color_override("font_color", Color(TEXT, 0.6))
+		number.add_theme_color_override("font_color", Color(ink, 0.6))
 		number.size_flags_vertical = Control.SIZE_SHRINK_END
 		pad.add_child(number)
 		add_child(pad)
 	if status.network is Dictionary:
 		var none: bool = status.network.kind == "none"
-		var colour := OFFLINE if none or not status.network.internet else ONLINE
-		add_child(_icon("net-%s-%s" % [none, colour], _svg(NO_LINK if none else WAVES), colour, ICON_HEIGHT))
+		# Offline: the same colour, halfway to grey.
+		var colour := (ink.lerp(Color(0.5, 0.52, 0.58), 0.5) if none or not status.network.internet else ink).to_html(false)
+		add_child(_icon("net-%s" % none, _svg(NO_LINK if none else WAVES), colour, ICON_HEIGHT))
 	# Laid out leftwards from the corner.
 	reset_size()
 	await get_tree().process_frame
@@ -112,7 +115,9 @@ func _icon(name: String, svg: String, colour: String, height: int) -> TextureRec
 	var key := "%s %s %d" % [name, colour, height]
 	if not _icons.has(key):
 		var image := Image.new()
-		var source := svg.replace("currentColor", colour if colour.begins_with("#") else "#" + colour).replace('"BG"', '"%s"' % BG)
+		# A pad's buttons are cut out in the dark, or in white when it is drawn dark.
+		var cut := BG if Color(colour).get_luminance() >= 0.5 else "#ffffff"
+		var source := svg.replace("currentColor", colour if colour.begins_with("#") else "#" + colour).replace('"BG"', '"%s"' % cut)
 		var view_height := 24.0
 		image.load_svg_from_string(source, height / view_height)
 		_icons[key] = ImageTexture.create_from_image(image)

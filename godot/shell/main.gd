@@ -1293,7 +1293,7 @@ const STEP_ASIDE := 3.0
 func _on_game_started(_game_id: int, name: String) -> void:
 	screen = Screen.PLAYING
 	_stop_video()
-	_theme.show_screen("")
+	_show_screen("")
 	_status.visible = false
 	_show_hints()
 	_loading.text = "Starting %s…" % name
@@ -1310,7 +1310,7 @@ func _on_game_ended(game_id: int, seconds: int, _exit_code: int, error: String) 
 	_loading.visible = false
 	_loading.text = "Forma"
 	screen = Screen.GAMES
-	_theme.show_screen("games")
+	_show_screen("games")
 	_select_game(game_index, false)
 	_show_hints()
 	if _stale:
@@ -1371,7 +1371,7 @@ func _warm_up() -> void:
 		await get_tree().process_frame
 	for label in letters:
 		label.queue_free()
-	_theme.show_screen("")
+	_show_screen("")
 	_cover.visible = false
 	print("forma: warmed up in %d ms" % (Time.get_ticks_msec() - started))
 
@@ -1528,6 +1528,7 @@ func _use_theme(theme: Dictionary) -> bool:
 	_theme.systems = systems
 	_status.corner = _theme.status_corner()
 	_status.theme_draws = _theme.show_status
+	_status.ink_of = _theme.status_ink
 	add_child(_theme)
 	_status.redraw()
 	move_child(_theme, 0)
@@ -1552,7 +1553,7 @@ func _open_view(id: String) -> void:
 		_loading.visible = false
 		screen = Screen.GROUPS
 		_theme.show_groups([], "")
-		_theme.show_screen("groups")
+		_show_screen("groups")
 		_theme.show_message("No games yet")
 
 
@@ -1581,13 +1582,13 @@ func _show_level() -> void:
 		screen = Screen.GAMES
 		games = level.listing.items
 		_theme.show_games(games)
-		_theme.show_screen("games")
+		_show_screen("games")
 		_select_game(level.index, false)
 	else:
 		screen = Screen.GROUPS
 		_stop_video()
 		_theme.show_groups(level.listing.items, level.listing.get("groupBy", ""))
-		_theme.show_screen("groups")
+		_show_screen("groups")
 		_select_group(level.index, false)
 	_show_hints()
 
@@ -2092,3 +2093,9 @@ func _stats() -> String:
 		total += t
 	return "avg %.1f ms, p99 %.1f ms, worst %.1f ms" % [
 		total / sorted.size(), sorted[int(sorted.size() * 0.99)], sorted[-1]]
+
+
+## The theme shows `which` screen; Forma's status drawn again in its colour for it.
+func _show_screen(which: String) -> void:
+	_theme.show_screen(which)
+	_status.refresh()
