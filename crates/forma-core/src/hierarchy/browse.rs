@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 use super::list_filter::ListFilter;
 use super::{Filter, GameSort, GamesSpec, GroupKey, GroupSort, Node, NodeKind, Order, View};
 use crate::error::{Error, Result};
-use crate::library::{GAME_COLUMNS, Game, Library};
+use crate::library::{
+    GAME_COLUMNS, GAMES_ORDER_SETTING, Game, Library, SYSTEMS_ORDER_SETTING, SystemsOrder,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Page {
@@ -172,8 +174,22 @@ impl Library {
 
     fn groups(&self, key: GroupKey, sort: GroupSort, conds: &Conds, page: Page) -> Result<Listing> {
         let expr = key_expr(key);
+        // Systems in the user's order (by maker, then year, unless they chose otherwise).
+        let systems = match SystemsOrder::parse(
+            self.setting_text(SYSTEMS_ORDER_SETTING)?.as_deref(),
+        ) {
+            SystemsOrder::Maker => {
+                "(MIN(NULLIF(TRIM(s.manufacturer), '')) IS NULL), \
+                 MIN(NULLIF(TRIM(s.manufacturer), '')) COLLATE NOCASE, \
+                 (MIN(s.release_year) IS NULL), MIN(s.release_year), MIN(s.fullname) COLLATE NOCASE"
+            }
+            SystemsOrder::Year => {
+                "(MIN(s.release_year) IS NULL), MIN(s.release_year), MIN(s.fullname) COLLATE NOCASE"
+            }
+            SystemsOrder::Name => "MIN(s.fullname) COLLATE NOCASE",
+        };
         let natural = match key {
-            GroupKey::System => "MIN(s.sort_order)",
+            GroupKey::System => systems,
             // Consoles first, then handhelds, computers, arcade, virtual and educational
             // consoles, ports; anything else after.
             GroupKey::Hardware => {
@@ -236,7 +252,18 @@ impl Library {
         })
     }
 
+    /// A list's sort as the user has it: an A-to-Z list (by name, no order of its own) in the
+    /// user's order for those ([`GAMES_ORDER_SETTING`]); any other as its view says.
+    fn users_sort(&self, spec: &GamesSpec) -> Result<GamesSpec> {
+        let mut spec = spec.clone();
+        if spec.sort == GameSort::Name && spec.order.is_none() {
+            spec.sort = GameSort::from_setting(self.setting_text(GAMES_ORDER_SETTING)?.as_deref());
+        }
+        Ok(spec)
+    }
+
     fn game_page(&self, spec: &GamesSpec, conds: &Conds, page: Page) -> Result<Listing> {
+        let spec = &self.users_sort(spec)?;
         if spec.sort == GameSort::Recommended {
             return self.recommended_page(spec, conds, page);
         }
@@ -263,6 +290,7 @@ impl Library {
         let NodeKind::Games(spec) = &node.kind else {
             return Ok(Vec::new());
         };
+        let spec = &self.users_sort(spec)?;
         if spec.sort == GameSort::Recommended {
             let cap = spec.limit.map_or(50, |l| l as usize);
             return self.recommended(&conds.sql(), &conds.params, cap);

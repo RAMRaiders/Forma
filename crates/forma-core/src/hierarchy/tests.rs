@@ -1,5 +1,5 @@
 use super::*;
-use crate::library::{Collection, Library};
+use crate::library::{Collection, GAMES_ORDER_SETTING, Game, Library, SYSTEMS_ORDER_SETTING};
 use crate::test_support::{fixture_copy, fixture_paths};
 use catalog::collections_view;
 
@@ -129,6 +129,63 @@ fn kind_then_system_in_words_with_consoles_first() {
         consoles.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(),
         ["nes", "snes", "megadrive", "psx"]
     );
+}
+
+#[test]
+fn systems_follow_the_users_order_by_maker_then_year_by_default() {
+    let mut lib = library();
+    let view = bundled("systems");
+    let keys = |lib: &Library| -> Vec<String> {
+        groups(&browse(lib, &view, &[]))
+            .into_iter()
+            .map(|x| x.0)
+            .collect()
+    };
+    // Nintendo (1985, 1990), Sega, Sony; no maker last.
+    assert_eq!(keys(&lib), ["nes", "snes", "megadrive", "psx", "homebrew"]);
+    lib.set_setting(SYSTEMS_ORDER_SETTING, Some("\"year\""))
+        .unwrap();
+    assert_eq!(keys(&lib), ["nes", "megadrive", "snes", "psx", "homebrew"]);
+    lib.set_setting(SYSTEMS_ORDER_SETTING, Some("\"name\""))
+        .unwrap();
+    assert_eq!(keys(&lib), ["homebrew", "megadrive", "nes", "psx", "snes"]);
+}
+
+#[test]
+fn a_to_z_lists_follow_the_users_games_order_others_keep_theirs() {
+    let mut lib = library();
+    let nes = |lib: &Library| -> Vec<Game> {
+        match browse(lib, &bundled("systems"), &["nes"]).listing {
+            Listing::Games { items, .. } => items,
+            other => panic!("expected games, got {other:?}"),
+        }
+    };
+    let names = |games: &[Game]| -> Vec<String> { games.iter().map(|g| g.name.clone()).collect() };
+    assert_eq!(
+        names(&nes(&lib)),
+        ["Homebrew Demo", "Super Mario Bros.", "The Legend of Zelda"]
+    );
+    let recent_before = games(&browse(&lib, &bundled("recent"), &[]));
+
+    lib.set_setting(GAMES_ORDER_SETTING, Some("\"releaseDate\""))
+        .unwrap();
+    let dated = nes(&lib);
+    let mut by_date = dated.clone();
+    by_date.sort_by(|a, b| {
+        (
+            a.release_date.is_none(),
+            &a.release_date,
+            a.name.to_lowercase(),
+        )
+            .cmp(&(
+                b.release_date.is_none(),
+                &b.release_date,
+                b.name.to_lowercase(),
+            ))
+    });
+    assert_eq!(names(&dated), names(&by_date));
+    // A list with an order of its own keeps it.
+    assert_eq!(games(&browse(&lib, &bundled("recent"), &[])), recent_before);
 }
 
 #[test]
