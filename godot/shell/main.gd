@@ -523,6 +523,8 @@ func _all_start_rows() -> Array:
 			"run": func() -> void: _menu.push("Magazines", _magazine_rows()) },
 		{ "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
+		{ "label": "Order", "detail": _order_line(),
+			"run": func() -> void: _menu.push("Order", _order_rows()) },
 		{ "label": "Scraper", "detail": "Boxes, videos and details from the web: accounts, regions, scraping",
 			"run": func() -> void: _menu.push("Scraper", _scraper.rows()) },
 		{ "heading": "Play", "label": "Achievements",
@@ -1405,6 +1407,57 @@ func _warm_up() -> void:
 	_show_screen("")
 	_cover.visible = false
 	print("forma: warmed up in %d ms" % (Time.get_ticks_msec() - started))
+
+
+# --- Order -----------------------------------------------------------------------------------
+
+## How systems are listed (the core's `library.systemsOrder`), and the A-to-Z game lists
+## (`library.gamesOrder`): the first of each is the default.
+const SYSTEMS_ORDERS := [["maker", "By maker, then year"], ["year", "By year"], ["name", "By name"]]
+const GAMES_ORDERS := [["name", "By name"], ["releaseDate", "By release date, oldest first"],
+	["rating", "By rating, best first"], ["lastPlayed", "Last played first"],
+	["playCount", "Most played first"]]
+const ORDER_SETTINGS := { "Systems": ["library.systemsOrder", SYSTEMS_ORDERS],
+	"Games": ["library.gamesOrder", GAMES_ORDERS] }
+
+
+## The order chosen for `what` (`Systems` or `Games`): its value, the default where none is set.
+func _order_of(what: String) -> String:
+	var choices: Array = ORDER_SETTINGS[what][1]
+	var set_to = Core.setting(ORDER_SETTINGS[what][0])
+	for c: Array in choices:
+		if c[0] == set_to:
+			return c[0]
+	return choices[0][0]
+
+
+func _order_line() -> String:
+	var bits := []
+	for what: String in ORDER_SETTINGS:
+		for c: Array in ORDER_SETTINGS[what][1]:
+			if c[0] == _order_of(what):
+				bits.append("%s %s" % [what, c[1].to_lower()])
+	return " · ".join(bits)
+
+
+## Each order's choices, the chosen one marked: choosing one lists everything again in it, the
+## same system and game still selected. Lists with an order of their own (recently played…)
+## keep it.
+func _order_rows() -> Array:
+	var out := []
+	for what: String in ORDER_SETTINGS:
+		var key: String = ORDER_SETTINGS[what][0]
+		var choices: Array = ORDER_SETTINGS[what][1]
+		for i in choices.size():
+			var c: Array = choices[i]
+			out.append({ "heading": what if i == 0 else "",
+				"label": ("● " if c[0] == _order_of(what) else "") + c[1],
+				"detail": "How systems are listed" if what == "Systems" else "How a system's games are listed",
+				"run": func() -> void:
+					Core.set_setting(key, null if i == 0 else c[0])
+					_on_library_changed(PackedStringArray(["order"]))
+					_menu.refresh(_order_rows()) })
+	return out
 
 
 # --- Themes ----------------------------------------------------------------------------------

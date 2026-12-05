@@ -719,6 +719,10 @@ pub const GAMELIST_WRITE_BACK_SETTING: &str = "library.gamelistWriteBack";
 /// Forma's setting for the order systems are listed in, for every theme: `maker` (by
 /// manufacturer, then oldest first: the default), `name` (A to Z) or `year` (oldest first).
 pub const SYSTEMS_ORDER_SETTING: &str = "library.systemsOrder";
+/// How the game lists that are A to Z unless the user chooses otherwise are sorted: `name` (the
+/// default), `releaseDate`, `rating`, `lastPlayed` or `playCount`. Lists with an order of their
+/// own (recently played, most played…) keep it.
+pub const GAMES_ORDER_SETTING: &str = "library.gamesOrder";
 
 /// How systems are listed ([`SYSTEMS_ORDER_SETTING`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

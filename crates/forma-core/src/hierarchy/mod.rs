@@ -102,6 +102,20 @@ pub(crate) enum GameSort {
     Recommended,
 }
 
+impl GameSort {
+    /// The user's order for A-to-Z lists ([`crate::library::GAMES_ORDER_SETTING`]): by name
+    /// where it is not set or not known.
+    pub(crate) fn from_setting(value: Option<&str>) -> Self {
+        match value.map(str::trim) {
+            Some("releaseDate") => Self::ReleaseDate,
+            Some("rating") => Self::Rating,
+            Some("lastPlayed") => Self::LastPlayed,
+            Some("playCount") => Self::PlayCount,
+            _ => Self::Name,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Order {
