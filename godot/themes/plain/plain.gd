@@ -3,10 +3,10 @@
 # down that column, the selected one at a fixed row, its art to the right. Under it all a deep
 # blue background with soft bands of light, drawn once at start into a small picture: the box
 # draws nothing while nothing moves. Only position, scale and opacity move, on the GPU.
-# Resting on a game, its details come in by themselves on the right, from whatever media its
-# scraper found: its fan art faint behind, its picture or video, its box, its logo, who made it,
-# its rating, the player's record with it and what it is about. Nothing of it is read while the
-# list moves.
+# Resting on a game, its details come in by themselves under its picture: who made it, its
+# rating, the player's record with it and what it is about, its fan art faint behind; what the
+# list already says (its name, year, genre, players) is not said again. Nothing of it is read
+# while the list moves.
 extends FormaTheme
 
 ## The column the selected group and the games stand in, and the band's height.
@@ -27,15 +27,15 @@ const ROWS_ABOVE := 3
 const ROWS_BELOW := 7
 ## Under the selected game, its facts: the rows after it start this much lower.
 const FACTS_GAP := 46.0
-const ART := Rect2(1180, 190, 660, 500)
+const ART := Rect2(1180, 250, 640, 450)
 const ART_WIDTH := 660
 const MOVE := 0.2
 ## How long the selection rests on a game before its details come in.
 const DETAILS_AFTER := 0.6
-## The details under the picture (or video), its box over the picture's corner, its fan art
-## over the right of the screen.
-const LOGO := Rect2(1180, 712, 500, 78)
-const BOX := Rect2(1700, 530, 160, 210)
+## The details under the picture (or video): a row of facts, each named, then a few lines of
+## what it is about; its fan art over the right of the screen.
+const FACTS := Rect2(1180, 728, 640, 56)
+const ABOUT := Rect2(1180, 802, 640, 90)
 const BACKDROP := Rect2(560, 0, 1360, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -71,11 +71,7 @@ var _game_index := -1
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
-var _box: TextureRect
-var _logo: TextureRect
-var _title: Label
-var _credits: Label
-var _record: Label
+var _details_facts: HBoxContainer
 var _about: Label
 ## Counts selections: details asked for an earlier one are dropped.
 var _details_turn := 0
@@ -592,37 +588,15 @@ func _make_details() -> void:
 	_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.visible = false
 	_games_view.add_child(_details)
-	_box = TextureRect.new()
-	_box.position = BOX.position
-	_box.size = BOX.size
-	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_box.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_box.rotation_degrees = 4.0
-	_box.pivot_offset = BOX.size / 2
-	_details.add_child(_box)
-	_logo = TextureRect.new()
-	_logo.position = LOGO.position
-	_logo.size = LOGO.size
-	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
-	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_details.add_child(_logo)
-	_title = _label(38, TEXT)
-	_title.position = LOGO.position + Vector2(0, 14)
-	_title.size = Vector2(LOGO.size.x, 50)
-	_details.add_child(_title)
-	_credits = _label(22, DIM)
-	_credits.position = Vector2(LOGO.position.x, LOGO.end.y + 8)
-	_credits.size = Vector2(LOGO.size.x, 30)
-	_details.add_child(_credits)
-	_record = _label(22, TEXT)
-	_record.position = Vector2(LOGO.position.x, LOGO.end.y + 40)
-	_record.size = Vector2(LOGO.size.x, 30)
-	_details.add_child(_record)
-	_about = _label(19, DIM)
-	_about.position = Vector2(LOGO.position.x, LOGO.end.y + 78)
-	_about.size = Vector2(LOGO.size.x, 72)
+	_details_facts = HBoxContainer.new()
+	_details_facts.position = FACTS.position
+	_details_facts.size = FACTS.size
+	_details_facts.add_theme_constant_override("separation", 44)
+	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(_details_facts)
+	_about = _label(20, DIM)
+	_about.position = ABOUT.position
+	_about.size = ABOUT.size
 	_about.clip_text = false
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_about.max_lines_visible = 3
@@ -631,44 +605,54 @@ func _make_details() -> void:
 
 func _hide_details() -> void:
 	_details.visible = false
-	_box.texture = null
-	_logo.texture = null
 	_backdrop.texture = null
 
 
-## The selected game's details: words at once, pictures as each is ready.
+## The selected game's details: its facts and words at once, its fan art when it is ready.
 func _show_details(game: Dictionary) -> void:
-	_title.text = str(game.get("name", ""))
-	_title.visible = true
-	var credits: Array[String] = []
-	for key in ["developer", "publisher"]:
-		var who = game.get(key)
-		if who is String and who != "" and not who in credits:
-			credits.append(who)
-	var released = game.get("releaseDate")
-	if released is String and released.length() >= 4:
-		credits.append(released.substr(0, 4))
-	_credits.text = " · ".join(credits)
-	var record: Array[String] = []
+	for old in _details_facts.get_children():
+		old.queue_free()
+	var developer = game.get("developer")
+	var publisher = game.get("publisher")
+	if developer is String and developer != "":
+		_add_fact("Developer", developer)
+	if publisher is String and publisher != "" and publisher != developer:
+		_add_fact("Publisher", publisher)
 	var rating = game.get("rating")
 	if rating is float or rating is int:
 		var stars := clampi(roundi(float(rating) * 5.0), 0, 5)
-		record.append("★".repeat(stars) + "☆".repeat(5 - stars))
-	var players = game.get("players")
-	if players is String and players != "":
-		record.append("1 player" if players == "1" else "%s players" % players)
-	record.append(_played(game))
-	_record.text = "   ".join(record)
+		_add_fact("Rating", "★".repeat(stars) + "☆".repeat(5 - stars))
+	_add_fact("Played", _played(game))
 	var about = game.get("description")
 	_about.text = _one_paragraph(about) if about is String else ""
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
-	var id: int = game.id
-	request_art(id, "wheel", int(LOGO.size.x), _picture_ready.bind(_logo, true))
-	request_art(id, "thumbnail", int(BOX.size.x * 1.5), _picture_ready.bind(_box, false))
 	if quality != "light":
-		request_art(id, "fanart", 960, _picture_ready.bind(_backdrop, false))
+		request_art(game.id, "fanart", 960, _backdrop_ready)
+
+
+## One of the details' facts: its name, small and faint, over it.
+func _add_fact(name: String, value: String) -> void:
+	var fact := VBoxContainer.new()
+	fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fact.add_theme_constant_override("separation", 0)
+	var named := _label(16, DIM)
+	named.text = name.to_upper()
+	fact.add_child(named)
+	var said := _label(22, TEXT)
+	said.text = value
+	fact.add_child(said)
+	_details_facts.add_child(fact)
+
+
+## The game's fan art arrived: faded in behind, if its game is still the one wanted.
+func _backdrop_ready(game_id: int, texture: Texture2D) -> void:
+	if game_id != _art_wanted or not _details.visible:
+		return
+	_backdrop.texture = texture
+	_backdrop.modulate.a = 0.0
+	_backdrop.create_tween().tween_property(_backdrop, "modulate:a", 1.0, MOVE * 2)
 
 
 ## A description as one paragraph: its line breaks and runs of spaces made single spaces, a
@@ -680,26 +664,14 @@ static func _one_paragraph(text: String) -> String:
 	return out
 
 
-## The player's record with a game: how long, how often; or that it is new to them.
+## The player's record with a game: how long, or how often; or that it is new to them.
 static func _played(game: Dictionary) -> String:
 	var count := int(game.get("playCount", 0))
 	if count == 0:
-		return "Never played"
+		return "Never"
 	var seconds := int(game.get("gameTime", 0))
-	var bits: Array[String] = []
+	if seconds >= 3600:
+		return "%dh %02dm" % [seconds / 3600, seconds / 60 % 60]
 	if seconds >= 60:
-		bits.append("%dh %02dm" % [seconds / 3600, seconds / 60 % 60] if seconds >= 3600 else "%d min" % (seconds / 60))
-	bits.append("once" if count == 1 else "%d times" % count)
-	return "Played " + ", ".join(bits)
-
-
-## A picture of the details arrived: shown, faded in, if its game is still the one wanted (its
-## logo standing in for the title).
-func _picture_ready(game_id: int, texture: Texture2D, where: TextureRect, is_logo: bool) -> void:
-	if game_id != _art_wanted or not _details.visible:
-		return
-	where.texture = texture
-	if is_logo:
-		_title.visible = false
-	where.modulate.a = 0.0
-	where.create_tween().tween_property(where, "modulate:a", 1.0, MOVE * 2)
+		return "%d min" % (seconds / 60)
+	return "Once" if count == 1 else "%d times" % count
