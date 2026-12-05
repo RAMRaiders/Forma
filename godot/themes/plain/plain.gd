@@ -1,10 +1,10 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross that stays put: the
-# categories (kinds of system) along the top, LB and RB to step them; the open one's systems
-# across a band in the upper third, the selected one at a fixed column, named under its logo;
-# its games run down that column at all times, so the next step is always in sight. Down goes
-# into them: the selected row grows at a fixed place under the band, and the rows before it pass
-# up through the band. Up from the first row comes back out; left and right go on to the next
-# system's games.
+# groups run across a band in the upper third, the selected one at a fixed column, named under
+# its picture; what is in it runs down that column at all times, so the next step is always in
+# sight. First the categories (kinds of system); down opens one, its systems across the band and
+# the categories in words along the top (LB and RB step them); down again goes into a system's
+# games: the selected row grows at a fixed place under the band, the rows before it passing up
+# through it. Left and right there go on to the next system's games; up comes back out.
 #
 # A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one.
 # Resting on a game, its picture shows on the right and its details come in under it, its fan
@@ -482,8 +482,8 @@ func show_path(parents: Array) -> void:
 	_show_categories()
 
 
-## Kinds of system at the top: the first opens at once, and LB and RB step them.
-func opens_itself(group_by: String) -> bool:
+## Kinds of system at the top: LB and RB step them from their systems and games.
+func steps_top(group_by: String) -> bool:
 	return group_by == "hardware"
 
 
@@ -496,11 +496,11 @@ func previews(_group_by: String) -> bool:
 	return true
 
 
-## The categories along the top, where the view's top level opens itself (the kinds); the trail
-## where it does not.
+## The categories along the top once one is open (the kinds, which LB and RB step); the trail
+## where the view's top level is something else.
 func _show_categories() -> void:
 	var top: Dictionary = _parents[0] if not _parents.is_empty() else {}
-	var shown: bool = opens_itself(str(top.get("groupBy", "")))
+	var shown: bool = steps_top(str(top.get("groupBy", "")))
 	_categories.visible = shown and _band.visible
 	_trail.visible = not shown and _band.visible
 	if not shown:

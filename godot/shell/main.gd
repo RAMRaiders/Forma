@@ -204,7 +204,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F3:
 		_hud.visible = not _hud.visible
-	if screen in [Screen.GROUPS, Screen.GAMES] and _top_opens_itself() and levels.size() > 1:
+	if screen in [Screen.GROUPS, Screen.GAMES] and _top_steps() and levels.size() > 1:
 		if event.is_action_pressed("ui_page_up", true) or event.is_action_pressed("ui_page_down", true):
 			_step_top(1 if event.is_action_pressed("ui_page_down", true) else -1)
 			return
@@ -221,9 +221,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_step_parent(1)
 			elif down and event.is_action_pressed("ui_left", true):
 				_step_parent(-1)
-			elif not down and (event.is_action_pressed("ui_down") or event.is_action_pressed("ui_up")) \
+			elif not down and event.is_action_pressed("ui_down") \
 					and _theme.down_opens(levels[-1].listing.get("groupBy", "")):
 				_open_group()
+			elif not down and event.is_action_pressed("ui_up") and _opened_by_down():
+				_back()
 			elif event.is_action_pressed("ui_accept"):
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
@@ -1580,9 +1582,6 @@ func _open_view(id: String) -> void:
 	levels.clear()
 	_read.clear()
 	if _go(PackedStringArray()):
-		# A top level the theme keeps above what is in it: its first group opens at once.
-		if _top_opens_itself():
-			_open_group()
 		_read_ahead()
 	else:
 		_loading.visible = false
@@ -1651,11 +1650,11 @@ func _show_hints() -> void:
 		_hints.visible = false
 		_theme.show_hints([])
 		return
-	if _top_opens_itself() and levels.size() > 1:
+	if _top_steps() and levels.size() > 1:
 		list.append({ "button": "LB RB", "label": "Category" })
 	if in_games and not _filter().is_empty():
 		list.append({ "button": "B", "label": "All" })
-	elif levels.size() > (2 if _top_opens_itself() else 1):
+	elif levels.size() > 1:
 		list.append({ "button": "B", "label": "Back" })
 	if in_games:
 		list.append({ "button": "Select", "label": "Options" })
@@ -1672,7 +1671,7 @@ func _back() -> void:
 	if screen == Screen.GAMES and not _filter().is_empty():
 		_apply_filter({})
 		return
-	if levels.size() > (2 if _top_opens_itself() else 1):
+	if levels.size() > 1:
 		levels.pop_back()
 		_show_level()
 	elif OS.get_environment("FORMA_BESIDE") == "1":
@@ -1803,9 +1802,9 @@ func _opened_by_down() -> bool:
 	return not parent_down and _theme.down_opens(parent.listing.get("groupBy", ""))
 
 
-## Whether the view's top level opens itself (FormaTheme.opens_itself): LB and RB step it.
-func _top_opens_itself() -> bool:
-	return not levels.is_empty() and _theme.opens_itself(levels[0].listing.get("groupBy", ""))
+## Whether LB and RB step the view's top level here (FormaTheme.steps_top).
+func _top_steps() -> bool:
+	return not levels.is_empty() and _theme.steps_top(levels[0].listing.get("groupBy", ""))
 
 
 ## LB or RB: the top level steps to its next group and opens it, from anywhere under it.
@@ -1873,7 +1872,7 @@ func _select_game(index: int, animate := true) -> void:
 func _bench() -> void:
 	var shots := OS.get_environment("FORMA_SHOTS")
 	await _settle()
-	# The start's view is the theme's (Plain: systems, then games); the walk below is the
+	# The start's view is the theme's (Plain: kinds, then systems); the walk below is the
 	# Systems view's.
 	print("forma bench: opened on %s, %d groups" % [view, levels[-1].listing.items.size()])
 	# A kind opened (down, where the theme opens with it): where the theme runs its systems down,

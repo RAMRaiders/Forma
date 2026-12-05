@@ -142,8 +142,8 @@ func show_path(_parents: Array) -> void:
 
 
 ## Whether up and down open the selected group here (`group_by`: `hardware`…), as A does: what
-## is in it comes down under it, and left and right in it go on to the next group's (Up on its
-## first row goes back). False: up and down do nothing on groups that run across.
+## is in it comes down under it, left and right in it go on to the next group's, and up (on its
+## first row, in a list) goes back. False: up and down do nothing on groups that run across.
 func down_opens(_group_by: String) -> bool:
 	return false
 
@@ -160,10 +160,9 @@ func show_preview(_items: Array, _kind: String) -> void:
 	pass
 
 
-## Whether a view whose top level groups by `group_by` (`hardware`…) opens its first group at
-## once and keeps that level in sight above (`show_path`): LB and RB step it from anywhere under
-## it, and B does not go back up to it.
-func opens_itself(_group_by: String) -> bool:
+## Whether LB and RB step a view's top level that groups by `group_by` (`hardware`…) from
+## anywhere under it: its next group opens in place of the one open.
+func steps_top(_group_by: String) -> bool:
 	return false
 
 
