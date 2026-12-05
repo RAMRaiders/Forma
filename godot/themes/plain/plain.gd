@@ -49,16 +49,16 @@ const ROWS_BELOW := 6
 const ROW_ART: Array[String] = ["wheel", "marquee"]
 ## The categories (kinds of system) in a row of their own above the band, the selected one
 ## at the column: its centre's height, a category's cell, its picture, the gap between them.
-const CATS_Y := 150.0
-const CAT_CELL := Vector2(150, 56)
-const CAT_GAP := 170.0
+const CATS_Y := 135.0
+const CAT_CELL := Vector2(200, 96)
+const CAT_GAP := 220.0
 ## A row the selection is not on (the categories, the systems' band) shrinks to this: the one it
 ## is on stands out. The categories also rise a little, out of the way.
 const AWAY_SCALE := 0.8
 const CATS_AWAY_SCALE := AWAY_SCALE
 const CATS_AWAY_RISE := 12.0
 ## The soft light behind what is selected, on the row the selection is on.
-const SPOT_CATS := Vector2(300, 150)
+const SPOT_CATS := Vector2(400, 220)
 const SPOT_BAND := Vector2(520, 210)
 ## The light across the selected row of a list, under it all.
 const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
@@ -206,9 +206,9 @@ func _ready() -> void:
 	_cats.pivot_offset = Vector2(COLUMN_X, 0)
 	_cats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_cats)
-	_cat_name = _label(22, TEXT)
-	_cat_name.position = Vector2(COLUMN_X - 150, CAT_CELL.y / 2 + 4)
-	_cat_name.size = Vector2(300, 30)
+	_cat_name = _label(26, TEXT)
+	_cat_name.position = Vector2(COLUMN_X - 150, CAT_CELL.y / 2 + 2)
+	_cat_name.size = Vector2(300, 36)
 	_cat_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_cats.add_child(_cat_name)
 	var tick := Timer.new()

@@ -1,40 +1,44 @@
-# Plain's pictures for the kinds of system (Forma's: Batocera's hardware words, and virtual and educational): white lines, drawn from
-# SVG once at the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box,
-# a gear, sliders, a pixel heart, a graduation cap.
+# Plain's pictures for the kinds of system (Batocera's hardware words, and virtual and
+# educational): solid shapes lit from above, their details cut through, drawn from SVG once at
+# the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box, a gear with a
+# play sign, sliders, a pixel heart, a graduation cap.
 class_name PlainKinds
 extends RefCounted
 
 const VIEW := Vector2(64, 48)
-const STROKE := "#f4f7ff"
 
+## Each a solid shape, lit from above, with its details cut through it (`evenodd`).
 const SHAPES := {
-	# A pad, its D-pad and four buttons.
-	"console": '<g transform="translate(0 3) scale(2)" stroke-width="1.3"><path d="M8.5 3h15c4 0 6.3 2.6 7.1 6.8l.9 5c.6 3.4-2.3 5.6-4.9 3.6L23 15.6H9l-3.6 2.8c-2.6 2-5.5-.2-4.9-3.6l.9-5C2.2 5.6 4.5 3 8.5 3z"/><path d="M9.2 7.4v4.2M7.1 9.5h4.2"/><circle cx="22.4" cy="7.4" r=".9"/><circle cx="24.6" cy="9.6" r=".9"/><circle cx="22.4" cy="11.8" r=".9"/><circle cx="20.2" cy="9.6" r=".9"/></g>',
-	# Upright, a screen above its controls.
-	"portable": '<rect x="20" y="3" width="24" height="42" rx="4"/><rect x="24.5" y="8" width="15" height="13" rx="1.5"/><path d="M27 29v6M24 32h6"/><circle cx="37" cy="30.5" r="1.6"/><circle cx="40.5" cy="34" r="1.6"/>',
-	# A screen on a keyboard.
-	"computer": '<rect x="12" y="3" width="40" height="27" rx="3"/><rect x="17" y="8" width="30" height="17" rx="1.5"/><path d="M28 30v4h8v-4"/><path d="M8 38h48l-3 7H11z"/>',
+	# A pad: its D-pad, four buttons and two sticks.
+	"console": '<path d="M18 8h28c6 0 9.5 3.5 11 9l3.6 13.5c1.4 5.5-4.4 9.6-8.8 6L45 30H19l-6.8 6.5c-4.4 3.6-10.2-.5-8.8-6L7 17c1.5-5.5 5-9 11-9z M15.5 12.5h3.5v3h3v3.5h-3v3h-3.5v-3h-3v-3.5h3z M43 13.2a2 2 0 1 0 4 0a2 2 0 1 0-4 0z M47 17.2a2 2 0 1 0 4 0a2 2 0 1 0-4 0z M43 21.2a2 2 0 1 0 4 0a2 2 0 1 0-4 0z M39 17.2a2 2 0 1 0 4 0a2 2 0 1 0-4 0z M21.6 25.2a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0z M36 25.2a3.2 3.2 0 1 0 6.4 0a3.2 3.2 0 1 0-6.4 0z"/>',
+	# Upright: a screen above a D-pad and two buttons.
+	"portable": '<path d="M23 2h18c2.8 0 5 2.2 5 5v32c0 3.9-3.1 7-7 7H23c-2.8 0-5-2.2-5-5V7c0-2.8 2.2-5 5-5z M22.5 6.5h19v15h-19z M25 27h3v2.5h2.5v3H28V35h-3v-2.5h-2.5v-3H25z M34.6 32.4a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0-3.8 0z M38.4 28.6a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0-3.8 0z"/>',
+	# A screen on its stand, a keyboard before it.
+	"computer": '<path d="M14 2h36c2.2 0 4 1.8 4 4v21c0 2.2-1.8 4-4 4H14c-2.2 0-4-1.8-4-4V6c0-2.2 1.8-4 4-4z M15 7h34v19H15z"/><path d="M28 31h8v3.5h-8z"/><path d="M7 37h50l3.5 9h-57z M10 39.5h5v2h-5z M17 39.5h5v2h-5z M24 39.5h5v2h-5z M31 39.5h5v2h-5z M38 39.5h5v2h-5z M45 39.5h5v2h-5z M52 39.5h3v2h-3z M15 43h34v1.6H15z"/>',
 	# A cabinet: screen, stick and buttons, the coin slot.
-	"arcade": '<path d="M20 3h24v9l4 8v25H16V20l4-8z"/><rect x="23" y="7" width="18" height="11" rx="1"/><path d="M16 24h32"/><path d="M26 33v-3.5"/><circle cx="26" cy="28.5" r="1.8"/><circle cx="35" cy="31" r="1.6"/><circle cx="40" cy="31" r="1.6"/><path d="M30 39h4"/>',
-	# A box: games brought over from elsewhere.
-	"port": '<path d="M32 4l20 10v20L32 44 12 34V14z"/><path d="M12 14l20 10 20-10M32 24v20"/>',
-	# A gear: an engine that runs games made for it.
-	"library": '<path d="M44.5 19.0 L48.6 20.3 L48.6 27.7 L44.5 29.0 L44.4 29.3 L46.4 33.1 L41.1 38.4 L37.3 36.4 L37.0 36.5 L35.7 40.6 L28.3 40.6 L27.0 36.5 L26.7 36.4 L22.9 38.4 L17.6 33.1 L19.6 29.3 L19.5 29.0 L15.4 27.7 L15.4 20.3 L19.5 19.0 L19.6 18.7 L17.6 14.9 L22.9 9.6 L26.7 11.6 L27.0 11.5 L28.3 7.4 L35.7 7.4 L37.0 11.5 L37.3 11.6 L41.1 9.6 L46.4 14.9 L44.4 18.7z"/><circle cx="32" cy="24" r="5.5"/>',
+	"arcade": '<path d="M20 2h24v10l4 6v28H16V18l4-6z M23 5.5h18v12H23z M18 21.5h28v2H18z M23.8 28a2.2 2.2 0 1 0 4.4 0a2.2 2.2 0 1 0-4.4 0z M34.4 28a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z M39.4 28a1.6 1.6 0 1 0 3.2 0a1.6 1.6 0 1 0-3.2 0z M30.5 36h3v5h-3z"/>',
+	# A box, its faces lit from above: games brought over from elsewhere.
+	"port": '<path d="M32 3.5L52.5 13.5L32 23.5L11.5 13.5z"/><path fill="url(#side)" d="M11 14.5L31.2 24.4V45L11 35z"/><path fill="url(#shade)" d="M53 14.5V35L32.8 45V24.4z"/>',
+	# A gear turning a game on: an engine that runs games made for it.
+	"library": '<path d="M44.5 19.0 L48.6 20.3 L48.6 27.7 L44.5 29.0 L44.4 29.3 L46.4 33.1 L41.1 38.4 L37.3 36.4 L37.0 36.5 L35.7 40.6 L28.3 40.6 L27.0 36.5 L26.7 36.4 L22.9 38.4 L17.6 33.1 L19.6 29.3 L19.5 29.0 L15.4 27.7 L15.4 20.3 L19.5 19.0 L19.6 18.7 L17.6 14.9 L22.9 9.6 L26.7 11.6 L27.0 11.5 L28.3 7.4 L35.7 7.4 L37.0 11.5 L37.3 11.6 L41.1 9.6 L46.4 14.9 L44.4 18.7z M29 17.5L39 24L29 30.5z"/>',
 	# Three sliders.
-	"system": '<path d="M14 12h6.5M27.5 12H50M14 24h22.5M43.5 24H50M14 36h12.5M33.5 36H50"/><circle cx="24" cy="12" r="3.5"/><circle cx="40" cy="24" r="3.5"/><circle cx="30" cy="36" r="3.5"/>',
+	"system": '<path d="M13 10.7h38v2.6H13z M13 22.7h38v2.6H13z M13 34.7h38v2.6H13z"/><path d="M19.5 12a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z M35.5 24a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z M25.5 36a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z"/>',
 	# A pixel heart: consoles that never needed a factory.
 	"virtual": '<path d="M20 10h8v4h8v-4h8v4h4v12h-4v4h-4v4h-4v4h-8v-4h-4v-4h-4v-4h-4V14h4z"/>',
 	# A graduation cap.
-	"educational": '<path d="M32 8L6 19l26 11 26-11z"/><path d="M16 23.5V34c4 4 10 6 16 6s12-2 16-6V23.5"/><path d="M56 20v12"/>',
+	"educational": '<path d="M32 8L6 19l26 11 26-11z"/><path d="M16 24v10c4 4 10 6 16 6s12-2 16-6V24l-16 7z"/><path d="M55 20.5h2.2v11H55z M56.1 30a2.4 2.4 0 1 0 0.01 0z"/>',
 	# Anything else.
-	"": '<circle cx="20" cy="24" r="3"/><circle cx="32" cy="24" r="3"/><circle cx="44" cy="24" r="3"/>',
+	"": '<path d="M16.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z M28.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z M40.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z"/>',
 }
+
+## White at the top to a cool grey at the bottom; a box's sides darker.
+const LIGHT := '<defs><linearGradient id="lit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1e3"/></linearGradient><linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dfe5f1"/><stop offset="1" stop-color="#aeb8cf"/></linearGradient><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9c3d8"/><stop offset="1" stop-color="#8d98b3"/></linearGradient></defs>'
 
 
 ## The picture of `kind`, `height` pixels high (the unknown's for a kind not known).
 static func image(kind: String, height: float) -> Image:
 	var shape: String = SHAPES.get(kind, SHAPES[""])
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" fill="none" stroke="%s" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">%s</svg>' % [VIEW.x, VIEW.y, STROKE, shape]
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" fill="url(#lit)" fill-rule="evenodd">%s%s</svg>' % [VIEW.x, VIEW.y, LIGHT, shape]
 	var made := Image.new()
 	made.load_svg_from_string(svg, height / VIEW.y)
 	return made
