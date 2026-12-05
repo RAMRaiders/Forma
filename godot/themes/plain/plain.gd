@@ -52,6 +52,14 @@ const ROW_ART: Array[String] = ["wheel", "marquee"]
 const CATS_Y := 150.0
 const CAT_CELL := Vector2(150, 56)
 const CAT_GAP := 170.0
+## Below the categories: their row a little smaller and higher, out of the way.
+const CATS_AWAY_SCALE := 0.86
+const CATS_AWAY_RISE := 12.0
+## The soft light behind what is selected, on the row the selection is on.
+const SPOT_CATS := Vector2(300, 150)
+const SPOT_BAND := Vector2(520, 210)
+## The light across the selected row of a list, under it all.
+const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
@@ -117,6 +125,11 @@ var _cat_keys := ""
 var _cat_index := 0
 var _cat_name: Label
 var _cat_items: Array = []
+var _spot: TextureRect
+var _bar: TextureRect
+var _light_tween: Tween
+## Under the selected system's name: its maker, year and games.
+var _caption_more: Label
 ## Where the selection is: on the categories' row, or on the band (or under it).
 var _cats_focused := false
 var _band_focused := true
@@ -178,8 +191,15 @@ func _ready() -> void:
 	_trail.position = Vector2(96, 26)
 	_trail.size = Vector2(1100, 36)
 	add_child(_trail)
+	_spot = TextureRect.new()
+	_spot.texture = _glow_texture()
+	_spot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_spot.modulate.a = 0.0
+	add_child(_spot)
 	_cats = Control.new()
 	_cats.position = Vector2(0, CATS_Y)
+	_cats.pivot_offset = Vector2(COLUMN_X, 0)
 	_cats.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_cats)
 	_cat_name = _label(22, TEXT)
@@ -229,6 +249,20 @@ func _ready() -> void:
 	_caption.size = Vector2(600, 40)
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption)
+	_caption_more = _label(22, DIM)
+	_caption_more.position = Vector2(COLUMN_X - 300, 86)
+	_caption_more.size = Vector2(600, 30)
+	_caption_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_band.add_child(_caption_more)
+
+	_bar = TextureRect.new()
+	_bar.texture = _bar_texture()
+	_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_bar.position = BAR.position
+	_bar.size = BAR.size
+	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.modulate.a = 0.0
+	add_child(_bar)
 
 	_rows_layer = Control.new()
 	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -536,7 +570,17 @@ func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
 		animate = false
 	_cat_index = index
 	_cat_name.text = item_name(items[index]) if index >= 0 and index < items.size() else ""
-	_cats.modulate.a = 1.0 if focused else 0.7
+	var away := Vector2.ONE * (1.0 if focused else CATS_AWAY_SCALE)
+	var y := CATS_Y - (0.0 if focused else CATS_AWAY_RISE)
+	if animate:
+		var move := _cats.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		move.tween_property(_cats, "scale", away, MOVE * 1.5)
+		move.tween_property(_cats, "position:y", y, MOVE * 1.5)
+		move.tween_property(_cats, "modulate:a", 1.0 if focused else 0.7, MOVE * 1.5)
+	else:
+		_cats.scale = away
+		_cats.position.y = y
+		_cats.modulate.a = 1.0 if focused else 0.7
 	for i in _cat_cells.size():
 		var cell := _cat_cells[i]
 		var offset := i - index
@@ -612,7 +656,7 @@ func show_games(games: Array) -> void:
 		var band: Dictionary = _parents[-1]
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
-		_caption.text = item_name(_items[_group_index]) if _group_index < _items.size() else ""
+		_name_band()
 	_set_entries(games, "games")
 
 
@@ -621,6 +665,12 @@ func show_preview(items: Array, kind: String) -> void:
 	if _cats_focused:
 		_fill_band(items, "system")
 		_group_index = 0
+		# Under them, what the category holds.
+		var games := 0
+		for item: Dictionary in items:
+			games += int(item.get("gameCount", 0))
+		_caption.text = "%d systems" % items.size() if items.size() != 1 else "1 system"
+		_caption_more.text = "%s games" % number(games) if games != 1 else "1 game"
 		_place_groups(true)
 		return
 	_set_entries(items, kind)
@@ -639,10 +689,19 @@ func select_group(index: int, animate: bool) -> void:
 		return
 	_group_index = index
 	_place_groups(animate)
-	_caption.text = item_name(_items[index]) if index >= 0 and index < _items.size() else ""
+	_name_band()
 	if animate:
-		_caption.modulate.a = 0.4
-		_caption.create_tween().tween_property(_caption, "modulate:a", 1.0, MOVE)
+		for label in [_caption, _caption_more]:
+			label.modulate.a = 0.4
+			label.create_tween().tween_property(label, "modulate:a", 1.0, MOVE)
+
+
+## The selected group named under the band, with a few words on it (a system's maker, year and
+## games).
+func _name_band() -> void:
+	var item: Dictionary = _items[_group_index] if _group_index >= 0 and _group_index < _items.size() else {}
+	_caption.text = item_name(item) if not item.is_empty() else ""
+	_caption_more.text = " · ".join(_group_words(item, _group_by)) if not item.is_empty() else ""
 
 
 func select_game(index: int, animate: bool) -> void:
@@ -768,8 +827,64 @@ func _place_groups(animate: bool) -> void:
 			cell.modulate.a = alpha
 		cell.visible = true
 	# A group shown by its name is not named again under it.
-	_caption.visible = _band_focused and _group_index >= 0 and _group_index < _groups.size() \
-		and not _groups[_group_index].get_meta("words", false)
+	# A group shown by its name is not named again under it; on the categories, what the
+	# selected one holds is said there instead.
+	_caption.visible = _cats_focused or _band_focused and _group_index >= 0 \
+		and _group_index < _groups.size() and not _groups[_group_index].get_meta("words", false)
+	_caption_more.visible = _caption.visible
+	_light(animate)
+
+
+## The soft light behind the selection: on the categories or the band, where the selection is;
+## across the selected row once in a list.
+func _light(animate: bool) -> void:
+	var in_list := _row_index >= 0
+	var box := SPOT_CATS if _cats_focused else SPOT_BAND
+	var centre := Vector2(COLUMN_X, CATS_Y if _cats_focused else BAND_Y)
+	var spot := 0.0 if in_list else 1.0
+	var bar := 1.0 if in_list else 0.0
+	if _light_tween:
+		_light_tween.kill()
+	if not animate:
+		_spot.position = centre - box / 2
+		_spot.size = box
+		_spot.modulate.a = spot
+		_bar.modulate.a = bar
+		return
+	_light_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_light_tween.tween_property(_spot, "position", centre - box / 2, MOVE * 1.5)
+	_light_tween.tween_property(_spot, "size", box, MOVE * 1.5)
+	_light_tween.tween_property(_spot, "modulate:a", spot, MOVE * 1.5)
+	_light_tween.tween_property(_bar, "modulate:a", bar, MOVE * 1.5)
+
+
+## A round soft light, white at its middle, gone at its edge: stretched to its box.
+static func _glow_texture() -> Texture2D:
+	var gradient := Gradient.new()
+	gradient.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	gradient.colors = PackedColorArray([Color(1, 1, 1, 0.20), Color(1, 1, 1, 0.08), Color(1, 1, 1, 0.0)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = gradient
+	texture.fill = GradientTexture2D.FILL_RADIAL
+	texture.fill_from = Vector2(0.5, 0.5)
+	texture.fill_to = Vector2(0.5, 0.0)
+	texture.width = 128
+	texture.height = 128
+	return texture
+
+
+## A band of light across the selected row: strongest by its picture and name, fading right,
+## its top and bottom soft.
+static func _bar_texture() -> Texture2D:
+	var image := Image.create(256, 32, false, Image.FORMAT_RGBA8)
+	for x in 256:
+		var across := float(x) / 255.0
+		var a := smoothstep(0.0, 0.08, across) * (1.0 - smoothstep(0.35, 1.0, across))
+		for y in 32:
+			var down := float(y) / 31.0
+			var edge := smoothstep(0.0, 0.3, down) * (1.0 - smoothstep(0.7, 1.0, down))
+			image.set_pixel(x, y, Color(1, 1, 1, 0.2 * a * edge))
+	return ImageTexture.create_from_image(image)
 
 
 
