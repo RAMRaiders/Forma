@@ -1,10 +1,11 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross that stays put: the
 # groups run across a band in the upper third, the selected one at a fixed column, named under
 # its picture; what is in it runs down that column at all times, so the next step is always in
-# sight. First the categories (kinds of system); down opens one, its systems across the band and
-# the categories in words along the top (LB and RB step them); down again goes into a system's
-# games: the selected row grows at a fixed place under the band, the rows before it passing up
-# through it. Left and right there go on to the next system's games; up comes back out.
+# sight. Over the band, the categories (kinds of system) in a row of their own: browsing starts
+# there, the selected one's systems across the band under it. Down goes to the systems (LB and
+# RB still step the categories), down again into a system's games: the selected row grows at a
+# fixed place under the band, the rows before it going up out of sight. Left and right there go
+# on to the next system's games; up comes back out, a row at a time.
 #
 # A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one.
 # Resting on a game, its picture shows on the right and its details come in under it, its fan
@@ -40,14 +41,17 @@ const SELECTED_Y := 430.0
 const SELECTED_SCALE := 1.2
 const FACTS_GAP := 44.0
 const ABOVE_Y := 160.0
-const ROWS_ABOVE := 2
+## Rows passed go up out of sight: the band and the categories are above.
+const ROWS_ABOVE := 0
 const ROWS_BELOW := 6
 ## A game's picture in its row: its logo (scrapers call it the wheel; a few gamelists only a
 ## marquee), the first of these it has. None where it has neither.
 const ROW_ART: Array[String] = ["wheel", "marquee"]
-## The categories (the view's top level) along the top, the one open bright.
-const CATEGORIES_AT := Vector2(96, 22)
-const CATEGORY_GAP := 44
+## The categories (kinds of system) in a row of their own above the band, the selected one
+## at the column: its centre's height, a category's cell, its picture, the gap between them.
+const CATS_Y := 150.0
+const CAT_CELL := Vector2(150, 56)
+const CAT_GAP := 170.0
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
@@ -106,7 +110,16 @@ var _caption: Label
 ## The levels above the one showing (FormaTheme.show_path): over games, the band shows the
 ## groups they are in.
 var _parents: Array = []
-var _categories: HBoxContainer
+## The categories' row: its cells, what they are, the one selected, its name under it.
+var _cats: Control
+var _cat_cells: Array[Control] = []
+var _cat_keys := ""
+var _cat_index := 0
+var _cat_name: Label
+var _cat_items: Array = []
+## Where the selection is: on the categories' row, or on the band (or under it).
+var _cats_focused := false
+var _band_focused := true
 ## What the band holds now, to keep it as it is when it is shown again.
 var _band_holds := ""
 
@@ -165,11 +178,15 @@ func _ready() -> void:
 	_trail.position = Vector2(96, 26)
 	_trail.size = Vector2(1100, 36)
 	add_child(_trail)
-	_categories = HBoxContainer.new()
-	_categories.position = CATEGORIES_AT
-	_categories.add_theme_constant_override("separation", CATEGORY_GAP)
-	_categories.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(_categories)
+	_cats = Control.new()
+	_cats.position = Vector2(0, CATS_Y)
+	_cats.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_cats)
+	_cat_name = _label(22, TEXT)
+	_cat_name.position = Vector2(COLUMN_X - 150, CAT_CELL.y / 2 + 4)
+	_cat_name.size = Vector2(300, 30)
+	_cat_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cats.add_child(_cat_name)
 	var tick := Timer.new()
 	tick.wait_time = 10.0
 	tick.timeout.connect(_tick)
@@ -479,7 +496,6 @@ func warm_up(groups: Array, games: Array) -> void:
 
 func show_path(parents: Array) -> void:
 	_parents = parents
-	_show_categories()
 
 
 ## Kinds of system at the top: LB and RB step them from their systems and games.
@@ -496,38 +512,67 @@ func previews(_group_by: String) -> bool:
 	return true
 
 
-## The categories along the top once one is open (the kinds, which LB and RB step); the trail
-## where the view's top level is something else.
-func _show_categories() -> void:
-	var top: Dictionary = _parents[0] if not _parents.is_empty() else {}
-	var shown: bool = steps_top(str(top.get("groupBy", "")))
-	_categories.visible = shown and _band.visible
-	_trail.visible = not shown and _band.visible
-	if not shown:
-		return
-	var items: Array = top.items
-	if _categories.get_child_count() != items.size():
-		for label in _categories.get_children():
-			label.queue_free()
+## Whether the categories' row shows: the view starts with the kinds.
+func _with_cats(group_by: String) -> bool:
+	return steps_top(group_by if _parents.is_empty() else str(_parents[0].groupBy))
+
+
+## The categories' row: bright where the selection is on it, quieter once it is below.
+func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
+	var keys := ",".join(items.map(func(item: Dictionary) -> String: return _key(item)))
+	if keys != _cat_keys:
+		_cat_keys = keys
+		for cell in _cat_cells:
+			cell.queue_free()
+		_cat_cells.clear()
 		for item: Dictionary in items:
-			# Its whole name: in a row, a label that may trim would be squeezed to nothing.
-			var label := _label(26, TEXT)
-			label.clip_text = false
-			label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-			_categories.add_child(label)
-	for i in items.size():
-		var label: Label = _categories.get_child(i)
-		label.text = item_name(items[i])
-		var alpha := 1.0 if i == top.index else 0.45
-		if label.modulate.a != alpha:
-			label.create_tween().tween_property(label, "modulate:a", alpha, MOVE)
+			var cell := Control.new()
+			cell.size = CAT_CELL
+			cell.pivot_offset = CAT_CELL / 2
+			cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			cell.add_child(_picture(_kind_texture(str(item.get("key", ""))), CAT_CELL))
+			_cats.add_child(cell)
+			_cat_cells.append(cell)
+		animate = false
+	_cat_index = index
+	_cat_name.text = item_name(items[index]) if index >= 0 and index < items.size() else ""
+	_cats.modulate.a = 1.0 if focused else 0.7
+	for i in _cat_cells.size():
+		var cell := _cat_cells[i]
+		var offset := i - index
+		if offset < -2 or offset > 8:
+			cell.visible = false
+			continue
+		var target := Vector2(COLUMN_X - CAT_CELL.x / 2 + offset * CAT_GAP, -CAT_CELL.y / 2)
+		var scale := Vector2.ONE * (1.0 if offset == 0 else 0.75)
+		var alpha := (1.0 if focused else 0.9) if offset == 0 else (0.5 if focused else 0.3)
+		if animate and cell.visible:
+			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(cell, "position", target, MOVE)
+			tween.tween_property(cell, "scale", scale, MOVE)
+			tween.tween_property(cell, "modulate:a", alpha, MOVE)
+		else:
+			cell.position = target
+			cell.scale = scale
+			cell.modulate.a = alpha
+		cell.visible = true
+
+
+## Under the categories, from below: their row from the level they are (the view's top).
+func _cats_from_path() -> void:
+	var on := not _parents.is_empty() and _with_cats("")
+	_cats.visible = on and _band.visible
+	_trail.visible = not on and _band.visible and not _cats_focused
+	if on:
+		_show_cats(_parents[0].items, _parents[0].index, false, true)
 
 
 func show_screen(which: String) -> void:
 	_band.visible = which != ""
 	_rows_layer.visible = which != ""
 	_clock.visible = which != ""
-	_show_categories()
+	_cats.visible = which != "" and (_cats_focused or not _parents.is_empty() and _with_cats(""))
+	_trail.visible = which != "" and not _cats.visible
 	var games := which == "games"
 	if games and not _games_view.visible:
 		_games_view.modulate.a = 0.0
@@ -541,12 +586,27 @@ func show_screen(which: String) -> void:
 
 func show_groups(items: Array, group_by: String) -> void:
 	_message.text = ""
-	_fill_band(items, group_by)
 	_set_entries([], "")
+	# The categories themselves: their own row, the band under it waiting for the selected one's
+	# systems (its preview).
+	_cats_focused = _parents.is_empty() and _with_cats(group_by)
+	if _cats_focused:
+		_cat_items = items
+		_cats.visible = _band.visible
+		_trail.visible = false
+		_band_focused = false
+		_lay_rows(true)
+		return
+	_band_focused = true
+	_cats_from_path()
+	_fill_band(items, group_by)
 
 
 func show_games(games: Array) -> void:
 	_message.text = ""
+	_cats_focused = false
+	_band_focused = true
+	_cats_from_path()
 	# The band shows the groups the games are in: a system's games under the systems.
 	if not _parents.is_empty():
 		var band: Dictionary = _parents[-1]
@@ -557,6 +617,12 @@ func show_games(games: Array) -> void:
 
 
 func show_preview(items: Array, kind: String) -> void:
+	# On the categories, the selected one's systems show across the band under them.
+	if _cats_focused:
+		_fill_band(items, "system")
+		_group_index = 0
+		_place_groups(true)
+		return
 	_set_entries(items, kind)
 	_lay_rows(true)
 
@@ -568,6 +634,9 @@ func _set_entries(entries: Array, kind: String) -> void:
 
 
 func select_group(index: int, animate: bool) -> void:
+	if _cats_focused:
+		_show_cats(_cat_items, index, true, animate)
+		return
 	_group_index = index
 	_place_groups(animate)
 	_caption.text = item_name(_items[index]) if index >= 0 and index < _items.size() else ""
@@ -684,8 +753,10 @@ func _place_groups(animate: bool) -> void:
 			cell.visible = false
 			continue
 		var target := Vector2(COLUMN_X - CELL.x / 2 + offset * gap, -CELL.y / 2)
-		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
+		var scale := Vector2.ONE * (1.0 if offset == 0 and _band_focused else OTHER_SCALE)
 		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
+		if not _band_focused:
+			alpha *= 0.6
 		if animate and cell.visible:
 			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tween.tween_property(cell, "position", target, MOVE)
@@ -697,7 +768,7 @@ func _place_groups(animate: bool) -> void:
 			cell.modulate.a = alpha
 		cell.visible = true
 	# A group shown by its name is not named again under it.
-	_caption.visible = _group_index >= 0 and _group_index < _groups.size() \
+	_caption.visible = _band_focused and _group_index >= 0 and _group_index < _groups.size() \
 		and not _groups[_group_index].get_meta("words", false)
 
 
