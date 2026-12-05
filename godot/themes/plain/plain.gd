@@ -1,49 +1,69 @@
-# Plain: Forma's own look, built in, the one every box starts with. A cross: the groups run
-# across a band near the top, the selected one standing at a fixed column; what is in it runs
-# down that column, the selected one at a fixed row, its art to the right. A kind opened, the
-# band goes up and its systems run down under it; left and right go on to the next kind's. A
-# system opened, its games run down the same way, the kinds still across. Under it all a deep
-# blue background with soft bands of light, drawn once at start into a small picture: the box
-# draws nothing while nothing moves. Only position, scale and opacity move, on the GPU.
-# Resting on a game, its details come in by themselves under its picture: who made it, its
-# rating, the player's record with it and what it is about, its fan art faint behind; what the
-# list already says (its name, year, genre, players) is not said again. Nothing of it is read
-# while the list moves.
+# Plain: Forma's own look, built in, the one every box starts with. A cross that stays put: the
+# groups run across a band in the upper third, the selected one at a fixed column, named under
+# its picture; what is in it runs down that column at all times, so the next step is always in
+# sight. Down goes into it: the selected row grows at a fixed place under the band, and the rows
+# before it pass up through the band. Up from the first row comes back out. Left and right go on
+# to the next group (or, in a kind's systems, the next kind's).
+#
+# Each row has its picture: a game its box, a system its logo. Resting on a game, its picture
+# shows on the right and its details come in under it, its fan art faint behind.
+#
+# Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
+# at start into a small picture: the box draws nothing while nothing moves. Only position, scale
+# and opacity move, with short tweens, on the GPU; at `light` (a Pi 4) nothing moves by itself.
 extends FormaTheme
 
-## The column the selected group and the games stand in, and the band's height.
-const COLUMN_X := 560.0
-## The band of groups in the middle of the screen; over a game list it goes up.
-const BAR_Y := 330.0
-const BAR_Y_GAMES := 120.0
-const GROUP_GAP := 330.0
-const GROUP_SIZE := Vector2(440, 110)
-const GROUPS_SHOWN := 5
-const OTHER_SCALE := 0.62
+## The selected group's centre, across, and the band's height: the cross's middle.
+const COLUMN_X := 470.0
+const BAND_Y := 300.0
+## A group's box in the band, the gap between groups (pictures, logos or words), the others' size.
+const CELL := Vector2(220, 110)
+const GAP_PICTURE := 200.0
+const GAP_LOGO := 290.0
+const GAP_WORDS := 330.0
+const OTHER_SCALE := 0.7
+const KIND_HEIGHT := 84.0
+## The box a system's logo fits in, in the band (a row shows it smaller).
+const LOGO_SIZE := Vector2(240, 80)
 
-const LIST_X := 340.0
-const ROW_WIDTH := 640.0
-## The list's first row, just under the band: the selection goes down from it, and the list
-## scrolls once rows are above it.
-const LIST_TOP := 250.0
-const ROW_HEIGHT := 62.0
-const ROWS_ABOVE := 3
-const ROWS_BELOW := 7
-## Under the selected game, its facts: the rows after it start this much lower.
-const FACTS_GAP := 46.0
-const ART := Rect2(1180, 250, 640, 450)
-const ART_WIDTH := 660
-const MOVE := 0.2
-## How long the selection rests on a game before its details come in.
+## The rows: their picture's box, where the words start, their height. The selected row's top
+## under the band; its facts under it, so the rows after it start lower. The rows before it run
+## up from just above the band.
+const ROW_X := COLUMN_X - 70.0
+const ICON := Vector2(140, 72)
+const WORDS_X := 164.0
+const ROW_HEIGHT := 76.0
+const ROW_WIDTH := 860.0
+const SELECTED_Y := 430.0
+const SELECTED_SCALE := 1.2
+const FACTS_GAP := 44.0
+const ABOVE_Y := 160.0
+const ROWS_ABOVE := 2
+const ROWS_BELOW := 6
+## What shows under a group not opened yet: its first rows, quieter.
+const PREVIEW_ALPHA := 0.55
+
+const ART := Rect2(1270, 250, 580, 435)
+const ART_WIDTH := 600
+const MOVE := 0.18
+## How long the selection rests before the rows' pictures are read, and a game's details come in.
+const ICONS_AFTER := 0.25
 const DETAILS_AFTER := 0.6
-## The details under the picture (or video): a row of facts, each named, then a few lines of
-## what it is about; its fan art over the right of the screen.
-const FACTS := Rect2(1180, 728, 640, 56)
-const ABOUT := Rect2(1180, 802, 640, 90)
+const FACTS := Rect2(1270, 712, 580, 56)
+const ABOUT := Rect2(1270, 786, 580, 90)
 const BACKDROP := Rect2(560, 0, 1360, 1080)
 
 const TEXT := Color("f4f7ff")
-const DIM := Color(0.85, 0.9, 1.0, 0.6)
+const DIM := Color(0.88, 0.92, 1.0, 0.62)
+
+
+## One row down the column: its picture and its words. `key` says what it shows.
+class Row extends Control:
+	var icon: TextureRect
+	var words: Label
+	var key := ""
+	var tween: Tween
+
 
 ## The background picture (half the screen's size, stretched: it is soft anyway) and the
 ## material that leaves the video's hole in it.
@@ -53,48 +73,61 @@ var _hole: ShaderMaterial
 var _clock: Label
 ## Breadcrumbs, top left, level with the clock.
 var _trail: Label
+var _trail_labels: Array = []
+var _font: FontVariation
 
-var _bar: Control
-var _groups: Array[Label] = []
+var _band: Control
+var _groups: Array[Control] = []
 ## Systems' logos made white, by system: made once, off the main thread.
 var _logos := {}
 var _logo_plain: ShaderMaterial
 var _logo_badge: ShaderMaterial
+## Kinds' pictures, by kind.
+var _kinds := {}
 var _items: Array = []
 var _group_by := ""
 var _group_index := 0
+var _caption: Label
 ## The levels above the one showing (FormaTheme.show_path); the band shows the nearest of them
 ## that runs across when what shows runs down.
 var _parents: Array = []
-## The groups running down the column under the band (a kind's systems); empty when the groups
-## showing are the band's own.
-var _column: Array = []
 ## What the band holds now, to keep it as it is when it is shown again.
 var _band_holds := ""
-var _group_info: Label
+
+## What runs down the column: a group's preview, a kind's systems or a group's games;
+## `_entries_kind` `groups` or `games`. `_row_index` is the selected one, -1 in a preview.
+var _entries: Array = []
+var _entries_kind := ""
+## The groups showing run down the column (a kind's systems), not across the band.
+var _in_column := false
+var _row_index := -1
+var _rows_layer: Control
+var _rows := {}
+var _spare: Array[Row] = []
+var _facts: Label
+var _message: Label
+## Counts selections: pictures and details asked for an earlier one are dropped.
+var _turn := 0
 
 var _games_view: Control
-var _list: Control
-var _rows: Array[Label] = []
-var _facts: Label
 var _art: TextureRect
-var _games: Array = []
-## The row selected in the list (a game, or a system in a kind's column); -1 when none yet.
-var _row_index := -1
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
 var _details_facts: HBoxContainer
 var _about: Label
-## Counts selections: details asked for an earlier one are dropped.
-var _details_turn := 0
 
 
 func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Forma's font, a little lighter.
+	_font = FontVariation.new()
+	_font.base_font = ThemeDB.fallback_font
+	_font.variation_embolden = -0.25
+	theme = Theme.new()
+	theme.default_font = _font
 	_background = TextureRect.new()
-	_background.position = Vector2.ZERO
 	_background.size = Vector2(1920, 1080)
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_background.stretch_mode = TextureRect.STRETCH_SCALE
@@ -120,17 +153,8 @@ func _ready() -> void:
 	tick.start()
 	_tick()
 
-	_bar = Control.new()
-	_bar.position = Vector2(0, BAR_Y)
-	_bar.visible = false
-	add_child(_bar)
-	_group_info = _label(28, DIM)
-	_group_info.position = Vector2(COLUMN_X - 300, GROUP_SIZE.y / 2 + 70)
-	_group_info.size = Vector2(600, 40)
-	_group_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_bar.add_child(_group_info)
-
 	_games_view = Control.new()
+	_games_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_games_view.visible = false
 	add_child(_games_view)
 	_backdrop = TextureRect.new()
@@ -139,26 +163,13 @@ func _ready() -> void:
 	_backdrop.position = BACKDROP.position
 	_backdrop.size = BACKDROP.size
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Blue-tinted, faint: Plain's sky still shows through it.
-	_backdrop.self_modulate = Color(0.62, 0.72, 1.0, 0.34)
+	# Tinted, faint: the background still shows through it.
+	_backdrop.self_modulate = Color(0.7, 0.76, 0.9, 0.22)
 	var fade := ShaderMaterial.new()
 	fade.shader = load("res://themes/plain/backdrop.gdshader")
 	fade.set_shader_parameter("origin", BACKDROP.position)
 	_backdrop.material = fade
 	_games_view.add_child(_backdrop)
-	_list = Control.new()
-	_games_view.add_child(_list)
-	for i in ROWS_ABOVE + 1 + ROWS_BELOW:
-		var row := _label(32, TEXT)
-		row.size = Vector2(ROW_WIDTH, ROW_HEIGHT)
-		row.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.pivot_offset = Vector2(0, ROW_HEIGHT / 2)
-		_list.add_child(row)
-		_rows.append(row)
-	_facts = _label(26, DIM)
-	_facts.position = Vector2(LIST_X, LIST_TOP + ROW_HEIGHT - 6)
-	_facts.size = Vector2(ROW_WIDTH, 40)
-	_games_view.add_child(_facts)
 	_art = TextureRect.new()
 	_art.position = ART.position
 	_art.size = ART.size
@@ -167,20 +178,57 @@ func _ready() -> void:
 	_games_view.add_child(_art)
 	_make_details()
 
+	_band = Control.new()
+	_band.position = Vector2(0, BAND_Y)
+	_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_band.visible = false
+	add_child(_band)
+	_caption = _label(28, TEXT)
+	_caption.position = Vector2(COLUMN_X - 300, 50)
+	_caption.size = Vector2(600, 40)
+	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_band.add_child(_caption)
+
+	_rows_layer = Control.new()
+	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_rows_layer)
+	_facts = _label(22, DIM)
+	_facts.size = Vector2(ROW_WIDTH - WORDS_X, 32)
+	_facts.visible = false
+	_rows_layer.add_child(_facts)
+	# The rows, made now: browsing only moves and fills them.
+	for i in ROWS_ABOVE + ROWS_BELOW + 8:
+		var row := _make_row()
+		row.visible = false
+		_spare.append(row)
+	_message = _label(28, DIM)
+	_message.position = Vector2(ROW_X + WORDS_X, SELECTED_Y)
+	_message.size = Vector2(ROW_WIDTH - WORDS_X, ROW_HEIGHT)
+	_message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_rows_layer.add_child(_message)
+
+
+# --- The background ----------------------------------------------------------------------------
 
 ## The strip of screen the moving bands cross (fractions of its height), and the size of their
 ## picture, drawn once.
 const BANDS_TOP := 0.30
 const BANDS_HEIGHT := 0.56
 const BANDS_PICTURE := Vector2i(1024, 256)
+## The month's colours: hue and how strong, January first. `blue` is Plain's own.
+const MONTHS := [[0.60, 0.12], [0.12, 0.70], [0.33, 0.62], [0.93, 0.45], [0.24, 0.66],
+	[0.78, 0.55], [0.50, 0.75], [0.57, 0.72], [0.73, 0.60], [0.08, 0.75], [0.03, 0.58],
+	[0.99, 0.74]]
+const BLUE := [0.615, 0.82]
 ## Gradient and moving bands, drawn small for each frame; null at light.
 var _sky: SubViewport
 var _bands_material: ShaderMaterial
 var _time := 0.0
+## The month the background was painted for (it changes colour with it).
+var _painted_month := 0
 ## The bands move while someone uses Forma: a minute after the last press they slow to a stop
 ## (nothing drawn from then on), and move again at the next.
 const STILL_AFTER := 60.0
-## How fast they move: 1 slid them ~18 px a second, too slow to see.
 const BANDS_SPEED := 4.0
 const SETTLE := 2.0
 var _last_press := 0
@@ -188,15 +236,31 @@ var _video_on := false
 var _resting := false
 
 
+## The background's three colours (top, bottom, the bands'), for the month or blue.
+func _colours() -> Array[Color]:
+	var month: int = Time.get_date_dict_from_system().month
+	var hue_strength: Array = BLUE if setting("colour") == "blue" else MONTHS[month - 1]
+	var h: float = hue_strength[0]
+	var s: float = hue_strength[1]
+	return [Color.from_hsv(h, s, 0.17), Color.from_hsv(h, s * 0.9, 0.42),
+		Color.from_hsv(h, s * 0.22, 1.0)]
+
+
 ## Draws the background off screen, small. At `light` (a Pi 4) once, the bands in it, still.
 ## Above it, the gradient is drawn once and the bands move over it: the two are drawn together,
-## small, for each frame (`_sky`), and shown as the background, scaled up as it always was.
+## small, for each frame (`_sky`), and shown as the background, scaled up.
 func _paint_background() -> void:
+	_painted_month = Time.get_date_dict_from_system().month
+	var colours := _colours()
 	var moving := quality != "light"
-	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader",
-		{ "band_strength": 0.0 if moving else 1.0 })
+	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
+		"band_strength": 0.0 if moving else 1.0, "top_color": colours[0],
+		"bottom_color": colours[1], "band_color": colours[2] })
 	if gradient == null:
 		return
+	if _sky != null:
+		_sky.queue_free()
+		_sky = null
 	if not moving:
 		_background.texture = ImageTexture.create_from_image(gradient)
 		return
@@ -214,6 +278,8 @@ func _paint_background() -> void:
 	_bands_material = ShaderMaterial.new()
 	_bands_material.shader = load("res://themes/plain/bands.gdshader")
 	_bands_material.set_shader_parameter("bands", ImageTexture.create_from_image(picture))
+	_bands_material.set_shader_parameter("band_color", colours[2])
+	_bands_material.set_shader_parameter("time", _time)
 	var strip := ColorRect.new()
 	strip.position = Vector2(0, BANDS_TOP * BACKGROUND_SIZE.y)
 	strip.size = Vector2(BACKGROUND_SIZE.x, BANDS_HEIGHT * BACKGROUND_SIZE.y)
@@ -258,129 +324,44 @@ func _process(delta: float) -> void:
 	_background.queue_redraw()
 
 
+func setting_changed(key: String, _value: Variant) -> void:
+	if key == "colour":
+		_paint_background()
+
+
+# --- Small things ------------------------------------------------------------------------------
+
 func _label(size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", size)
 	label.add_theme_color_override("font_color", color)
-	label.add_theme_color_override("font_shadow_color", Color(0, 0.05, 0.2, 0.55))
+	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.45))
 	label.add_theme_constant_override("shadow_offset_y", 2)
 	label.clip_text = true
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return label
 
 
-## A kind's picture above its name, made once per kind.
-var _kinds := {}
-## Within the group's box (a label clips what is outside it): the picture, then the name.
-const KIND_HEIGHT := 60.0
+func _picture(texture: Texture2D, box: Vector2) -> TextureRect:
+	var picture := TextureRect.new()
+	picture.texture = texture
+	# Told to fit before it is sized: otherwise it keeps the picture's own size.
+	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	picture.size = box
+	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return picture
 
 
-func _show_kind(label: Label, kind: String) -> void:
+## A kind's picture (white lines), made once per kind.
+func _kind_texture(kind: String) -> Texture2D:
 	if not _kinds.has(kind):
 		var image := PlainKinds.image(kind, KIND_HEIGHT * 1.5)
 		image.generate_mipmaps()
 		_kinds[kind] = ImageTexture.create_from_image(image)
-	var picture := TextureRect.new()
-	picture.texture = _kinds[kind]
-	# Told to fit before it is sized: otherwise it keeps the picture's own size.
-	picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	picture.position = Vector2(0, 2)
-	picture.size = Vector2(GROUP_SIZE.x, KIND_HEIGHT)
-	picture.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_child(picture)
-	var word := _label(30, TEXT)
-	word.text = label.text
-	word.position = Vector2(0, KIND_HEIGHT + 4)
-	word.size = Vector2(GROUP_SIZE.x, 44)
-	word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	label.add_child(word)
-	label.self_modulate.a = 0.0
-
-
-## A logo fills more of its box than this: a badge, drawn on a filled plate.
-const BADGE_COVER := 0.6
-## The box a logo fits in, within a group's: wide ones keep clear of their neighbours.
-const LOGO_SIZE := Vector2(360, 96)
-
-
-## A system's logo in place of its name, once made; the name stays where it has none.
-func _show_logo(label: Label, system: String) -> void:
-	if _logos.has(system):
-		_put_logo(label, system)
-		return
-	var file := system_logo_file(system)
-	if file == "":
-		return
-	_logos[system] = null
-	# Among the theme's decodes: waited for before it goes.
-	_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, file)))
-	_put_logo(label, system)
-
-
-## On a worker: the SVG drawn to fit a group's box, and whether it is a badge.
-func _make_logo(system: String, file: String) -> void:
-	var svg := FileAccess.get_file_as_string(file)
-	var small := Image.new()
-	if svg == "" or small.load_svg_from_string(svg, 0.1) != OK or small.is_empty():
-		return
-	small.convert(Image.FORMAT_RGBA8)
-	var opaque := 0
-	for y in small.get_height():
-		for x in small.get_width():
-			if small.get_pixel(x, y).a > 0.5:
-				opaque += 1
-	var badge := float(opaque) / (small.get_width() * small.get_height()) > BADGE_COVER
-	var native := Vector2(small.get_size()) * 10.0
-	var fit := minf(LOGO_SIZE.x / native.x, LOGO_SIZE.y / native.y)
-	var image := Image.new()
-	if image.load_svg_from_string(svg, fit) != OK:
-		return
-	image.generate_mipmaps()
-	_logo_made.call_deferred(system, image, badge)
-
-
-func _logo_made(system: String, image: Image, badge: bool) -> void:
-	if not is_inside_tree():
-		return
-	_logos[system] = { "texture": ImageTexture.create_from_image(image), "badge": badge }
-	for i in _groups.size():
-		if i < _items.size() and str(_items[i].get("key", "")) == system and _group_by == "system":
-			_put_logo(_groups[i], system)
-	if _row_index >= 0 and _row_index < _column.size() and str(_column[_row_index].get("key", "")) == system:
-		_show_system_art(system)
-
-
-## The materials that draw a logo white (or a badge's lettering bright), made once.
-func _logo_materials() -> void:
-	if _logo_plain != null:
-		return
-	var shader: Shader = load("res://themes/plain/logo.gdshader")
-	_logo_plain = ShaderMaterial.new()
-	_logo_plain.shader = shader
-	_logo_badge = ShaderMaterial.new()
-	_logo_badge.shader = shader
-	_logo_badge.set_shader_parameter("badge", true)
-
-
-func _put_logo(label: Label, system: String) -> void:
-	var made = _logos.get(system)
-	if not made is Dictionary:
-		return
-	_logo_materials()
-	var logo := TextureRect.new()
-	logo.texture = made.texture
-	logo.material = _logo_badge if made.badge else _logo_plain
-	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	logo.size = LOGO_SIZE
-	logo.position = (GROUP_SIZE - LOGO_SIZE) / 2
-	logo.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	label.add_child(logo)
-	# The name is still the label's (for a theme reading it), only not drawn.
-	label.self_modulate.a = 0.0
+	return _kinds[kind]
 
 
 func pressed() -> void:
@@ -392,6 +373,7 @@ func rest(on: bool) -> void:
 
 
 func show_trail(labels: Array) -> void:
+	_trail_labels = labels
 	_trail.text = "  ›  ".join(PackedStringArray(labels))
 
 
@@ -408,10 +390,38 @@ func status_corner() -> Vector2:
 func _tick() -> void:
 	var now := Time.get_datetime_dict_from_system()
 	_clock.text = "%d/%d  %02d:%02d" % [now.day, now.month, now.hour, now.minute]
+	if _painted_month != 0 and now.month != _painted_month:
+		_paint_background()
 
 
 func warm_up(groups: Array, games: Array) -> void:
-	_bar.visible = true
+	# Every letter at the theme's sizes, in its font: drawn once, behind the loading cover.
+	var text := ""
+	for c in range(32, 127):
+		text += char(c)
+	text += "àáâãäçèéêëìíîïñòóôõöùúûüýÀÁÂÃÄÇÈÉÊËÍÓÔÕÖÚÜ·–—’›★☆"
+	var letters: Array[Control] = []
+	for size in [16, 20, 22, 24, 28, 30, 34]:
+		var label := _label(size, TEXT)
+		label.clip_text = false
+		label.text = text
+		add_child(label)
+		letters.append(label)
+	# Every system's logo, made now (on workers, for a moment at most): none is made while
+	# browsing. Both ways of drawing one are drawn once.
+	for system: String in systems:
+		if systems[system].get("games", 0) > 0:
+			_start_logo(system)
+	var started := Time.get_ticks_msec()
+	while null in _logos.values() and Time.get_ticks_msec() - started < LOGOS_WAIT_MS:
+		await get_tree().process_frame
+	_logo_materials()
+	for material in [_logo_plain, _logo_badge]:
+		var logo := _picture(_kind_texture(""), ICON)
+		logo.material = material
+		letters.append(logo)
+		add_child(logo)
+	_band.visible = true
 	_games_view.visible = true
 	show_groups(groups, "")
 	select_group(0, false)
@@ -420,9 +430,14 @@ func warm_up(groups: Array, games: Array) -> void:
 		select_game(0, false)
 	for i in 3:
 		await get_tree().process_frame
+	for label in letters:
+		label.queue_free()
 	_games_view.visible = false
-	_games = []
+	_entries = []
+	_lay_rows(false)
 
+
+# --- Where the user is -------------------------------------------------------------------------
 
 func show_path(parents: Array) -> void:
 	_parents = parents
@@ -433,9 +448,13 @@ func groups_down(group_by: String) -> bool:
 	return group_by == "system" and not _parents.is_empty()
 
 
-## Down (or up) on a kind brings its systems down under it.
-func down_opens(group_by: String) -> bool:
-	return group_by == "hardware"
+## Down goes into the selected group: what it holds is already showing under it.
+func down_opens(_group_by: String) -> bool:
+	return true
+
+
+func previews(_group_by: String) -> bool:
+	return true
 
 
 ## The level the band shows when what shows runs down: the nearest above that runs across.
@@ -448,218 +467,474 @@ func _band_level() -> Dictionary:
 
 
 func show_screen(which: String) -> void:
-	# A list shows under the band: games, or a kind's systems.
-	var games := which == "games" or (which == "groups" and not _column.is_empty())
-	_bar.visible = which != ""
+	_band.visible = which != ""
+	_rows_layer.visible = which != ""
 	_clock.visible = which != ""
 	_trail.visible = which != ""
-	# In a group the band moves up, its neighbours fade, and the games come in below.
-	var tween := _bar.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tween.tween_property(_bar, "position:y", BAR_Y_GAMES if games else BAR_Y, MOVE)
-	_group_info.visible = not games
+	var games := which == "games"
 	if games and not _games_view.visible:
 		_games_view.modulate.a = 0.0
 		_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
 	_games_view.visible = games
-	if which != "games":
-		_details_turn += 1
+	if not games:
+		_turn += 1
 		_hide_details()
-	_place_groups(_group_index, true)
+	_place_groups(true)
 
 
 func show_groups(items: Array, group_by: String) -> void:
+	_message.text = ""
 	if groups_down(group_by):
-		# The kinds stay across (sliding to the one opened); its systems run down the column.
+		# The kinds stay across; the opened kind's systems run down the column.
 		var band := _band_level()
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
-		_place_groups(_group_index, true)
-		_column = items
-		_row_index = -1
+		_caption.text = item_name(_items[_group_index]) if _group_index < _items.size() else ""
+		_set_entries(items, "groups")
+		_in_column = true
 		return
-	_column = []
+	_in_column = false
 	_fill_band(items, group_by)
-
-
-## The band's groups, made again only when they are not the ones it holds already.
-func _fill_band(items: Array, group_by: String) -> void:
-	var holds := group_by + ":" + ",".join(items.map(func(item: Dictionary) -> String: return str(item.get("key", item.get("id", "")))))
-	if holds == _band_holds and _groups.size() == items.size():
-		return
-	_band_holds = holds
-	_items = items
-	_group_by = group_by
-	for label in _groups:
-		label.queue_free()
-	_groups.clear()
-	for item: Dictionary in items:
-		var label := _label(40, TEXT)
-		label.text = item_name(item)
-		label.size = GROUP_SIZE
-		label.pivot_offset = GROUP_SIZE / 2
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		label.clip_text = true
-		label.visible = false
-		_bar.add_child(label)
-		_groups.append(label)
-		if group_by == "system":
-			_show_logo(label, str(item.get("key", "")))
-		elif group_by == "hardware":
-			_show_kind(label, str(item.get("key", "")))
-	_group_info.text = ""
-
-
-func select_group(index: int, animate: bool) -> void:
-	if not _column.is_empty():
-		_select_system(index, animate)
-		return
-	_group_index = index
-	_place_groups(index, animate)
-	if index < 0 or index >= _items.size():
-		return
-	_group_info.text = " · ".join(_group_words(_items[index], _group_by))
-
-
-## What a group is, in a few words: a system its maker, year and games; a kind its systems.
-func _group_words(item: Dictionary, group_by: String) -> Array[String]:
-	var bits: Array[String] = []
-	# A system says its maker and year.
-	var system := system_of(item, group_by)
-	if system.get("maker", "") != "":
-		bits.append(system.maker)
-	if system.get("year", 0) > 0:
-		bits.append(str(system.year))
-	# A kind says how many systems it has.
-	if group_by == "hardware":
-		var count := systems_of_kind(str(item.get("key", ""))).size()
-		if count > 0:
-			bits.append("1 system" if count == 1 else "%d systems" % count)
-	if item.has("gameCount"):
-		bits.append("1 game" if item.gameCount == 1 else "%s games" % number(item.gameCount))
-	elif item.get("description") is String:
-		bits.append(item.description)
-	return bits
-
-
-## A system of the kind's column selected: its row, its words under it, its logo to the right.
-func _select_system(index: int, animate: bool) -> void:
-	if index < 0 or index >= _column.size():
-		return
-	var item: Dictionary = _column[index]
-	_place_rows(_column, index, animate, func(entry: Dictionary) -> String: return item_name(entry))
-	_facts.text = " · ".join(_group_words(item, "system"))
-	_art_wanted = -1
-	_show_system_art(str(item.get("key", "")))
-
-
-## A system's logo in the picture's place, white, at its own size; made first if it is not.
-func _show_system_art(system: String) -> void:
-	_art.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	_art.texture = null
-	_art.material = null
-	var made = _logos.get(system)
-	if made is Dictionary:
-		_logo_materials()
-		_art.texture = made.texture
-		_art.material = _logo_badge if made.badge else _logo_plain
-	elif not _logos.has(system) and system_logo_file(system) != "":
-		_logos[system] = null
-		_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, system_logo_file(system))))
-
-
-## The groups along the band: the selected one at the column, full size; the rest smaller and
-## fainter, fainter still while a group's games show. Only those near are drawn.
-func _place_groups(index: int, animate: bool) -> void:
-	var in_games := _games_view.visible
-	for i in _groups.size():
-		var label := _groups[i]
-		var offset: int = i - index
-		# Over a game list the band is at the top, where the status and clock are on the right.
-		var near := offset >= -2 and offset <= (2 if in_games else GROUPS_SHOWN)
-		if not near:
-			label.visible = false
-			continue
-		var target := Vector2(COLUMN_X - GROUP_SIZE.x / 2 + offset * GROUP_GAP, -GROUP_SIZE.y / 2)
-		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
-		var alpha := 1.0 if offset == 0 else (0.25 if in_games else 0.55) / (1.0 + 0.25 * absi(offset))
-		if animate and label.visible:
-			var tween := label.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			tween.tween_property(label, "position", target, MOVE)
-			tween.tween_property(label, "scale", scale, MOVE)
-			tween.tween_property(label, "modulate:a", alpha, MOVE)
-		else:
-			label.position = target
-			label.scale = scale
-			label.modulate.a = alpha
-		label.visible = true
+	_set_entries([], "")
 
 
 func show_games(games: Array) -> void:
-	_games = games
-	_row_index = -1
-	_column = []
-	# The band shows the level that runs across above: the kinds, over a system's games.
+	_message.text = ""
+	# The band shows the level that runs across above it: the kinds over a system's games.
 	var band := _band_level()
 	if not band.is_empty():
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
+	# Under the band's picture, the name of what is open (a system, under its kind).
+	_caption.text = str(_trail_labels[-1]) if not _trail_labels.is_empty() else ""
+	_in_column = false
+	_set_entries(games, "games")
+
+
+func show_preview(items: Array, kind: String) -> void:
+	_set_entries(items, kind)
+	_lay_rows(true)
+
+
+func _set_entries(entries: Array, kind: String) -> void:
+	_entries = entries
+	_entries_kind = kind
+	_row_index = -1
+
+
+func select_group(index: int, animate: bool) -> void:
+	if _in_column:
+		if animate and index == _row_index:
+			return
+		_select_row(index, animate)
+		_facts.text = " · ".join(_group_words(_entries[index], "system"))
+		return
+	_group_index = index
+	_place_groups(animate)
+	_caption.text = item_name(_items[index]) if index >= 0 and index < _items.size() else ""
+	if animate:
+		_caption.modulate.a = 0.4
+		_caption.create_tween().tween_property(_caption, "modulate:a", 1.0, MOVE)
+
+
+func select_game(index: int, animate: bool) -> void:
+	if _entries.is_empty() or _entries_kind != "games" or (animate and index == _row_index):
+		return
+	_select_row(index, animate)
+	var g: Dictionary = _entries[index]
+	_facts.text = " · ".join(game_facts(g))
+	_art_wanted = g.id
+	_art.texture = null
+	request_art(g.id, "image", ART_WIDTH, _art_ready)
+	_hide_details()
+	var turn := _turn
+	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
+		if turn == _turn and _games_view.visible and _entries_kind == "games":
+			_show_details(g))
 
 
 func page_size() -> int:
 	return ROWS_BELOW + 1
 
 
-func select_game(index: int, animate: bool) -> void:
-	if _games.is_empty():
+## What a group is, in a few words: a system its maker, year and games; a kind its systems.
+func _group_words(item: Dictionary, group_by: String) -> Array[String]:
+	var bits: Array[String] = []
+	var system := system_of(item, group_by)
+	if system.get("maker", "") != "":
+		bits.append(system.maker)
+	if system.get("year", 0) > 0:
+		bits.append(str(system.year))
+	if item.has("gameCount"):
+		bits.append("1 game" if item.gameCount == 1 else "%s games" % number(item.gameCount))
+	return bits
+
+
+# --- The band ----------------------------------------------------------------------------------
+
+## The band's groups, made again only when they are not the ones it holds already.
+func _fill_band(items: Array, group_by: String) -> void:
+	var holds := group_by + ":" + ",".join(items.map(func(item: Dictionary) -> String: return _key(item)))
+	if holds == _band_holds and _groups.size() == items.size():
 		return
-	_place_rows(_games, index, animate, _line)
-	var g: Dictionary = _games[index]
-	_facts.text = " · ".join(game_facts(g))
-	_art_wanted = g.id
-	_art.texture = null
-	_art.material = null
-	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	request_art(g.id, "image", ART_WIDTH, _art_ready)
-	_details_turn += 1
-	var turn := _details_turn
-	_hide_details()
-	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
-		if turn == _details_turn and _games_view.visible and _column.is_empty():
-			_show_details(g))
+	_band_holds = holds
+	_items = items
+	_group_by = group_by
+	for cell in _groups:
+		cell.queue_free()
+	_groups.clear()
+	for item: Dictionary in items:
+		var cell := Control.new()
+		cell.size = CELL
+		cell.pivot_offset = CELL / 2
+		cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cell.visible = false
+		_band.add_child(cell)
+		_groups.append(cell)
+		if group_by == "hardware":
+			var picture := _picture(_kind_texture(str(item.get("key", ""))), Vector2(CELL.x, KIND_HEIGHT))
+			picture.position = Vector2(0, (CELL.y - KIND_HEIGHT) / 2)
+			cell.add_child(picture)
+		elif group_by == "system":
+			_band_logo(cell, str(item.get("key", "")), item)
+		else:
+			_band_words(cell, item_name(item))
+	_band.move_child(_caption, -1)
 
 
-## The list down the column at `index` of `entries`, each row's words from `line`: the selected
-## row larger at its fixed place, the others fainter away from it; sliding a row when it moves.
-func _place_rows(entries: Array, index: int, animate: bool, line: Callable) -> void:
-	var moved := index - _row_index if _row_index >= 0 else 0
-	# Rows above the selected one: as many as there are, up to ROWS_ABOVE; then the list scrolls.
-	var lead := mini(index, ROWS_ABOVE)
-	var scrolled := moved != 0 and lead == ROWS_ABOVE and mini(_row_index, ROWS_ABOVE) == ROWS_ABOVE
-	_row_index = index
-	var selected_y := LIST_TOP + lead * ROW_HEIGHT
-	_facts.position.y = selected_y + ROW_HEIGHT - 6
-	for i in _rows.size():
-		var at := index - lead + i
-		var row := _rows[i]
-		var offset := i - lead
-		row.visible = at >= 0 and at < entries.size()
-		if not row.visible:
+## A group shown by its name, where it has no picture: then it needs no caption.
+func _band_words(cell: Control, words: String) -> void:
+	var label := _label(32, TEXT)
+	label.text = words
+	label.size = Vector2(_gap() - 30, CELL.y)
+	label.position = Vector2((CELL.x - label.size.x) / 2, 0)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cell.add_child(label)
+	cell.set_meta("words", true)
+
+
+func _band_logo(cell: Control, system: String, item: Dictionary) -> void:
+	var logo := _logo_picture(system, LOGO_SIZE)
+	if logo == null:
+		_band_words(cell, item_name(item))
+		return
+	logo.position = (CELL - LOGO_SIZE) / 2
+	cell.add_child(logo)
+	cell.set_meta("words", false)
+
+
+func _gap() -> float:
+	match _group_by:
+		"hardware":
+			return GAP_PICTURE
+		"system":
+			return GAP_LOGO
+	return GAP_WORDS
+
+
+## The groups along the band: the selected one at the column, full size; the rest smaller and
+## fainter, fainter still while a list is open. Only those near are drawn; with a picture on the
+## right, none reach it.
+func _place_groups(animate: bool) -> void:
+	var open := _row_index >= 0
+	var gap := _gap()
+	var last := int((ART.position.x - 60 - COLUMN_X) / gap) if open else int((1920 - COLUMN_X) / gap) + 1
+	for i in _groups.size():
+		var cell := _groups[i]
+		var offset: int = i - _group_index
+		if offset < -2 or offset > last:
+			cell.visible = false
 			continue
-		row.text = line.call(entries[at])
-		var y := selected_y + offset * ROW_HEIGHT + (FACTS_GAP if offset > 0 else 0.0)
-		row.position = Vector2(LIST_X, y)
-		row.scale = Vector2.ONE * (1.25 if offset == 0 else 1.0)
-		row.modulate.a = 1.0 if offset == 0 else maxf(0.18, 0.7 - 0.12 * absi(offset))
-	# The list slides by the rows moved (one at most, so a page does not fly) when it scrolls.
-	if animate and scrolled:
-		_list.position.y = clampf(moved, -1, 1) * ROW_HEIGHT
-		_list.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
-			.tween_property(_list, "position:y", 0.0, MOVE * 0.7)
-	else:
-		_list.position.y = 0
+		var target := Vector2(COLUMN_X - CELL.x / 2 + offset * gap, -CELL.y / 2)
+		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
+		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
+		if animate and cell.visible:
+			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			tween.tween_property(cell, "position", target, MOVE)
+			tween.tween_property(cell, "scale", scale, MOVE)
+			tween.tween_property(cell, "modulate:a", alpha, MOVE)
+		else:
+			cell.position = target
+			cell.scale = scale
+			cell.modulate.a = alpha
+		cell.visible = true
+	# A group shown by its name is not named again under it.
+	_caption.visible = _group_index >= 0 and _group_index < _groups.size() \
+		and not _groups[_group_index].get_meta("words", false)
 
+
+# --- The column --------------------------------------------------------------------------------
+
+static func _key(item: Dictionary) -> String:
+	return str(item.get("id", item.get("key", item.get("name", ""))))
+
+
+func _select_row(index: int, animate: bool) -> void:
+	if index < 0 or index >= _entries.size():
+		return
+	var was := _row_index
+	_row_index = index
+	_turn += 1
+	_lay_rows(animate)
+	if was < 0:
+		_place_groups(animate)
+	_facts.modulate.a = 0.0
+	_facts.create_tween().tween_property(_facts, "modulate:a", 1.0, MOVE)
+
+
+## Where each entry near the selection goes, and how it looks: `{ index: [y, scale, alpha] }`.
+func _layout() -> Dictionary:
+	var out := {}
+	if _row_index < 0:
+		for i in mini(_entries.size(), ROWS_BELOW + 1):
+			out[i] = [SELECTED_Y + i * ROW_HEIGHT, 1.0, PREVIEW_ALPHA * (1.0 - 0.08 * i)]
+		return out
+	for offset in range(-ROWS_ABOVE - 1, ROWS_BELOW + 1):
+		var i := _row_index + offset
+		if i < 0 or i >= _entries.size():
+			continue
+		if offset == 0:
+			out[i] = [SELECTED_Y, SELECTED_SCALE, 1.0]
+		elif offset > 0:
+			out[i] = [SELECTED_Y + FACTS_GAP + offset * ROW_HEIGHT, 1.0, maxf(0.25, 0.75 - 0.08 * offset)]
+		else:
+			# Above the band; the one past the last fades out on its way up.
+			var up := -offset - 1
+			out[i] = [ABOVE_Y - up * ROW_HEIGHT, 1.0, 0.0 if up >= ROWS_ABOVE else 0.6 - 0.25 * up]
+	return out
+
+
+## The rows to their places: those still shown slide, new ones come in from the side the list
+## moves from, those gone fade. Their pictures are read once the selection rests.
+func _lay_rows(animate: bool) -> void:
+	var layout := _layout()
+	var keep := {}
+	for i: int in layout:
+		keep[_key(_entries[i])] = i
+	for key: String in _rows.keys():
+		if not keep.has(key):
+			var gone: Row = _rows[key]
+			_rows.erase(key)
+			_retire(gone, animate)
+	for i: int in layout:
+		var entry: Dictionary = _entries[i]
+		var key := _key(entry)
+		var place: Array = layout[i]
+		var target := Vector2(ROW_X, place[0])
+		var row: Row = _rows.get(key)
+		var fresh := row == null
+		if fresh:
+			row = _row_for(entry, key)
+			_rows[key] = row
+			# From below in a preview or going down; from above going up.
+			row.position = target + Vector2(0, ROW_HEIGHT * 0.5)
+			row.scale = Vector2.ONE * place[1]
+			row.modulate.a = 0.0
+		if row.tween:
+			row.tween.kill()
+		if animate or fresh and _row_index < 0:
+			row.tween = row.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+			row.tween.tween_property(row, "position", target, MOVE)
+			row.tween.tween_property(row, "scale", Vector2.ONE * place[1], MOVE)
+			row.tween.tween_property(row, "modulate:a", place[2], MOVE)
+		else:
+			row.position = target
+			row.scale = Vector2.ONE * place[1]
+			row.modulate.a = place[2]
+	_facts.visible = _row_index >= 0
+	_facts.position = Vector2(ROW_X + WORDS_X * SELECTED_SCALE, SELECTED_Y + ROW_HEIGHT * (1 + SELECTED_SCALE) / 2 - 10)
+	var turn := _turn
+	get_tree().create_timer(ICONS_AFTER).timeout.connect(func() -> void:
+		if turn == _turn:
+			_read_icons())
+
+
+func _row_for(entry: Dictionary, key: String) -> Row:
+	var row: Row = _spare.pop_back() if not _spare.is_empty() else _make_row()
+	row.key = key
+	row.visible = true
+	row.words.text = (("★ " if entry.get("favorite", false) else "") + entry.name) if _entries_kind == "games" \
+		else item_name(entry)
+	_put_icon(row, entry)
+	return row
+
+
+func _make_row() -> Row:
+	var row := Row.new()
+	row.size = Vector2(ROW_WIDTH, ROW_HEIGHT)
+	row.pivot_offset = Vector2(0, ROW_HEIGHT / 2)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.icon = _picture(null, ICON)
+	row.icon.position = Vector2(0, (ROW_HEIGHT - ICON.y) / 2)
+	row.add_child(row.icon)
+	row.words = _label(30, TEXT)
+	row.words.position = Vector2(WORDS_X, 0)
+	# Clear of the picture on the right, at the selected row's size.
+	row.words.size = Vector2((ART.position.x - 40 - ROW_X) / SELECTED_SCALE - WORDS_X, ROW_HEIGHT)
+	row.words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(row.words)
+	_rows_layer.add_child(row)
+	return row
+
+
+func _retire(row: Row, animate: bool) -> void:
+	if row.tween:
+		row.tween.kill()
+	row.key = ""
+	if not animate:
+		row.visible = false
+		_spare.append(row)
+		return
+	row.tween = row.create_tween()
+	row.tween.tween_property(row, "modulate:a", 0.0, MOVE * 0.6)
+	row.tween.tween_callback(func() -> void:
+		row.visible = false
+		_spare.append(row))
+
+
+## A row's picture as far as it is known now: a system's logo, a game's box if it was read
+## already; else the picture of its kind of system, faint.
+func _put_icon(row: Row, entry: Dictionary) -> void:
+	row.icon.material = null
+	row.icon.self_modulate = Color.WHITE
+	if _entries_kind == "games":
+		var box = _art_cache.get("%d/thumbnail/%d" % [entry.id, int(ICON.x)])
+		if box != null:
+			row.icon.texture = box
+			return
+		var system: Dictionary = systems.get(entry.get("system", ""), {})
+		row.icon.texture = _kind_texture(str(system.get("hardware", "")))
+		row.icon.self_modulate.a = 0.35
+		return
+	var key := str(entry.get("key", ""))
+	if systems.has(key) and _logo_into(row.icon, key):
+		return
+	row.icon.texture = _kind_texture(str(systems.get(key, {}).get("hardware", key)))
+	row.icon.self_modulate.a = 0.5
+
+
+## The shown rows' boxes, read now that the selection rests: one a frame (finding each is a
+## call to the core), the selected one first, until the selection moves.
+func _read_icons() -> void:
+	if _entries_kind != "games":
+		return
+	var turn := _turn
+	var order: Array = _rows.keys()
+	order.sort_custom(func(a: String, b: String) -> bool:
+		return absf(_rows[a].position.y - SELECTED_Y) < absf(_rows[b].position.y - SELECTED_Y))
+	for key: String in order:
+		if turn != _turn or not _rows.has(key):
+			return
+		var row: Row = _rows[key]
+		if row.icon.self_modulate.a == 1.0:
+			continue
+		request_art(int(key), "thumbnail", int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
+			if row.key == str(game_id):
+				row.icon.texture = texture
+				row.icon.self_modulate = Color.WHITE)
+		await get_tree().process_frame
+
+
+# --- Logos -------------------------------------------------------------------------------------
+
+## A logo fills more of its box than this: a badge, drawn on a filled plate.
+const BADGE_COVER := 0.6
+
+
+## A system's logo, white, fitted in `box`; null while it is being made or where there is none.
+func _logo_picture(system: String, box: Vector2) -> TextureRect:
+	var picture := _picture(null, box)
+	if _logo_into(picture, system):
+		return picture
+	picture.free()
+	return null
+
+
+## Puts `system`'s logo in `picture`, starting to make it if it is not; false until it is made.
+func _logo_into(picture: TextureRect, system: String) -> bool:
+	var made = _logos.get(system)
+	if made is Dictionary:
+		_logo_materials()
+		picture.texture = made.texture
+		picture.material = _logo_badge if made.badge else _logo_plain
+		return true
+	_start_logo(system)
+	return false
+
+
+## How long the loading screen waits for the systems' logos.
+const LOGOS_WAIT_MS := 3000
+
+
+## Starts making `system`'s logo, on a worker, unless it is made or on its way.
+func _start_logo(system: String) -> void:
+	if _logos.has(system):
+		return
+	var file := system_logo_file(system)
+	if file == "":
+		return
+	_logos[system] = null
+	# Among the theme's decodes: waited for before it goes.
+	_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, file)))
+
+
+## On a worker: the SVG drawn to fit the band's box, and whether it is a badge.
+func _make_logo(system: String, file: String) -> void:
+	var svg := FileAccess.get_file_as_string(file)
+	var small := Image.new()
+	if svg == "" or small.load_svg_from_string(svg, 0.1) != OK or small.is_empty():
+		_logo_failed.call_deferred(system)
+		return
+	small.convert(Image.FORMAT_RGBA8)
+	var opaque := 0
+	for y in small.get_height():
+		for x in small.get_width():
+			if small.get_pixel(x, y).a > 0.5:
+				opaque += 1
+	var badge := float(opaque) / (small.get_width() * small.get_height()) > BADGE_COVER
+	var native := Vector2(small.get_size()) * 10.0
+	var fit := minf(LOGO_SIZE.x / native.x, LOGO_SIZE.y / native.y)
+	var image := Image.new()
+	if image.load_svg_from_string(svg, fit) != OK:
+		_logo_failed.call_deferred(system)
+		return
+	image.generate_mipmaps()
+	_logo_made.call_deferred(system, image, badge)
+
+
+## A logo that could not be made: the system keeps its name.
+func _logo_failed(system: String) -> void:
+	_logos[system] = false
+
+
+func _logo_made(system: String, image: Image, badge: bool) -> void:
+	if not is_inside_tree():
+		return
+	_logos[system] = { "texture": ImageTexture.create_from_image(image), "badge": badge }
+	if _group_by == "system":
+		for i in mini(_groups.size(), _items.size()):
+			if str(_items[i].get("key", "")) == system:
+				for child in _groups[i].get_children():
+					child.queue_free()
+				_band_logo(_groups[i], system, _items[i])
+	if _entries_kind == "groups" and _rows.has(system):
+		_put_icon(_rows[system], { "key": system })
+
+
+## The materials that draw a logo white (or a badge's lettering bright), made once.
+func _logo_materials() -> void:
+	if _logo_plain != null:
+		return
+	var shader: Shader = load("res://themes/plain/logo.gdshader")
+	_logo_plain = ShaderMaterial.new()
+	_logo_plain.shader = shader
+	_logo_badge = ShaderMaterial.new()
+	_logo_badge.shader = shader
+	_logo_badge.set_shader_parameter("badge", true)
+
+
+# --- A game's picture and details --------------------------------------------------------------
 
 func _art_ready(game_id: int, texture: Texture2D) -> void:
 	if game_id != _art_wanted:
@@ -687,17 +962,11 @@ func video_shown(on: bool) -> void:
 
 
 func show_message(text: String) -> void:
-	if _games_view.visible:
+	if _row_index >= 0:
 		_facts.text = text
 	else:
-		_group_info.text = text
+		_message.text = text
 
-
-func _line(game: Dictionary) -> String:
-	return ("★ " if game.get("favorite", false) else "") + game.name
-
-
-# --- A game's details --------------------------------------------------------------------------
 
 func _make_details() -> void:
 	_details = Control.new()
@@ -707,7 +976,7 @@ func _make_details() -> void:
 	_details_facts = HBoxContainer.new()
 	_details_facts.position = FACTS.position
 	_details_facts.size = FACTS.size
-	_details_facts.add_theme_constant_override("separation", 44)
+	_details_facts.add_theme_constant_override("separation", 30)
 	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.add_child(_details_facts)
 	_about = _label(20, DIM)
@@ -756,10 +1025,12 @@ func _add_fact(name: String, value: String) -> void:
 	# Sized to their words (Plain's labels clip, which in a row leaves them no width).
 	var named := _label(16, DIM)
 	named.clip_text = false
+	named.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	named.text = name.to_upper()
 	fact.add_child(named)
 	var said := _label(22, TEXT)
 	said.clip_text = false
+	said.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	said.text = value
 	fact.add_child(said)
 	_details_facts.add_child(fact)
