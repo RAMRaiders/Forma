@@ -141,6 +141,12 @@ func show_path(_parents: Array) -> void:
 	pass
 
 
+## Whether up and down open the selected group here (`group_by`: `hardware`…), as A does: what
+## is in it comes down under it. False: up and down do nothing on groups that run across.
+func down_opens(_group_by: String) -> bool:
+	return false
+
+
 ## Whether these groups (`group_by`: `system`, `hardware`…) run down here: up and down choose
 ## among them, and left and right step the level above to its next group and open it (another
 ## kind's systems). False: they run across, left and right choose (the default).
