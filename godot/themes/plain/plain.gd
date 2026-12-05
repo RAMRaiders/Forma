@@ -1,12 +1,14 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross that stays put: the
-# groups run across a band in the upper third, the selected one at a fixed column, named under
-# its picture; what is in it runs down that column at all times, so the next step is always in
-# sight. Down goes into it: the selected row grows at a fixed place under the band, and the rows
-# before it pass up through the band. Up from the first row comes back out. Left and right go on
-# to the next group (or, in a kind's systems, the next kind's).
+# categories (kinds of system) along the top, LB and RB to step them; the open one's systems
+# across a band in the upper third, the selected one at a fixed column, named under its logo;
+# its games run down that column at all times, so the next step is always in sight. Down goes
+# into them: the selected row grows at a fixed place under the band, and the rows before it pass
+# up through the band. Up from the first row comes back out; left and right go on to the next
+# system's games.
 #
-# A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one. Resting on a game, its picture
-# shows on the right and its details come in under it, its fan art faint behind.
+# A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one.
+# Resting on a game, its picture shows on the right and its details come in under it, its fan
+# art faint behind; its video, once it comes, full screen under a veil.
 #
 # Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
 # at start into a small picture: the box draws nothing while nothing moves. Only position, scale
@@ -43,10 +45,9 @@ const ROWS_BELOW := 6
 ## A game's picture in its row: its logo (scrapers call it the wheel; a few gamelists only a
 ## marquee), the first of these it has. None where it has neither.
 const ROW_ART: Array[String] = ["wheel", "marquee"]
-## The opened system's logo under its kind's picture, in the caption's place (band's own
-## coordinates).
-const PARENT_LOGO := Vector2(180, 50)
-const PARENT_AT := Vector2(COLUMN_X - 90, 50)
+## The categories (the view's top level) along the top, the one open bright.
+const CATEGORIES_AT := Vector2(96, 22)
+const CATEGORY_GAP := 44
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
@@ -102,12 +103,10 @@ var _items: Array = []
 var _group_by := ""
 var _group_index := 0
 var _caption: Label
-## The system whose games show, under its kind in the band: its logo, risen from its row.
-var _parent_logo: TextureRect
-var _parent_system := ""
-## The levels above the one showing (FormaTheme.show_path); the band shows the nearest of them
-## that runs across when what shows runs down.
+## The levels above the one showing (FormaTheme.show_path): over games, the band shows the
+## groups they are in.
 var _parents: Array = []
+var _categories: HBoxContainer
 ## What the band holds now, to keep it as it is when it is shown again.
 var _band_holds := ""
 
@@ -115,8 +114,6 @@ var _band_holds := ""
 ## `_entries_kind` `groups` or `games`. `_row_index` is the selected one, -1 in a preview.
 var _entries: Array = []
 var _entries_kind := ""
-## The groups showing run down the column (a kind's systems), not across the band.
-var _in_column := false
 var _row_index := -1
 var _rows_layer: Control
 var _rows := {}
@@ -168,6 +165,11 @@ func _ready() -> void:
 	_trail.position = Vector2(96, 26)
 	_trail.size = Vector2(1100, 36)
 	add_child(_trail)
+	_categories = HBoxContainer.new()
+	_categories.position = CATEGORIES_AT
+	_categories.add_theme_constant_override("separation", CATEGORY_GAP)
+	_categories.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_categories)
 	var tick := Timer.new()
 	tick.wait_time = 10.0
 	tick.timeout.connect(_tick)
@@ -210,9 +212,6 @@ func _ready() -> void:
 	_caption.size = Vector2(600, 40)
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption)
-	_parent_logo = _picture(null, PARENT_LOGO)
-	_parent_logo.visible = false
-	_band.add_child(_parent_logo)
 
 	_rows_layer = Control.new()
 	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -416,9 +415,9 @@ func show_trail(labels: Array) -> void:
 	_trail.text = "  ›  ".join(PackedStringArray(labels))
 
 
-## Systems across, each one's games straight under it.
+## Kinds of system (along the top), their systems across, each one's games straight under it.
 func suggested_view() -> String:
-	return "systems"
+	return "kind-system"
 
 
 ## Forma's status left of the clock, level with it.
@@ -480,11 +479,12 @@ func warm_up(groups: Array, games: Array) -> void:
 
 func show_path(parents: Array) -> void:
 	_parents = parents
+	_show_categories()
 
 
-## A kind's systems run down under the band; systems at the top of a view run across.
-func groups_down(group_by: String) -> bool:
-	return group_by == "system" and not _parents.is_empty()
+## Kinds of system at the top: the first opens at once, and LB and RB step them.
+func opens_itself(group_by: String) -> bool:
+	return group_by == "hardware"
 
 
 ## Down goes into the selected group: what it holds is already showing under it.
@@ -496,20 +496,38 @@ func previews(_group_by: String) -> bool:
 	return true
 
 
-## The level the band shows when what shows runs down: the nearest above that runs across.
-func _band_level() -> Dictionary:
-	for i in range(_parents.size() - 1, -1, -1):
-		var level: Dictionary = _parents[i]
-		if not (level.groupBy == "system" and i > 0):
-			return level
-	return {}
+## The categories along the top, where the view's top level opens itself (the kinds); the trail
+## where it does not.
+func _show_categories() -> void:
+	var top: Dictionary = _parents[0] if not _parents.is_empty() else {}
+	var shown: bool = opens_itself(str(top.get("groupBy", "")))
+	_categories.visible = shown and _band.visible
+	_trail.visible = not shown and _band.visible
+	if not shown:
+		return
+	var items: Array = top.items
+	if _categories.get_child_count() != items.size():
+		for label in _categories.get_children():
+			label.queue_free()
+		for item: Dictionary in items:
+			# Its whole name: in a row, a label that may trim would be squeezed to nothing.
+			var label := _label(26, TEXT)
+			label.clip_text = false
+			label.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+			_categories.add_child(label)
+	for i in items.size():
+		var label: Label = _categories.get_child(i)
+		label.text = item_name(items[i])
+		var alpha := 1.0 if i == top.index else 0.45
+		if label.modulate.a != alpha:
+			label.create_tween().tween_property(label, "modulate:a", alpha, MOVE)
 
 
 func show_screen(which: String) -> void:
 	_band.visible = which != ""
 	_rows_layer.visible = which != ""
 	_clock.visible = which != ""
-	_trail.visible = which != ""
+	_show_categories()
 	var games := which == "games"
 	if games and not _games_view.visible:
 		_games_view.modulate.a = 0.0
@@ -523,39 +541,18 @@ func show_screen(which: String) -> void:
 
 func show_groups(items: Array, group_by: String) -> void:
 	_message.text = ""
-	_lower_parent()
-	if groups_down(group_by):
-		# The kinds stay across; the opened kind's systems run down the column.
-		var band := _band_level()
-		_fill_band(band.items, band.groupBy)
-		_group_index = band.index
-		_caption.text = item_name(_items[_group_index]) if _group_index < _items.size() else ""
-		_set_entries(items, "groups")
-		_in_column = true
-		return
-	_in_column = false
 	_fill_band(items, group_by)
 	_set_entries([], "")
 
 
 func show_games(games: Array) -> void:
 	_message.text = ""
-	# The band shows the level that runs across above it: the kinds over a system's games.
-	var band := _band_level()
-	if not band.is_empty():
+	# The band shows the groups the games are in: a system's games under the systems.
+	if not _parents.is_empty():
+		var band: Dictionary = _parents[-1]
 		_fill_band(band.items, band.groupBy)
 		_group_index = band.index
-	# Under the band's picture, the name of what is open (a system, under its kind).
-	_caption.text = str(_trail_labels[-1]) if not _trail_labels.is_empty() else ""
-	# Opened from a kind's systems: that system's logo rises from its row to under its kind.
-	var from_column := _in_column and _row_index >= 0 and _row_index < _entries.size()
-	var system := ""
-	if _parents.size() > 1 and _parents[-1].groupBy == "system":
-		var level: Dictionary = _parents[-1]
-		if level.index < level.items.size():
-			system = str(level.items[level.index].get("key", ""))
-	_raise_parent(system, from_column)
-	_in_column = false
+		_caption.text = item_name(_items[_group_index]) if _group_index < _items.size() else ""
 	_set_entries(games, "games")
 
 
@@ -571,12 +568,6 @@ func _set_entries(entries: Array, kind: String) -> void:
 
 
 func select_group(index: int, animate: bool) -> void:
-	if _in_column:
-		if animate and index == _row_index:
-			return
-		_select_row(index, animate)
-		_facts.text = " · ".join(_group_words(_entries[index], "system"))
-		return
 	_group_index = index
 	_place_groups(animate)
 	_caption.text = item_name(_items[index]) if index >= 0 and index < _items.size() else ""
@@ -707,53 +698,13 @@ func _place_groups(animate: bool) -> void:
 		cell.visible = true
 	# A group shown by its name is not named again under it.
 	_caption.visible = _group_index >= 0 and _group_index < _groups.size() \
-		and not _groups[_group_index].get_meta("words", false) and _parent_system == ""
+		and not _groups[_group_index].get_meta("words", false)
 
 
-## The band-coordinates of the selected row's picture, where an opened system's logo starts.
-func _row_picture_at() -> Rect2:
-	var size := ICON * SELECTED_SCALE
-	var y := SELECTED_Y + ROW_HEIGHT / 2 - size.y / 2 - BAND_Y
-	return Rect2(Vector2(ROW_X, y), size)
 
 
-## `system`'s logo under its kind in the band (its name, as the caption, where it has none);
-## `rising`: it moves up there from the selected row.
-func _raise_parent(system: String, rising: bool) -> void:
-	_parent_system = ""
-	if system == "" or not _logo_into(_parent_logo, system):
-		_parent_logo.visible = false
-		return
-	_parent_system = system
-	_caption.visible = false
-	_parent_logo.visible = true
-	var target := Rect2(PARENT_AT, PARENT_LOGO)
-	if rising and _parent_logo.position != target.position:
-		var start := _row_picture_at()
-		_parent_logo.position = start.position
-		_parent_logo.size = start.size
-		var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		tween.tween_property(_parent_logo, "position", target.position, MOVE * 1.4)
-		tween.tween_property(_parent_logo, "size", target.size, MOVE * 1.4)
-	else:
-		_parent_logo.position = target.position
-		_parent_logo.size = target.size
 
 
-## Back out of a system's games: its logo goes back down to its row, and fades as the row comes.
-func _lower_parent() -> void:
-	if _parent_system == "":
-		return
-	_parent_system = ""
-	var row := _row_picture_at()
-	var tween := _parent_logo.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tween.tween_property(_parent_logo, "position", row.position, MOVE)
-	tween.tween_property(_parent_logo, "size", row.size, MOVE)
-	tween.tween_property(_parent_logo, "modulate:a", 0.0, MOVE)
-	tween.chain().tween_callback(func() -> void:
-		if _parent_system == "":
-			_parent_logo.visible = false
-		_parent_logo.modulate.a = 1.0)
 
 
 # --- The column --------------------------------------------------------------------------------

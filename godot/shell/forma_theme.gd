@@ -160,6 +160,13 @@ func show_preview(_items: Array, _kind: String) -> void:
 	pass
 
 
+## Whether a view whose top level groups by `group_by` (`hardware`…) opens its first group at
+## once and keeps that level in sight above (`show_path`): LB and RB step it from anywhere under
+## it, and B does not go back up to it.
+func opens_itself(_group_by: String) -> bool:
+	return false
+
+
 ## Whether these groups (`group_by`: `system`, `hardware`…) run down here: up and down choose
 ## among them, and left and right step the level above to its next group and open it (another
 ## kind's systems). False: they run across, left and right choose (the default).

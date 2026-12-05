@@ -202,8 +202,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_stop_video()
 		_menu.open("Menu", _start_rows())
 		return
-	if event.is_action_pressed("ui_page_up") or (event is InputEventKey and event.pressed and event.keycode == KEY_F3):
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F3:
 		_hud.visible = not _hud.visible
+	if screen in [Screen.GROUPS, Screen.GAMES] and _top_opens_itself() and levels.size() > 1:
+		if event.is_action_pressed("ui_page_up", true) or event.is_action_pressed("ui_page_down", true):
+			_step_top(1 if event.is_action_pressed("ui_page_down", true) else -1)
+			return
 	match screen:
 		Screen.GROUPS:
 			var down := _groups_down()
@@ -1576,6 +1580,9 @@ func _open_view(id: String) -> void:
 	levels.clear()
 	_read.clear()
 	if _go(PackedStringArray()):
+		# A top level the theme keeps above what is in it: its first group opens at once.
+		if _top_opens_itself():
+			_open_group()
 		_read_ahead()
 	else:
 		_loading.visible = false
@@ -1644,9 +1651,11 @@ func _show_hints() -> void:
 		_hints.visible = false
 		_theme.show_hints([])
 		return
+	if _top_opens_itself() and levels.size() > 1:
+		list.append({ "button": "LB RB", "label": "Category" })
 	if in_games and not _filter().is_empty():
 		list.append({ "button": "B", "label": "All" })
-	elif levels.size() > 1:
+	elif levels.size() > (2 if _top_opens_itself() else 1):
 		list.append({ "button": "B", "label": "Back" })
 	if in_games:
 		list.append({ "button": "Select", "label": "Options" })
@@ -1663,7 +1672,7 @@ func _back() -> void:
 	if screen == Screen.GAMES and not _filter().is_empty():
 		_apply_filter({})
 		return
-	if levels.size() > 1:
+	if levels.size() > (2 if _top_opens_itself() else 1):
 		levels.pop_back()
 		_show_level()
 	elif OS.get_environment("FORMA_BESIDE") == "1":
@@ -1792,6 +1801,28 @@ func _opened_by_down() -> bool:
 	var parent: Dictionary = levels[-2]
 	var parent_down := levels.size() > 2 and _theme.groups_down(parent.listing.get("groupBy", ""))
 	return not parent_down and _theme.down_opens(parent.listing.get("groupBy", ""))
+
+
+## Whether the view's top level opens itself (FormaTheme.opens_itself): LB and RB step it.
+func _top_opens_itself() -> bool:
+	return not levels.is_empty() and _theme.opens_itself(levels[0].listing.get("groupBy", ""))
+
+
+## LB or RB: the top level steps to its next group and opens it, from anywhere under it.
+func _step_top(direction: int) -> void:
+	var top: Dictionary = levels[0]
+	var to := clampi(top.index + direction, 0, top.listing.items.size() - 1)
+	if to == top.index:
+		return
+	var kept := levels.duplicate()
+	var was: int = top.index
+	levels.resize(1)
+	top.index = to
+	var item: Dictionary = top.listing.items[to]
+	if not _go(PackedStringArray([item.key if item.has("key") else item.id])):
+		top.index = was
+		levels = kept
+		_menu.notify("Nothing in %s" % FormaTheme.item_name(item))
 
 
 ## Whether the groups showing run down (FormaTheme.groups_down): only below another level.
