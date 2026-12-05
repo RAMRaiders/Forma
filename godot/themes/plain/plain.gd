@@ -1,6 +1,8 @@
 # Plain: Forma's own look, built in, the one every box starts with. A cross: the groups run
-# across a band near the top, the selected one standing at a fixed column; a group's games run
-# down that column, the selected one at a fixed row, its art to the right. Under it all a deep
+# across a band near the top, the selected one standing at a fixed column; what is in it runs
+# down that column, the selected one at a fixed row, its art to the right. A kind opened, the
+# band goes up and its systems run down under it; left and right go on to the next kind's. A
+# system opened, its games run down the same way, the kinds still across. Under it all a deep
 # blue background with soft bands of light, drawn once at start into a small picture: the box
 # draws nothing while nothing moves. Only position, scale and opacity move, on the GPU.
 # Resting on a game, its details come in by themselves under its picture: who made it, its
@@ -59,6 +61,14 @@ var _logo_badge: ShaderMaterial
 var _items: Array = []
 var _group_by := ""
 var _group_index := 0
+## The levels above the one showing (FormaTheme.show_path); the band shows the nearest of them
+## that runs across when what shows runs down.
+var _parents: Array = []
+## The groups running down the column under the band (a kind's systems); empty when the groups
+## showing are the band's own.
+var _column: Array = []
+## What the band holds now, to keep it as it is when it is shown again.
+var _band_holds := ""
 var _group_info: Label
 
 var _games_view: Control
@@ -67,7 +77,8 @@ var _rows: Array[Label] = []
 var _facts: Label
 var _art: TextureRect
 var _games: Array = []
-var _game_index := -1
+## The row selected in the list (a game, or a system in a kind's column); -1 when none yet.
+var _row_index := -1
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
@@ -335,19 +346,27 @@ func _logo_made(system: String, image: Image, badge: bool) -> void:
 	for i in _groups.size():
 		if i < _items.size() and str(_items[i].get("key", "")) == system and _group_by == "system":
 			_put_logo(_groups[i], system)
+	if _row_index >= 0 and _row_index < _column.size() and str(_column[_row_index].get("key", "")) == system:
+		_show_system_art(system)
+
+
+## The materials that draw a logo white (or a badge's lettering bright), made once.
+func _logo_materials() -> void:
+	if _logo_plain != null:
+		return
+	var shader: Shader = load("res://themes/plain/logo.gdshader")
+	_logo_plain = ShaderMaterial.new()
+	_logo_plain.shader = shader
+	_logo_badge = ShaderMaterial.new()
+	_logo_badge.shader = shader
+	_logo_badge.set_shader_parameter("badge", true)
 
 
 func _put_logo(label: Label, system: String) -> void:
 	var made = _logos.get(system)
 	if not made is Dictionary:
 		return
-	if _logo_plain == null:
-		var shader: Shader = load("res://themes/plain/logo.gdshader")
-		_logo_plain = ShaderMaterial.new()
-		_logo_plain.shader = shader
-		_logo_badge = ShaderMaterial.new()
-		_logo_badge.shader = shader
-		_logo_badge.set_shader_parameter("badge", true)
+	_logo_materials()
 	var logo := TextureRect.new()
 	logo.texture = made.texture
 	logo.material = _logo_badge if made.badge else _logo_plain
@@ -403,8 +422,27 @@ func warm_up(groups: Array, games: Array) -> void:
 	_games = []
 
 
+func show_path(parents: Array) -> void:
+	_parents = parents
+
+
+## A kind's systems run down under the band; systems at the top of a view run across.
+func groups_down(group_by: String) -> bool:
+	return group_by == "system" and not _parents.is_empty()
+
+
+## The level the band shows when what shows runs down: the nearest above that runs across.
+func _band_level() -> Dictionary:
+	for i in range(_parents.size() - 1, -1, -1):
+		var level: Dictionary = _parents[i]
+		if not (level.groupBy == "system" and i > 0):
+			return level
+	return {}
+
+
 func show_screen(which: String) -> void:
-	var games := which == "games"
+	# A list shows under the band: games, or a kind's systems.
+	var games := which == "games" or (which == "groups" and not _column.is_empty())
 	_bar.visible = which != ""
 	_clock.visible = which != ""
 	_trail.visible = which != ""
@@ -416,13 +454,32 @@ func show_screen(which: String) -> void:
 		_games_view.modulate.a = 0.0
 		_games_view.create_tween().tween_property(_games_view, "modulate:a", 1.0, MOVE)
 	_games_view.visible = games
-	if not games:
+	if which != "games":
 		_details_turn += 1
 		_hide_details()
 	_place_groups(_group_index, true)
 
 
 func show_groups(items: Array, group_by: String) -> void:
+	if groups_down(group_by):
+		# The kinds stay across (sliding to the one opened); its systems run down the column.
+		var band := _band_level()
+		_fill_band(band.items, band.groupBy)
+		_group_index = band.index
+		_place_groups(_group_index, true)
+		_column = items
+		_row_index = -1
+		return
+	_column = []
+	_fill_band(items, group_by)
+
+
+## The band's groups, made again only when they are not the ones it holds already.
+func _fill_band(items: Array, group_by: String) -> void:
+	var holds := group_by + ":" + ",".join(items.map(func(item: Dictionary) -> String: return str(item.get("key", item.get("id", "")))))
+	if holds == _band_holds and _groups.size() == items.size():
+		return
+	_band_holds = holds
 	_items = items
 	_group_by = group_by
 	for label in _groups:
@@ -448,20 +505,27 @@ func show_groups(items: Array, group_by: String) -> void:
 
 
 func select_group(index: int, animate: bool) -> void:
+	if not _column.is_empty():
+		_select_system(index, animate)
+		return
 	_group_index = index
 	_place_groups(index, animate)
 	if index < 0 or index >= _items.size():
 		return
-	var item: Dictionary = _items[index]
+	_group_info.text = " · ".join(_group_words(_items[index], _group_by))
+
+
+## What a group is, in a few words: a system its maker, year and games; a kind its systems.
+func _group_words(item: Dictionary, group_by: String) -> Array[String]:
 	var bits: Array[String] = []
 	# A system says its maker and year.
-	var system := system_of(item, _group_by)
+	var system := system_of(item, group_by)
 	if system.get("maker", "") != "":
 		bits.append(system.maker)
 	if system.get("year", 0) > 0:
 		bits.append(str(system.year))
 	# A kind says how many systems it has.
-	if _group_by == "hardware":
+	if group_by == "hardware":
 		var count := systems_of_kind(str(item.get("key", ""))).size()
 		if count > 0:
 			bits.append("1 system" if count == 1 else "%d systems" % count)
@@ -469,7 +533,33 @@ func select_group(index: int, animate: bool) -> void:
 		bits.append("1 game" if item.gameCount == 1 else "%s games" % number(item.gameCount))
 	elif item.get("description") is String:
 		bits.append(item.description)
-	_group_info.text = " · ".join(bits)
+	return bits
+
+
+## A system of the kind's column selected: its row, its words under it, its logo to the right.
+func _select_system(index: int, animate: bool) -> void:
+	if index < 0 or index >= _column.size():
+		return
+	var item: Dictionary = _column[index]
+	_place_rows(_column, index, animate, func(entry: Dictionary) -> String: return item_name(entry))
+	_facts.text = " · ".join(_group_words(item, "system"))
+	_art_wanted = -1
+	_show_system_art(str(item.get("key", "")))
+
+
+## A system's logo in the picture's place, white, at its own size; made first if it is not.
+func _show_system_art(system: String) -> void:
+	_art.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+	_art.texture = null
+	_art.material = null
+	var made = _logos.get(system)
+	if made is Dictionary:
+		_logo_materials()
+		_art.texture = made.texture
+		_art.material = _logo_badge if made.badge else _logo_plain
+	elif not _logos.has(system) and system_logo_file(system) != "":
+		_logos[system] = null
+		_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, system_logo_file(system))))
 
 
 ## The groups along the band: the selected one at the column, full size; the rest smaller and
@@ -501,7 +591,13 @@ func _place_groups(index: int, animate: bool) -> void:
 
 func show_games(games: Array) -> void:
 	_games = games
-	_game_index = -1
+	_row_index = -1
+	_column = []
+	# The band shows the level that runs across above: the kinds, over a system's games.
+	var band := _band_level()
+	if not band.is_empty():
+		_fill_band(band.items, band.groupBy)
+		_group_index = band.index
 
 
 func page_size() -> int:
@@ -511,16 +607,35 @@ func page_size() -> int:
 func select_game(index: int, animate: bool) -> void:
 	if _games.is_empty():
 		return
-	var moved := index - _game_index if _game_index >= 0 else 0
-	_game_index = index
+	_place_rows(_games, index, animate, _line)
+	var g: Dictionary = _games[index]
+	_facts.text = " · ".join(game_facts(g))
+	_art_wanted = g.id
+	_art.texture = null
+	_art.material = null
+	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	request_art(g.id, "image", ART_WIDTH, _art_ready)
+	_details_turn += 1
+	var turn := _details_turn
+	_hide_details()
+	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
+		if turn == _details_turn and _games_view.visible and _column.is_empty():
+			_show_details(g))
+
+
+## The list down the column at `index` of `entries`, each row's words from `line`: the selected
+## row larger at its fixed place, the others fainter away from it; sliding a row when it moves.
+func _place_rows(entries: Array, index: int, animate: bool, line: Callable) -> void:
+	var moved := index - _row_index if _row_index >= 0 else 0
+	_row_index = index
 	for i in _rows.size():
 		var at := index - ROWS_ABOVE + i
 		var row := _rows[i]
 		var offset := i - ROWS_ABOVE
-		row.visible = at >= 0 and at < _games.size()
+		row.visible = at >= 0 and at < entries.size()
 		if not row.visible:
 			continue
-		row.text = _line(_games[at])
+		row.text = line.call(entries[at])
 		var y := SELECTED_Y + offset * ROW_HEIGHT + (FACTS_GAP if offset > 0 else 0.0)
 		row.position = Vector2(LIST_X, y)
 		row.scale = Vector2.ONE * (1.25 if offset == 0 else 1.0)
@@ -532,17 +647,6 @@ func select_game(index: int, animate: bool) -> void:
 			.tween_property(_list, "position:y", 0.0, MOVE * 0.7)
 	else:
 		_list.position.y = 0
-	var g: Dictionary = _games[index]
-	_facts.text = " · ".join(game_facts(g))
-	_art_wanted = g.id
-	_art.texture = null
-	request_art(g.id, "image", ART_WIDTH, _art_ready)
-	_details_turn += 1
-	var turn := _details_turn
-	_hide_details()
-	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
-		if turn == _details_turn and _games_view.visible:
-			_show_details(g))
 
 
 func _art_ready(game_id: int, texture: Texture2D) -> void:
