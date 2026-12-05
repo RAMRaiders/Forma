@@ -142,7 +142,8 @@ func show_path(_parents: Array) -> void:
 
 
 ## Whether up and down open the selected group here (`group_by`: `hardware`…), as A does: what
-## is in it comes down under it. False: up and down do nothing on groups that run across.
+## is in it comes down under it, and left and right in it go on to the next group's (Up on its
+## first row goes back). False: up and down do nothing on groups that run across.
 func down_opens(_group_by: String) -> bool:
 	return false
 

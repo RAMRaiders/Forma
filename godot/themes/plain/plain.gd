@@ -416,9 +416,9 @@ func show_trail(labels: Array) -> void:
 	_trail.text = "  ›  ".join(PackedStringArray(labels))
 
 
-## Kinds of system (consoles, handhelds…), then systems, then games.
+## Systems across, each one's games straight under it.
 func suggested_view() -> String:
-	return "kind-system"
+	return "systems"
 
 
 ## Forma's status left of the clock, level with it.

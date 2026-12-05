@@ -232,10 +232,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("ui_up", true):
 				_select_game(game_index - 1)
 			elif event.is_action_pressed("ui_right", true):
-				if not (_theme.turns() and _theme.turn(1)):
+				if _theme.turns() and _theme.turn(1):
+					pass
+				elif _opened_by_down():
+					_step_parent(1)
+				else:
 					_select_game(game_index + _theme.page_size())
 			elif event.is_action_pressed("ui_left", true):
-				if not (_theme.turns() and _theme.turn(-1)):
+				if _theme.turns() and _theme.turn(-1):
+					pass
+				elif _opened_by_down():
+					_step_parent(-1)
+				else:
 					_select_game(game_index - _theme.page_size())
 			elif event.is_action_pressed("ui_accept"):
 				_play(games[game_index])
@@ -1625,6 +1633,8 @@ func _show_hints() -> void:
 		list = [{ "button": "pad:v", "label": "Game" }, { "button": "A", "label": "Play" }]
 		if _theme.turns():
 			list.append({ "button": "pad:h", "label": "Turn" })
+		elif _opened_by_down():
+			list.append({ "button": "pad:h", "label": "Switch" })
 		list.append({ "button": "Y", "label": "Favourite" })
 	elif screen == Screen.GROUPS and _groups_down():
 		list = [{ "button": "pad:v", "label": "Browse" }, { "button": "pad:h", "label": "Switch" }, { "button": "A", "label": "Open" }]
@@ -1771,7 +1781,13 @@ func _read_ahead() -> void:
 
 ## Up on the first row of what down opened (a list under groups that run across): back to them.
 func _up_closes() -> bool:
-	if levels.size() < 2 or levels[-1].index != 0:
+	return _opened_by_down() and levels[-1].index == 0
+
+
+## Whether what shows hangs under groups that run across and open with down: then the list
+## is theirs to step through too, left and right going to the next group's.
+func _opened_by_down() -> bool:
+	if levels.size() < 2:
 		return false
 	var parent: Dictionary = levels[-2]
 	var parent_down := levels.size() > 2 and _theme.groups_down(parent.listing.get("groupBy", ""))
@@ -1826,7 +1842,7 @@ func _select_game(index: int, animate := true) -> void:
 func _bench() -> void:
 	var shots := OS.get_environment("FORMA_SHOTS")
 	await _settle()
-	# The start's view is the theme's (Plain: kinds, then systems); the walk below is the
+	# The start's view is the theme's (Plain: systems, then games); the walk below is the
 	# Systems view's.
 	print("forma bench: opened on %s, %d groups" % [view, levels[-1].listing.items.size()])
 	# A kind opened (down, where the theme opens with it): where the theme runs its systems down,
