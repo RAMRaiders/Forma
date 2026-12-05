@@ -214,6 +214,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				_step_parent(1)
 			elif down and event.is_action_pressed("ui_left", true):
 				_step_parent(-1)
+			elif not down and (event.is_action_pressed("ui_down") or event.is_action_pressed("ui_up")) \
+					and _theme.down_opens(levels[-1].listing.get("groupBy", "")):
+				_open_group()
 			elif event.is_action_pressed("ui_accept"):
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
@@ -1714,8 +1717,9 @@ func _bench() -> void:
 	# The start's view is the theme's (Plain: kinds, then systems); the walk below is the
 	# Systems view's.
 	print("forma bench: opened on %s, %d groups" % [view, levels[-1].listing.items.size()])
-	# A kind opened: where the theme runs its systems down, right goes on to the next kind's.
-	_press("ui_accept")
+	# A kind opened (down, where the theme opens with it): where the theme runs its systems down,
+	# right goes on to the next kind's.
+	_press("ui_down" if _theme.down_opens(levels[-1].listing.get("groupBy", "")) else "ui_accept")
 	await _settle()
 	var opened := " › ".join(levels[-1].get("trail", []))
 	_press("ui_down")

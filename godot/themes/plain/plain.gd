@@ -14,7 +14,7 @@ extends FormaTheme
 ## The column the selected group and the games stand in, and the band's height.
 const COLUMN_X := 560.0
 ## The band of groups in the middle of the screen; over a game list it goes up.
-const BAR_Y := 460.0
+const BAR_Y := 330.0
 const BAR_Y_GAMES := 120.0
 const GROUP_GAP := 330.0
 const GROUP_SIZE := Vector2(440, 110)
@@ -23,7 +23,9 @@ const OTHER_SCALE := 0.62
 
 const LIST_X := 340.0
 const ROW_WIDTH := 640.0
-const SELECTED_Y := 430.0
+## The list's first row, just under the band: the selection goes down from it, and the list
+## scrolls once rows are above it.
+const LIST_TOP := 250.0
 const ROW_HEIGHT := 62.0
 const ROWS_ABOVE := 3
 const ROWS_BELOW := 7
@@ -154,7 +156,7 @@ func _ready() -> void:
 		_list.add_child(row)
 		_rows.append(row)
 	_facts = _label(26, DIM)
-	_facts.position = Vector2(LIST_X, SELECTED_Y + ROW_HEIGHT - 6)
+	_facts.position = Vector2(LIST_X, LIST_TOP + ROW_HEIGHT - 6)
 	_facts.size = Vector2(ROW_WIDTH, 40)
 	_games_view.add_child(_facts)
 	_art = TextureRect.new()
@@ -431,6 +433,11 @@ func groups_down(group_by: String) -> bool:
 	return group_by == "system" and not _parents.is_empty()
 
 
+## Down (or up) on a kind brings its systems down under it.
+func down_opens(group_by: String) -> bool:
+	return group_by == "hardware"
+
+
 ## The level the band shows when what shows runs down: the nearest above that runs across.
 func _band_level() -> Dictionary:
 	for i in range(_parents.size() - 1, -1, -1):
@@ -627,21 +634,26 @@ func select_game(index: int, animate: bool) -> void:
 ## row larger at its fixed place, the others fainter away from it; sliding a row when it moves.
 func _place_rows(entries: Array, index: int, animate: bool, line: Callable) -> void:
 	var moved := index - _row_index if _row_index >= 0 else 0
+	# Rows above the selected one: as many as there are, up to ROWS_ABOVE; then the list scrolls.
+	var lead := mini(index, ROWS_ABOVE)
+	var scrolled := moved != 0 and lead == ROWS_ABOVE and mini(_row_index, ROWS_ABOVE) == ROWS_ABOVE
 	_row_index = index
+	var selected_y := LIST_TOP + lead * ROW_HEIGHT
+	_facts.position.y = selected_y + ROW_HEIGHT - 6
 	for i in _rows.size():
-		var at := index - ROWS_ABOVE + i
+		var at := index - lead + i
 		var row := _rows[i]
-		var offset := i - ROWS_ABOVE
+		var offset := i - lead
 		row.visible = at >= 0 and at < entries.size()
 		if not row.visible:
 			continue
 		row.text = line.call(entries[at])
-		var y := SELECTED_Y + offset * ROW_HEIGHT + (FACTS_GAP if offset > 0 else 0.0)
+		var y := selected_y + offset * ROW_HEIGHT + (FACTS_GAP if offset > 0 else 0.0)
 		row.position = Vector2(LIST_X, y)
 		row.scale = Vector2.ONE * (1.25 if offset == 0 else 1.0)
 		row.modulate.a = 1.0 if offset == 0 else maxf(0.18, 0.7 - 0.12 * absi(offset))
-	# The list slides by the rows moved (one at most, so a page does not fly).
-	if animate and moved != 0:
+	# The list slides by the rows moved (one at most, so a page does not fly) when it scrolls.
+	if animate and scrolled:
 		_list.position.y = clampf(moved, -1, 1) * ROW_HEIGHT
 		_list.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT) \
 			.tween_property(_list, "position:y", 0.0, MOVE * 0.7)
