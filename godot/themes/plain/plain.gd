@@ -52,8 +52,10 @@ const ROW_ART: Array[String] = ["wheel", "marquee"]
 const CATS_Y := 150.0
 const CAT_CELL := Vector2(150, 56)
 const CAT_GAP := 170.0
-## Below the categories: their row a little smaller and higher, out of the way.
-const CATS_AWAY_SCALE := 0.86
+## A row the selection is not on (the categories, the systems' band) shrinks to this: the one it
+## is on stands out. The categories also rise a little, out of the way.
+const AWAY_SCALE := 0.8
+const CATS_AWAY_SCALE := AWAY_SCALE
 const CATS_AWAY_RISE := 12.0
 ## The soft light behind what is selected, on the row the selection is on.
 const SPOT_CATS := Vector2(300, 150)
@@ -128,6 +130,8 @@ var _cat_items: Array = []
 var _spot: TextureRect
 var _bar: TextureRect
 var _light_tween: Tween
+var _band_tween: Tween
+var _cats_tween: Tween
 ## Under the selected system's name: its maker, year and games.
 var _caption_more: Label
 ## Where the selection is: on the categories' row, or on the band (or under it).
@@ -241,6 +245,7 @@ func _ready() -> void:
 
 	_band = Control.new()
 	_band.position = Vector2(0, BAND_Y)
+	_band.pivot_offset = Vector2(COLUMN_X, 0)
 	_band.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_band.visible = false
 	add_child(_band)
@@ -572,11 +577,13 @@ func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
 	_cat_name.text = item_name(items[index]) if index >= 0 and index < items.size() else ""
 	var away := Vector2.ONE * (1.0 if focused else CATS_AWAY_SCALE)
 	var y := CATS_Y - (0.0 if focused else CATS_AWAY_RISE)
+	if _cats_tween:
+		_cats_tween.kill()
 	if animate:
-		var move := _cats.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-		move.tween_property(_cats, "scale", away, MOVE * 1.5)
-		move.tween_property(_cats, "position:y", y, MOVE * 1.5)
-		move.tween_property(_cats, "modulate:a", 1.0 if focused else 0.7, MOVE * 1.5)
+		_cats_tween = _cats.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_cats_tween.tween_property(_cats, "scale", away, MOVE * 1.5)
+		_cats_tween.tween_property(_cats, "position:y", y, MOVE * 1.5)
+		_cats_tween.tween_property(_cats, "modulate:a", 1.0 if focused else 0.7, MOVE * 1.5)
 	else:
 		_cats.scale = away
 		_cats.position.y = y
@@ -812,7 +819,7 @@ func _place_groups(animate: bool) -> void:
 			cell.visible = false
 			continue
 		var target := Vector2(COLUMN_X - CELL.x / 2 + offset * gap, -CELL.y / 2)
-		var scale := Vector2.ONE * (1.0 if offset == 0 and _band_focused else OTHER_SCALE)
+		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
 		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
 		if not _band_focused:
 			alpha *= 0.6
@@ -832,6 +839,15 @@ func _place_groups(animate: bool) -> void:
 	_caption.visible = _cats_focused or _band_focused and _group_index >= 0 \
 		and _group_index < _groups.size() and not _groups[_group_index].get_meta("words", false)
 	_caption_more.visible = _caption.visible
+	# The band full size only while the selection is on it.
+	var band_scale := Vector2.ONE * (1.0 if _band_focused and not open else AWAY_SCALE)
+	if _band_tween:
+		_band_tween.kill()
+	if animate:
+		_band_tween = _band.create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_band_tween.tween_property(_band, "scale", band_scale, MOVE * 1.5)
+	else:
+		_band.scale = band_scale
 	_light(animate)
 
 
