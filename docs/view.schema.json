@@ -42,6 +42,7 @@
           ]
         },
         "sort": { "enum": ["natural", "name", "count"] },
+        "flat": { "type": "array", "items": { "type": "string" } },
         "filter": { "$ref": "#/$defs/filter" },
         "children": { "$ref": "#/$defs/node" }
       }

@@ -189,6 +189,32 @@ fn a_to_z_lists_follow_the_users_games_order_others_keep_theirs() {
 }
 
 #[test]
+fn a_flat_group_opens_on_its_games_the_others_on_their_systems() {
+    let lib = library();
+    let view = parse_view(
+        r#"{ "id": "flat", "name": "Flat", "root": { "groupBy": "hardware", "flat": [""],
+             "children": { "groupBy": "system", "children": { "games": {} } } } }"#,
+    )
+    .unwrap();
+    let unknown = browse(&lib, &view, &[""]);
+    assert_eq!(games(&unknown), ["Alter Ego"]);
+    assert_eq!(unknown.trail.len(), 1);
+    assert_eq!(
+        groups(&browse(&lib, &view, &["console"]))
+            .iter()
+            .map(|x| x.0.as_str())
+            .collect::<Vec<_>>(),
+        ["nes", "snes", "megadrive", "psx"]
+    );
+    let err = parse_view(
+        r#"{ "id": "bad", "name": "Bad", "root": { "groupBy": "hardware", "flat": ["port"],
+             "children": { "branches": [ { "id": "a", "name": "A", "children": { "games": {} } } ] } } }"#,
+    )
+    .unwrap_err();
+    assert!(err.contains("`flat`"), "{err}");
+}
+
+#[test]
 fn groups_sorted_by_count_keep_unknown_last() {
     let lib = library();
     assert_eq!(

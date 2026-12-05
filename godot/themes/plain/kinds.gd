@@ -1,7 +1,7 @@
 # Plain's pictures for the kinds of system (Batocera's hardware words, and virtual and
 # educational): solid shapes lit from above, their details cut through, drawn from SVG once at
 # the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box, a gear with a
-# play sign, sliders, a pixel heart, a graduation cap.
+# play sign, app tiles, a pixel heart, a graduation cap.
 class_name PlainKinds
 extends RefCounted
 
@@ -21,8 +21,8 @@ const SHAPES := {
 	"port": '<path d="M32 3.5L52.5 13.5L32 23.5L11.5 13.5z"/><path fill="url(#side)" d="M11 14.5L31.2 24.4V45L11 35z"/><path fill="url(#shade)" d="M53 14.5V35L32.8 45V24.4z"/>',
 	# A gear turning a game on: an engine that runs games made for it.
 	"library": '<path d="M44.5 19.0 L48.6 20.3 L48.6 27.7 L44.5 29.0 L44.4 29.3 L46.4 33.1 L41.1 38.4 L37.3 36.4 L37.0 36.5 L35.7 40.6 L28.3 40.6 L27.0 36.5 L26.7 36.4 L22.9 38.4 L17.6 33.1 L19.6 29.3 L19.5 29.0 L15.4 27.7 L15.4 20.3 L19.5 19.0 L19.6 18.7 L17.6 14.9 L22.9 9.6 L26.7 11.6 L27.0 11.5 L28.3 7.4 L35.7 7.4 L37.0 11.5 L37.3 11.6 L41.1 9.6 L46.4 14.9 L44.4 18.7z M29 17.5L39 24L29 30.5z"/>',
-	# Three sliders.
-	"system": '<path d="M13 10.7h38v2.6H13z M13 22.7h38v2.6H13z M13 34.7h38v2.6H13z"/><path d="M19.5 12a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z M35.5 24a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z M25.5 36a4.5 4.5 0 1 0 9 0a4.5 4.5 0 1 0-9 0z"/>',
+	# Four tiles, the last a plus: programs, not games.
+	"app": '<path d="M17 3.5h9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-9a4 4 0 0 1 -4 -4v-9a4 4 0 0 1 4 -4z M38 3.5h9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-9a4 4 0 0 1 -4 -4v-9a4 4 0 0 1 4 -4z M17 24.5h9a4 4 0 0 1 4 4v9a4 4 0 0 1 -4 4h-9a4 4 0 0 1 -4 -4v-9a4 4 0 0 1 4 -4z"/><path d="M40.75 24.5h3.5v6.75h6.75v3.5h-6.75v6.75h-3.5v-6.75h-6.75v-3.5h6.75z"/>',
 	# A pixel heart: consoles that never needed a factory.
 	"virtual": '<path d="M20 10h8v4h8v-4h8v4h4v12h-4v4h-4v4h-4v4h-8v-4h-4v-4h-4v-4h-4V14h4z"/>',
 	# A graduation cap.
