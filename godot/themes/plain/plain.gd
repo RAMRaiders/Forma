@@ -55,7 +55,9 @@ const CAT_GAP := 220.0
 ## A row the selection is not on (the categories, the systems' band) shrinks to this: the one it
 ## is on stands out. The categories also rise a little, out of the way.
 const AWAY_SCALE := 0.8
-const CATS_AWAY_SCALE := AWAY_SCALE
+const CATS_AWAY_SCALE := 0.7
+## The selected group on the band while the selection is on it: bigger than a category.
+const FOCUS_SCALE := 1.3
 const CATS_AWAY_RISE := 12.0
 ## The soft light behind what is selected, on the row the selection is on.
 const SPOT_CATS := Vector2(400, 220)
@@ -253,12 +255,12 @@ func _ready() -> void:
 	_band.visible = false
 	add_child(_band)
 	_caption = _label(28, TEXT)
-	_caption.position = Vector2(COLUMN_X - 300, 50)
+	_caption.position = Vector2(COLUMN_X - 300, 58)
 	_caption.size = Vector2(600, 40)
 	_caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption)
 	_caption_more = _label(22, DIM)
-	_caption_more.position = Vector2(COLUMN_X - 300, 86)
+	_caption_more.position = Vector2(COLUMN_X - 300, 93)
 	_caption_more.size = Vector2(600, 30)
 	_caption_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption_more)
@@ -822,7 +824,7 @@ func _place_groups(animate: bool) -> void:
 			cell.visible = false
 			continue
 		var target := Vector2(COLUMN_X - CELL.x / 2 + offset * gap, -CELL.y / 2)
-		var scale := Vector2.ONE * (1.0 if offset == 0 else OTHER_SCALE)
+		var scale := Vector2.ONE * ((FOCUS_SCALE if _band_focused and not open else 1.0) if offset == 0 else OTHER_SCALE)
 		var alpha := 1.0 if offset == 0 else (0.3 if open else 0.6)
 		if not _band_focused:
 			alpha *= 0.6
