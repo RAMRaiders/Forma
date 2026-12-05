@@ -202,8 +202,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		_stop_video()
 		_menu.open("Menu", _start_rows())
 		return
-	if event.is_action_pressed("ui_page_up") or (event is InputEventKey and event.pressed and event.keycode == KEY_F3):
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F3:
 		_hud.visible = not _hud.visible
+	if screen in [Screen.GROUPS, Screen.GAMES] and _top_steps() and levels.size() > 1:
+		if event.is_action_pressed("ui_page_up", true) or event.is_action_pressed("ui_page_down", true):
+			_step_top(1 if event.is_action_pressed("ui_page_down", true) else -1)
+			return
 	match screen:
 		Screen.GROUPS:
 			var down := _groups_down()
@@ -217,9 +221,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_step_parent(1)
 			elif down and event.is_action_pressed("ui_left", true):
 				_step_parent(-1)
-			elif not down and (event.is_action_pressed("ui_down") or event.is_action_pressed("ui_up")) \
+			elif not down and event.is_action_pressed("ui_down") \
 					and _theme.down_opens(levels[-1].listing.get("groupBy", "")):
 				_open_group()
+			elif not down and event.is_action_pressed("ui_up") and _opened_by_down():
+				_back()
 			elif event.is_action_pressed("ui_accept"):
 				_open_group()
 			elif event.is_action_pressed("ui_cancel"):
@@ -232,10 +238,18 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif event.is_action_pressed("ui_up", true):
 				_select_game(game_index - 1)
 			elif event.is_action_pressed("ui_right", true):
-				if not (_theme.turns() and _theme.turn(1)):
+				if _theme.turns() and _theme.turn(1):
+					pass
+				elif _opened_by_down():
+					_step_parent(1)
+				else:
 					_select_game(game_index + _theme.page_size())
 			elif event.is_action_pressed("ui_left", true):
-				if not (_theme.turns() and _theme.turn(-1)):
+				if _theme.turns() and _theme.turn(-1):
+					pass
+				elif _opened_by_down():
+					_step_parent(-1)
+				else:
 					_select_game(game_index - _theme.page_size())
 			elif event.is_action_pressed("ui_accept"):
 				_play(games[game_index])
@@ -1625,6 +1639,8 @@ func _show_hints() -> void:
 		list = [{ "button": "pad:v", "label": "Game" }, { "button": "A", "label": "Play" }]
 		if _theme.turns():
 			list.append({ "button": "pad:h", "label": "Turn" })
+		elif _opened_by_down():
+			list.append({ "button": "pad:h", "label": "Switch" })
 		list.append({ "button": "Y", "label": "Favourite" })
 	elif screen == Screen.GROUPS and _groups_down():
 		list = [{ "button": "pad:v", "label": "Browse" }, { "button": "pad:h", "label": "Switch" }, { "button": "A", "label": "Open" }]
@@ -1634,6 +1650,8 @@ func _show_hints() -> void:
 		_hints.visible = false
 		_theme.show_hints([])
 		return
+	if _top_steps() and levels.size() > 1:
+		list.append({ "button": "LB RB", "label": "Category" })
 	if in_games and not _filter().is_empty():
 		list.append({ "button": "B", "label": "All" })
 	elif levels.size() > 1:
@@ -1771,11 +1789,39 @@ func _read_ahead() -> void:
 
 ## Up on the first row of what down opened (a list under groups that run across): back to them.
 func _up_closes() -> bool:
-	if levels.size() < 2 or levels[-1].index != 0:
+	return _opened_by_down() and levels[-1].index == 0
+
+
+## Whether what shows hangs under groups that run across and open with down: then the list
+## is theirs to step through too, left and right going to the next group's.
+func _opened_by_down() -> bool:
+	if levels.size() < 2:
 		return false
 	var parent: Dictionary = levels[-2]
 	var parent_down := levels.size() > 2 and _theme.groups_down(parent.listing.get("groupBy", ""))
 	return not parent_down and _theme.down_opens(parent.listing.get("groupBy", ""))
+
+
+## Whether LB and RB step the view's top level here (FormaTheme.steps_top).
+func _top_steps() -> bool:
+	return not levels.is_empty() and _theme.steps_top(levels[0].listing.get("groupBy", ""))
+
+
+## LB or RB: the top level steps to its next group and opens it, from anywhere under it.
+func _step_top(direction: int) -> void:
+	var top: Dictionary = levels[0]
+	var to := clampi(top.index + direction, 0, top.listing.items.size() - 1)
+	if to == top.index:
+		return
+	var kept := levels.duplicate()
+	var was: int = top.index
+	levels.resize(1)
+	top.index = to
+	var item: Dictionary = top.listing.items[to]
+	if not _go(PackedStringArray([item.key if item.has("key") else item.id])):
+		top.index = was
+		levels = kept
+		_menu.notify("Nothing in %s" % FormaTheme.item_name(item))
 
 
 ## Whether the groups showing run down (FormaTheme.groups_down): only below another level.

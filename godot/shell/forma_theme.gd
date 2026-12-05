@@ -142,7 +142,8 @@ func show_path(_parents: Array) -> void:
 
 
 ## Whether up and down open the selected group here (`group_by`: `hardware`…), as A does: what
-## is in it comes down under it. False: up and down do nothing on groups that run across.
+## is in it comes down under it, left and right in it go on to the next group's, and up (on its
+## first row, in a list) goes back. False: up and down do nothing on groups that run across.
 func down_opens(_group_by: String) -> bool:
 	return false
 
@@ -157,6 +158,12 @@ func previews(_group_by: String) -> bool:
 ## games (`kind`: `groups` or `games`), as `show_groups` or `show_games` would get them.
 func show_preview(_items: Array, _kind: String) -> void:
 	pass
+
+
+## Whether LB and RB step a view's top level that groups by `group_by` (`hardware`…) from
+## anywhere under it: its next group opens in place of the one open.
+func steps_top(_group_by: String) -> bool:
+	return false
 
 
 ## Whether these groups (`group_by`: `system`, `hardware`…) run down here: up and down choose
