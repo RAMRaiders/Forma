@@ -44,17 +44,17 @@ pub fn upgrade_launchbox(
 }
 
 /// [`upgrade_launchbox`] as one of Forma's jobs, its card on screen, when the data is
-/// outdated: after `wait` (the first screens go first) and never while a game runs
-/// (`playing`). On the thread that calls it.
+/// outdated: after `wait` (the first screens go first), and not while `hold` (a game runs, the
+/// user is moving through the library). On the thread that calls it.
 pub fn upgrade_launchbox_job(
     http: &dyn crate::net::Http,
     paths: &crate::paths::Paths,
     jobs: &crate::tasks::Tasks,
     wait: std::time::Duration,
-    playing: impl Fn() -> bool,
+    hold: impl Fn() -> bool,
 ) {
     std::thread::sleep(wait);
-    while playing() {
+    while hold() {
         std::thread::sleep(std::time::Duration::from_secs(5));
     }
     if !launchbox_outdated(paths) {

@@ -195,6 +195,7 @@ func _input(event: InputEvent) -> void:
 		return
 	_awake_until = Time.get_ticks_msec() + int(AWAKE_FOR * 1000)
 	Engine.max_fps = 0
+	Core.touched()
 	if _theme:
 		_theme.pressed()
 

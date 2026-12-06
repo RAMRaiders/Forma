@@ -23,6 +23,11 @@ use crate::{Library, dumps, ra_match};
 pub trait Events: Send + Sync {
     /// Whether a game runs: nothing is read meanwhile, a game is the box's whole job.
     fn playing(&self) -> bool;
+    /// Whether work waits: a game runs, or (where the UI says) the user is moving through it,
+    /// so the disk and the cores are theirs. Checked between files.
+    fn hold(&self) -> bool {
+        self.playing()
+    }
     /// Whether the UI is up: the first screen never waits for the disk.
     fn ui_started(&self) -> bool {
         true
@@ -240,7 +245,7 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                 let mut told = Instant::now();
                 let mut turn = ctx.tasks.turn(task);
                 let mut on_read = |p: ra_match::Progress<'_>| {
-                    while ctx.events.playing() {
+                    while ctx.events.hold() {
                         std::thread::sleep(Duration::from_secs(2));
                     }
                     turn.share();
@@ -279,14 +284,14 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                     continue;
                 }
                 // A game is the box's whole job while it runs.
-                while ctx.events.playing() {
+                while ctx.events.hold() {
                     std::thread::sleep(Duration::from_secs(2));
                 }
                 let mut told = Instant::now();
                 let mut turn = ctx.tasks.turn(task);
                 let mut on_read = |p: ra_match::Progress<'_>| {
                     // Between files too: a system of discs is hours of reading.
-                    while ctx.events.playing() {
+                    while ctx.events.hold() {
                         std::thread::sleep(Duration::from_secs(2));
                     }
                     turn.share();
