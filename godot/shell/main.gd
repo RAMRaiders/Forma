@@ -107,8 +107,56 @@ func _ready() -> void:
 	if OS.get_environment("FORMA_BENCH") != "1":
 		Core.music("menu", {})
 	_watch_music()
+	_draw_boot_picture()
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
+
+
+## Batocera shows the user's own boot picture from here in place of its video (its S28splash, with
+## fbv, at the console's size and never enlarged); the folder survives Batocera's updates.
+## forma-standalone then keeps it under Forma's see-through window until Forma is ready.
+const SPLASH_DIR := "/userdata/splash"
+
+
+## Draws the boot picture (#321): Godot's own start screen (the project's boot splash: its image
+## at its own size, centred on its colour) at the console's real size, so from Batocera's logo
+## to the loading screen one picture shows, at one place. Off the main thread; only on Batocera.
+func _draw_boot_picture() -> void:
+	var dir := OS.get_environment("FORMA_SPLASH_DIR")
+	if dir.is_empty():
+		dir = SPLASH_DIR
+	if not DirAccess.dir_exists_absolute(dir):
+		return
+	var screen_size := DisplayServer.screen_get_size()
+	var fb := FileAccess.get_file_as_string("/sys/class/graphics/fb0/virtual_size").strip_edges().split(",")
+	if fb.size() == 2 and fb[0].to_int() > 0 and fb[1].to_int() > 0:
+		screen_size = Vector2i(fb[0].to_int(), fb[1].to_int())
+	var logo_path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
+	var colour: Color = ProjectSettings.get_setting("application/boot_splash/bg_color", Color.BLACK)
+	var key := "%dx%d %s %s" % [screen_size.x, screen_size.y, logo_path, colour.to_html(false)]
+	var picture := dir.path_join("forma.png")
+	# What it was drawn for, to draw it again only when that changes (fbv shows only pictures).
+	var key_file := dir.path_join("forma.key")
+	if FileAccess.file_exists(picture) and FileAccess.get_file_as_string(key_file) == key:
+		return
+	var texture := load(logo_path) as Texture2D if not logo_path.is_empty() else null
+	var logo := texture.get_image() if texture else null
+	WorkerThreadPool.add_task(func() -> void:
+		var image := Image.create_empty(screen_size.x, screen_size.y, false, Image.FORMAT_RGBA8)
+		image.fill(colour)
+		if logo:
+			logo.convert(Image.FORMAT_RGBA8)
+			image.blend_rect(logo, Rect2i(Vector2i.ZERO, logo.get_size()), (screen_size - logo.get_size()) / 2)
+		image.convert(Image.FORMAT_RGB8)
+		# Written beside, then moved: a box that stops halfway never boots on half a picture.
+		var part := picture + ".part"
+		if image.save_png(part) != OK or DirAccess.rename_absolute(part, picture) != OK:
+			printerr("forma: cannot draw the boot picture in %s" % dir)
+			return
+		var f := FileAccess.open(key_file, FileAccess.WRITE)
+		if f:
+			f.store_string(key)
+		print("forma: boot picture drawn at %dx%d" % [screen_size.x, screen_size.y]))
 
 
 ## How long the loading screen waits for the sync's first pass, from the core's start.
