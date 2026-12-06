@@ -235,11 +235,35 @@ pub struct FormaCore {
     jobs_seen: Arc<Mutex<Option<Vec<forma_core::tasks::Task>>>>,
     /// Identifies the games in the background (RetroAchievements, dumps); told what changed.
     identifier: Arc<std::sync::OnceLock<forma_core::identify::Identifier>>,
+    /// When the user last pressed something: background work waits a moment after.
+    touched: Arc<Touched>,
+}
+
+/// How long background work waits after a press: moving through the library has the disk and
+/// the cores to itself.
+const HOLD_AFTER_PRESS: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// When the user last pressed something, for the background work's threads.
+#[derive(Default)]
+struct Touched(Mutex<Option<Instant>>);
+
+impl Touched {
+    fn now(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+    }
+
+    fn lately(&self) -> bool {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() < HOLD_AFTER_PRESS)
+    }
 }
 
 /// What the background identification asks of Godot's Forma, and tells it.
 struct IdentifyEvents {
     playing: Arc<AtomicBool>,
+    touched: Arc<Touched>,
     synced: Arc<Mutex<Vec<SyncNote>>>,
     since: Instant,
 }
@@ -247,6 +271,10 @@ struct IdentifyEvents {
 impl forma_core::identify::Events for IdentifyEvents {
     fn playing(&self) -> bool {
         self.playing.load(Ordering::SeqCst)
+    }
+
+    fn hold(&self) -> bool {
+        self.playing() || self.touched.lately()
     }
 
     /// The first screens are drawn by then: they never wait for the disk.
@@ -803,6 +831,7 @@ impl FormaCore {
                 tasks: self.jobs.clone(),
                 events: Box::new(IdentifyEvents {
                     playing: self.playing.clone(),
+                    touched: self.touched.clone(),
                     synced: self.synced.clone(),
                     since: Instant::now(),
                 }),
@@ -810,7 +839,12 @@ impl FormaCore {
         // LaunchBox's data built again when an older Forma built it (a job, after the first
         // screens and never during a game), so the scrape pages have its alternate names.
         {
-            let (paths, jobs, playing) = (paths.clone(), self.jobs.clone(), self.playing.clone());
+            let (paths, jobs, playing, touched) = (
+                paths.clone(),
+                self.jobs.clone(),
+                self.playing.clone(),
+                self.touched.clone(),
+            );
             let _ = std::thread::Builder::new()
                 .name("forma-launchbox".into())
                 .spawn(move || {
@@ -819,7 +853,7 @@ impl FormaCore {
                         &paths,
                         &jobs,
                         std::time::Duration::from_secs(90),
-                        || playing.load(Ordering::SeqCst),
+                        || playing.load(Ordering::SeqCst) || touched.lately(),
                     );
                 });
         }
@@ -2190,6 +2224,13 @@ impl FormaCore {
             }
             serde_json::json!({ "playing": playing, "sound": sound })
         })
+    }
+
+    /// The user pressed something: background work (identifying games, LaunchBox's data)
+    /// waits a few seconds, so moving through the library has the box to itself.
+    #[func]
+    fn touched(&self) {
+        self.touched.now();
     }
 
     /// Stops the game's video, as a task; the music comes back.
