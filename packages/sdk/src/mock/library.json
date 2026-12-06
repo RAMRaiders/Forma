@@ -2397,6 +2397,478 @@
       "trail": [],
       "view": "home"
     },
+    "[\"kind-system\",\"\",\"homebrew\"]": {
+      "filtered": false,
+      "listing": {
+        "items": [
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": null,
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": null,
+            "hidden": false,
+            "iconic": false,
+            "id": 10,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Alter Ego",
+            "path": "Alter Ego.nes",
+            "playCount": 0,
+            "players": null,
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "homebrew"
+          }
+        ],
+        "kind": "games",
+        "total": 1
+      },
+      "path": [
+        "",
+        "homebrew"
+      ],
+      "trail": [
+        {
+          "key": "",
+          "label": "Unknown"
+        },
+        {
+          "key": "homebrew",
+          "label": "Homebrew"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"\"]": {
+      "filtered": false,
+      "listing": {
+        "groupBy": "system",
+        "items": [
+          {
+            "gameCount": 1,
+            "imageGame": null,
+            "key": "homebrew",
+            "label": "Homebrew"
+          }
+        ],
+        "kind": "groups",
+        "total": 1
+      },
+      "path": [
+        ""
+      ],
+      "trail": [
+        {
+          "key": "",
+          "label": "Unknown"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"console\",\"megadrive\"]": {
+      "filtered": false,
+      "listing": {
+        "items": [
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": null,
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": null,
+            "hidden": false,
+            "iconic": true,
+            "id": 7,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Sonic The Hedgehog (USA, Europe)",
+            "path": "Sonic The Hedgehog (USA, Europe).md",
+            "playCount": 0,
+            "players": null,
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "megadrive"
+          },
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": null,
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": null,
+            "hidden": false,
+            "iconic": true,
+            "id": 8,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Streets of Rage 2 (USA)",
+            "path": "Streets of Rage 2 (USA).md",
+            "playCount": 0,
+            "players": null,
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "megadrive"
+          }
+        ],
+        "kind": "games",
+        "total": 2
+      },
+      "path": [
+        "console",
+        "megadrive"
+      ],
+      "trail": [
+        {
+          "key": "console",
+          "label": "Consoles"
+        },
+        {
+          "key": "megadrive",
+          "label": "Mega Drive"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"console\",\"nes\"]": {
+      "filtered": false,
+      "listing": {
+        "items": [
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": null,
+            "discs": [],
+            "dump": {
+              "catalogue": null,
+              "name": null,
+              "region": null,
+              "status": "notCatalogued"
+            },
+            "favorite": false,
+            "gameTime": 0,
+            "genre": null,
+            "hidden": false,
+            "iconic": false,
+            "id": 1,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Homebrew Demo",
+            "path": "Homebrew Demo.nes",
+            "playCount": 0,
+            "players": null,
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "nes"
+          },
+          {
+            "ageRating": null,
+            "description": "Mario & Luigi save the Mushroom Kingdom. Café included.",
+            "developer": "Nintendo",
+            "discs": [],
+            "dump": {
+              "catalogue": "no-intro",
+              "name": "Super Mario Bros. (World)",
+              "region": "World",
+              "status": "verified"
+            },
+            "favorite": true,
+            "gameTime": 0,
+            "genre": "Platform",
+            "hidden": false,
+            "iconic": false,
+            "id": 2,
+            "lang": "en",
+            "lastPlayed": "2026-01-01T12:00:00",
+            "media": {
+              "banner": "banner",
+              "boxfull": "boxfull",
+              "boxside": "boxside",
+              "cabinet": "cabinet",
+              "flyer": "flyer",
+              "image": "image",
+              "manual": "manual",
+              "marquee": "marquee",
+              "video": "video"
+            },
+            "name": "Super Mario Bros.",
+            "path": "Super Mario Bros. (World).nes",
+            "playCount": 12,
+            "players": "1-2",
+            "publisher": "Nintendo",
+            "raGameId": 1446,
+            "rating": 0.9,
+            "region": "wor",
+            "releaseDate": "1985-09-13",
+            "system": "nes"
+          },
+          {
+            "ageRating": null,
+            "description": "Link explores <Hyrule>.",
+            "developer": "Nintendo",
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": "Action / Adventure",
+            "hidden": false,
+            "iconic": false,
+            "id": 3,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "The Legend of Zelda",
+            "path": "The Legend of Zelda (USA).nes",
+            "playCount": 0,
+            "players": "1",
+            "publisher": "Nintendo",
+            "raGameId": null,
+            "rating": 0.85,
+            "region": null,
+            "releaseDate": "1986-02-21",
+            "system": "nes"
+          }
+        ],
+        "kind": "games",
+        "total": 3
+      },
+      "path": [
+        "console",
+        "nes"
+      ],
+      "trail": [
+        {
+          "key": "console",
+          "label": "Consoles"
+        },
+        {
+          "key": "nes",
+          "label": "Nintendo Entertainment System"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"console\",\"psx\"]": {
+      "filtered": false,
+      "listing": {
+        "items": [
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": "Square",
+            "discs": [
+              "Final Fantasy VII/Final Fantasy VII (Disc 1).cue",
+              "Final Fantasy VII/Final Fantasy VII (Disc 2).cue"
+            ],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": "Role Playing Game",
+            "hidden": false,
+            "iconic": false,
+            "id": 9,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Final Fantasy VII",
+            "path": "Final Fantasy VII.m3u",
+            "playCount": 0,
+            "players": "1",
+            "publisher": "Sony Computer Entertainment",
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": "1997-09-07",
+            "system": "psx"
+          }
+        ],
+        "kind": "games",
+        "total": 1
+      },
+      "path": [
+        "console",
+        "psx"
+      ],
+      "trail": [
+        {
+          "key": "console",
+          "label": "Consoles"
+        },
+        {
+          "key": "psx",
+          "label": "PlayStation"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"console\",\"snes\"]": {
+      "filtered": false,
+      "listing": {
+        "items": [
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": null,
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": null,
+            "hidden": false,
+            "iconic": false,
+            "id": 5,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Chrono Trigger (USA)",
+            "path": "Chrono Trigger (USA).sfc",
+            "playCount": 0,
+            "players": null,
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "snes"
+          },
+          {
+            "ageRating": null,
+            "description": null,
+            "developer": "Nintendo R&D1",
+            "discs": [],
+            "dump": null,
+            "favorite": false,
+            "gameTime": 0,
+            "genre": "Platform",
+            "hidden": false,
+            "iconic": false,
+            "id": 6,
+            "lang": null,
+            "lastPlayed": null,
+            "media": {},
+            "name": "Super Metroid",
+            "path": "Super Metroid (Japan, USA).sfc",
+            "playCount": 0,
+            "players": "1",
+            "publisher": null,
+            "raGameId": null,
+            "rating": null,
+            "region": null,
+            "releaseDate": null,
+            "system": "snes"
+          }
+        ],
+        "kind": "games",
+        "total": 2
+      },
+      "path": [
+        "console",
+        "snes"
+      ],
+      "trail": [
+        {
+          "key": "console",
+          "label": "Consoles"
+        },
+        {
+          "key": "snes",
+          "label": "Super Famicom"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\",\"console\"]": {
+      "filtered": false,
+      "listing": {
+        "groupBy": "system",
+        "items": [
+          {
+            "gameCount": 3,
+            "imageGame": 2,
+            "key": "nes",
+            "label": "Nintendo Entertainment System"
+          },
+          {
+            "gameCount": 2,
+            "imageGame": null,
+            "key": "snes",
+            "label": "Super Famicom"
+          },
+          {
+            "gameCount": 2,
+            "imageGame": null,
+            "key": "megadrive",
+            "label": "Mega Drive"
+          },
+          {
+            "gameCount": 1,
+            "imageGame": null,
+            "key": "psx",
+            "label": "PlayStation"
+          }
+        ],
+        "kind": "groups",
+        "total": 4
+      },
+      "path": [
+        "console"
+      ],
+      "trail": [
+        {
+          "key": "console",
+          "label": "Consoles"
+        }
+      ],
+      "view": "kind-system"
+    },
+    "[\"kind-system\"]": {
+      "filtered": false,
+      "listing": {
+        "groupBy": "hardware",
+        "items": [
+          {
+            "gameCount": 8,
+            "imageGame": 2,
+            "key": "console",
+            "label": "Consoles"
+          },
+          {
+            "gameCount": 1,
+            "imageGame": null,
+            "key": "",
+            "label": "Unknown"
+          }
+        ],
+        "kind": "groups",
+        "total": 2
+      },
+      "path": [],
+      "trail": [],
+      "view": "kind-system"
+    },
     "[\"manufacturer-system\",\"\",\"homebrew\"]": {
       "filtered": false,
       "listing": {
@@ -8054,6 +8526,12 @@
       "description": "Nintendo, Sega, Sony… then their systems, then games.",
       "id": "manufacturer-system",
       "name": "By manufacturer",
+      "origin": "bundled"
+    },
+    {
+      "description": "Consoles, handhelds, computers… then their systems, then games. Ports and apps open on their games.",
+      "id": "kind-system",
+      "name": "By kind",
       "origin": "bundled"
     },
     {
