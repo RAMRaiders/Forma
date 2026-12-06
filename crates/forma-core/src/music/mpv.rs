@@ -52,6 +52,9 @@ const VIDEO_ARGS: &[&str] = &[
     "--panscan=1.0",
     "--hwdec=no",
     "--profile=fast",
+    // Game videos are mostly SD colour (BT.601): gpu-next's default perceptual gamut mapping
+    // took 65 ms of a Pi 5's GPU a frame, all of it, and Forma's frames waited; clipping ~10 ms.
+    "--gamut-mapping-mode=clip",
     "--vd-lavc-skiploopfilter=all",
     "--vd-lavc-fast",
     "--vd-lavc-threads=2",
