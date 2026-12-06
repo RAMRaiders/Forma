@@ -32,8 +32,8 @@ var _status: Label
 
 
 func _ready() -> void:
-	position = Vector2.ZERO
-	size = get_viewport_rect().size
+	# Main's size, whatever the screen draws (see main's stage).
+	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	_shade = ColorRect.new()
