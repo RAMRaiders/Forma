@@ -63,8 +63,14 @@ pub fn spawn(
         std::thread::Builder::new()
             .name("forma-input".into())
             .spawn(move || {
-                // Gilrs is not Send: it is created on the thread that uses it.
-                let mut gilrs = match GilrsBuilder::new().add_mappings(&mappings).build() {
+                // Gilrs is not Send: it is created on the thread that uses it. Without force
+                // feedback: Forma never rumbles, and gilrs' rumble thread otherwise sets every
+                // pad's rumble every 50 ms, cutting off a game's own while one runs.
+                let mut gilrs = match GilrsBuilder::new()
+                    .with_force_feedback(false)
+                    .add_mappings(&mappings)
+                    .build()
+                {
                     Ok(g) => {
                         let _ = ready_tx.send(Ok(()));
                         g
