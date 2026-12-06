@@ -1,9 +1,9 @@
 # Builds what is merged into `develop` for testing on Batocera boxes, at every merge (a push to
 # `develop`) or by hand from the Actions tab, into one pre-release titled "develop", replaced each
 # time. Its tag is `develop-build`: a tag named like the branch would make `develop` ambiguous
-# in git. It holds, for x86_64 and aarch64: the AppImages; forma-<arch>.tar.gz, which
-# scripts/batocera/update.sh swaps into an installed Forma; and forma-godot-<arch>.tar.gz, the
-# Godot UI (#322). Release files do not count against the Actions storage that artifacts fill.
+# in git. It holds forma-godot-<arch>.tar.gz for x86_64 and aarch64, which
+# scripts/batocera/install.sh installs. Release files do not count against the Actions storage
+# that artifacts fill.
 # Nothing else is tagged or published. See docs/batocera-integration.md.
 name: Develop build
 
@@ -39,108 +39,10 @@ jobs:
             --title "develop @ ${GITHUB_SHA::7}" \
             --notes "What is merged into \`develop\` at ${GITHUB_SHA}, for testing on a Batocera box. Replaced at the next merge."
 
-  appimage:
-    name: AppImage (${{ matrix.arch }})
-    needs: release
-    strategy:
-      fail-fast: false
-      matrix:
-        # 22.04's glibc (2.35) is older than Batocera's, so what it builds runs there.
-        include:
-          - { arch: x86_64, runner: ubuntu-22.04 }
-          - { arch: aarch64, runner: ubuntu-22.04-arm }
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
-    env:
-      # linuxdeploy is itself an AppImage; do not depend on FUSE being there.
-      APPIMAGE_EXTRACT_AND_RUN: 1
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-
-      # Cached: installed afresh they took a minute and a half on the arm runner.
-      # gstreamer1.0-libav: H.264 and AAC, for game preview videos and Batocera's splash
-      # (bundled by bundleMediaFramework; a Pi 5 has no H.264 hardware decoder).
-      - name: System libraries (WebKitGTK, gamepads)
-        uses: awalsh128/cache-apt-pkgs-action@v1.4.3
-        with:
-          packages: >-
-            libwebkit2gtk-4.1-dev libssl-dev libxdo-dev librsvg2-dev
-            libayatana-appindicator3-dev libudev-dev file patchelf
-            gstreamer1.0-libav gstreamer1.0-plugins-good
-          version: ${{ matrix.arch }}-1
-
-      # The cache puts the packages' files back but runs none of their install scripts, so the
-      # links Debian's alternatives make were missing: on arm, libblas.so.3 (BLAS and LAPACK
-      # are alternatives) was not found, and linuxdeploy's GStreamer plugin failed the bundle.
-      # Installing them for real runs those scripts.
-      - name: Libraries behind Debian alternatives
-        run: sudo apt-get install -y --reinstall libblas3 liblapack3
-
-      - name: Rust, as rust-toolchain.toml pins it
-        run: |
-          command -v rustup >/dev/null || curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          "$HOME/.cargo/bin/rustup" show active-toolchain || "$HOME/.cargo/bin/rustup" toolchain install
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: npm ci
-
-      # Cyber, downloaded from its repository's release at the version in themes/cyber/lock.json
-      # and refused if its checksum differs. That repository is private, so this needs the
-      # CYBER_TOKEN secret: a fine-grained token with Contents: read on forma-theme-cyber.
-      - name: Fetch the pinned themes
-        env:
-          GH_TOKEN: ${{ secrets.CYBER_TOKEN }}
-        run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::error::Set the CYBER_TOKEN secret (Contents: read on RAMRaiders/forma-theme-cyber)"
-            exit 1
-          fi
-          scripts/fetch-themes.sh
-
-      # Forma's ScreenScraper developer account goes into the program, so people only enter
-      # their own login. Without these secrets the build still works and asks for an account.
-      - name: Build the AppImage, with Cyber, the default theme and the shell as resources
-        env:
-          FORMA_SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
-          FORMA_SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
-        run: |
-          npx tauri build --bundles appimage --config \
-            '{"bundle":{"active":true,"targets":["appimage"],"resources":{"../../build/themes/cyber":"themes/cyber","../../packages/theme-default/dist":"themes/default","../../packages/shell/dist":"shell"}}}'
-
-      # The update: the program and its resources where the AppImage has them (usr/bin,
-      # usr/lib/Forma), for scripts/batocera/update.sh. Its libraries are the installed ones.
-      - name: Pack the update
-        run: |
-          u=build/update
-          rm -rf "$u" && mkdir -p "$u/usr/bin" "$u/usr/lib/Forma/themes"
-          cp target/release/forma "$u/usr/bin/forma"
-          cp -r packages/shell/dist "$u/usr/lib/Forma/shell"
-          cp -r build/themes/cyber "$u/usr/lib/Forma/themes/cyber"
-          cp -r packages/theme-default/dist "$u/usr/lib/Forma/themes/default"
-          tar -C "$u" -czf "forma-${{ matrix.arch }}.tar.gz" usr
-
-      - name: Attach it to the pre-release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.release.outputs.tag }}
-        run: |
-          gh release upload "$TAG" "forma-${{ matrix.arch }}.tar.gz" --clobber
-          files=(target/release/bundle/appimage/*.AppImage)
-          [ -f "${files[0]}" ] || { echo "::error::no AppImage was built"; exit 1; }
-          cp "${files[0]}" "forma-${{ matrix.arch }}.AppImage"
-          gh release upload "$TAG" "forma-${{ matrix.arch }}.AppImage" --clobber
-
-  # Forma's Godot UI (#322): the extension built for the machine, the project exported with
-  # Godot's own Linux template. Runs next to the Tauri app until it replaces it.
+  # Forma: the core as a Godot extension built for the machine, the project exported with
+  # Godot's own Linux template.
   godot:
-    name: Godot UI (${{ matrix.arch }})
+    name: Forma (${{ matrix.arch }})
     needs: release
     strategy:
       fail-fast: false
@@ -169,7 +71,12 @@ jobs:
       - name: System libraries (gamepads)
         run: sudo apt-get install -y --no-install-recommends libudev-dev pkg-config
 
+      # Forma's ScreenScraper developer account goes into the program, so people only enter
+      # their own login. Without these secrets the build still works and asks for an account.
       - name: Build the extension
+        env:
+          FORMA_SCREENSCRAPER_DEV_ID: ${{ secrets.SCREENSCRAPER_DEV_ID }}
+          FORMA_SCREENSCRAPER_DEV_PASSWORD: ${{ secrets.SCREENSCRAPER_DEV_PASSWORD }}
         run: cargo build --release -p forma-godot
 
       # The editor (to export) and this machine's release template, kept between runs: the

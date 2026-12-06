@@ -98,7 +98,7 @@ impl Mpv {
         if let Some(dir) = self.socket.parent() {
             std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
         }
-        let started = crate::host::command("mpv")
+        let started = std::process::Command::new("mpv")
             .args(&self.args)
             .arg(format!("--input-ipc-server={}", self.socket.display()))
             .stdin(std::process::Stdio::null())

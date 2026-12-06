@@ -1,6 +1,6 @@
 [package]
 name = "forma-core"
-description = "Forma core: Batocera library, hierarchy engine, launcher and input. No Tauri."
+description = "Forma core: Batocera library, hierarchy engine, launcher and input. No UI."
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -26,10 +26,6 @@ zip.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-
-[[example]]
-name = "mock_snapshot"
-test = true
 
 [lints]
 workspace = true

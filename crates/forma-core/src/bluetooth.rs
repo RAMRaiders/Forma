@@ -10,7 +10,7 @@ use std::process::Stdio;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::host::{Shell, command};
+use crate::host::Shell;
 use crate::net::batocera_conf;
 use crate::paths::Paths;
 
@@ -92,7 +92,7 @@ impl Bluetooth {
     /// what it is doing as it goes (`on_status`). Returns the devices it paired.
     pub fn pair(&self, mut on_status: impl FnMut(&str)) -> Result<Vec<BluetoothDevice>> {
         let before = self.status()?.devices;
-        let mut child = command(TOOL)
+        let mut child = std::process::Command::new(TOOL)
             .args(["trust", "input"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

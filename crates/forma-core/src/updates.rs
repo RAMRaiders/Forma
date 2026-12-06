@@ -11,7 +11,6 @@ use std::process::Stdio;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::host::command;
 use crate::net::{Http, batocera_conf};
 
 const SERVER: &str = "https://updates.batocera.org";
@@ -110,7 +109,7 @@ impl Updates {
     /// Downloads and unpacks the update with `batocera-upgrade`, reporting as it goes. Takes
     /// a long while (gigabytes); the box needs a reboot after it.
     pub fn install(&self, mut on_progress: impl FnMut(UpdateProgress)) -> Result<()> {
-        let mut child = command("batocera-upgrade")
+        let mut child = std::process::Command::new("batocera-upgrade")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

@@ -29,8 +29,7 @@ pages, takes their settings, turns them on and off, updates and removes them.
 ## What an add-on is
 
 A folder named after its id in `/userdata/system/forma/addons/`, with an `addon.json` and one
-JavaScript module (ES2020; write it in TypeScript and bundle it to one file, as a theme is
-built). Forma runs it in an embedded **QuickJS** engine (`rquickjs`): a fresh runtime for each
+JavaScript module (ES2020; write it in TypeScript and bundle it to one file if you like). Forma runs it in an embedded **QuickJS** engine (`rquickjs`): a fresh runtime for each
 call, with a 64 MB memory limit and a 60 s deadline (its requests included), so nothing carries
 over and a runaway script is stopped. QuickJS has no file system, network or process access of
 its own, and there is no module loader: the add-on reaches only what Forma hands it.
@@ -197,9 +196,8 @@ when Forma starts, each in its own folder with an `addon.json`.
   with a system part is refused.
 - Turned off (Forma setting `addons.disabled`), an add-on is not loaded. Updates come from the
   catalogue; removing deletes its folder.
-- A theme can do the same through `forma.addons` with the `addons.manage` permission.
 
 ## Still to come
 
-- `create-forma-addon`, as `create-forma-theme` is for themes (#109).
+- `create-forma-addon`, a starter add-on to copy (#109).
 - More things to provide, as Forma grows places for them (a theme's widgets, a game's page).

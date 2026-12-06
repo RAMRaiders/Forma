@@ -3,25 +3,27 @@
 ## Layers
 
 ```
- theme (HTML/CSS/JS)  ──uses──▶  @ramraiders/forma-sdk  ──invoke/listen──▶  forma-app (Tauri)  ──▶  forma-core
-                                                                                              │
-                                     Batocera: es_systems.cfg, gamelist.xml, batocera.conf ◀──┤
-                                     emulatorlauncher                                    ◀──┘
+ theme (Godot script/scene, a FormaTheme)  ◀──draws──  Forma's shell (godot/shell)
+                                                          │ calls, signals
+                                                          ▼
+                                     forma-godot (GDExtension: `Core`)  ──▶  forma-core
+                                                                               │
+                     Batocera: es_systems.cfg, gamelist.xml, batocera.conf  ◀──┤
+                     emulatorlauncher, mpv                                  ◀──┘
 ```
 
 - **forma-core** owns every decision that is not about a window: parsing Batocera's files,
-  the SQLite library index, the hierarchy engine, building `emulatorlauncher` commands and
-  normalising gamepad input. It does not depend on Tauri, so it is testable anywhere.
-- **forma-app** is deliberately thin: a fullscreen window, the `forma://theme` and
-  `forma://media` protocols, one command per SDK call, and the permission check in front of
-  each privileged command.
-- **The shell** (`packages/shell`) is Forma's own UI over the theme: the entry cover, the Start
-  menu and the Select views list. Forma puts its script first in every theme page, in a closed
-  shadow root. Start and Select go to it, never to the theme, and so does all input while it has
-  a menu open. It claims a token once per page load, before any theme script runs, and its calls
-  carry it, so they are checked as Forma's, not against the theme's permissions.
-- **@ramraiders/forma-sdk** is the only API themes use. It is versioned (`theme.json` declares
-  `"sdk": "^1"`) and ships a mock backend so themes can be built in a normal browser.
+  the SQLite library index, the hierarchy engine, scraping, achievements, building
+  `emulatorlauncher` commands and normalising gamepad input. It depends on no UI, so it is
+  testable anywhere.
+- **forma-godot** is the bridge: the core as a Godot extension (the `Core` singleton), its
+  answers as Godot values and its events as signals. Slow calls run as tasks, off Godot's thread.
+- **The shell** (`godot/shell`) is Forma's own UI, the same in every theme: the loading screen,
+  the Start and Select menus and every page under them, launching, the video player's place, the
+  status, the button hints, the screensaver. All input goes to it first.
+- **A theme** draws the browsing (the levels of groups, a group's games) through the
+  `FormaTheme` contract ([theme authoring](theme-authoring.md)). Plain is built in; others are
+  Godot packs installed as add-ons.
 
 ## The library database
 
@@ -77,7 +79,7 @@ follows changes:
 
 ### Artwork
 
-Themes ask for images at the width they show them (`?w=480`). Forma snaps that up to one of a
+Themes ask for images at the width they show them (`Core.art(game, kind, width)`). Forma snaps that up to one of a
 few sizes (160–1280 px), makes a resized copy on a single background thread (JPEG, or PNG when
 the art has transparency), and serves the original until the copy exists. Copies are keyed by
 the source's path, size and modification time, and live in `/userdata/system/forma/cache/thumbs`,
@@ -113,31 +115,16 @@ Everything works without the internet; online features add to it when there is a
   checked yet) counts as online.
 - **Stored first, refreshed after.** Answers from services (RetroAchievements, the netplay lobby,
   catalogues) are kept on disk. A UI call is answered from that copy; when it is old and the box
-  is online, a background fetch updates it and an event tells the theme (`ra:game` for a
-  game's achievements). Only something never fetched waits for the network.
+  is online, a background fetch updates it and a signal tells the UI. Only something never fetched waits for the network.
 - **Computed once.** What takes long (file hashes, LaunchBox matches) is worked out once, at a
   natural moment (a file change, a scrape), stored, and read from then on.
 
 ## Input
 
-Gamepads are read in Rust (gilrs, using SDL's controller database) and delivered to the theme as
-normalised events, because the Gamepad API in WebKitGTK is not reliable enough to build a sofa
-UI on. Each event carries a semantic **action** (`up`, `down`, `confirm`, `back`, `pageUp`,
-`start`, `hotkey`…) and the physical **button** by position (`south`, `east`…), so a theme can
-follow conventions or draw the right glyph. `confirm`/`back` swap for a Nintendo layout.
+Gamepads are read in Rust (gilrs, using SDL's controller database and Batocera's own pad
+mappings) and handed to Godot as its input actions, so the pad works the same in every theme and
+menu. `confirm`/`back` swap for a Nintendo layout.
 
 The left stick acts as a D-pad, with a press threshold above its release threshold so a stick
 resting near the edge does not flicker. Held directions repeat after 400 ms, every 80 ms.
-Input pauses while a game runs, since the emulator owns the controllers then. Themes can still
-use the browser Gamepad API directly.
-
-## Decisions to revisit
-
-- **The UI's renderer.** WebKitGTK redraws the whole screen for every frame of a smooth
-  animation on the Pi, and is the heaviest part of Forma in memory. Spike #322 measures a Godot 4
-  UI on the same Rust core against today's on a Pi 5 and a PC, before anything changes. The
-  performance budget it is held to is in #316.
-
-- **Runtime.** Tauri needs WebKitGTK on Linux, which Batocera does not ship. Spike #39 decides
-  whether that is viable on x86_64 and RPi4. Findings go in
-  [batocera-integration.md](batocera-integration.md).
+Input pauses while a game runs, since the emulator owns the controllers then.

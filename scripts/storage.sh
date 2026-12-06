@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The organization's GitHub storage: what this month has used of the free quota, and the
 # artifacts each repository keeps. Actions artifacts and GitHub Packages share 500 MB on the
-# free plan, counted in gigabyte-hours over the month: once it is used up, publishing the SDK
+# free plan, counted in gigabyte-hours over the month: once it is used up, publishing a package
 # fails ("Account has reached its billing limit") until the month ends. The repositories keep
 # artifacts one day (their retention setting); `--clean` deletes every one now.
 #
