@@ -809,7 +809,7 @@ fn a_theme_installs_from_the_catalogue_and_from_a_link() {
 #[test]
 fn old_theme_packs_become_theme_addons() {
     let (_dir, paths) = temp_paths();
-    let old = crate::themes::godot::dir(&paths);
+    let old = crate::themes::dir(&paths);
     std::fs::create_dir_all(&old).unwrap();
     std::fs::write(old.join("neon.pck"), b"GDPC").unwrap();
     std::fs::write(old.join("city.zip"), b"PK\x03\x04").unwrap();

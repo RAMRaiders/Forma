@@ -436,7 +436,7 @@ pub enum Pass {
 /// How often a system's reading is told, at most.
 const TELL_EVERY: Duration = Duration::from_millis(250);
 
-/// Files being identified, as the HTML shell shows it (its `library:identifying`).
+/// Files being identified, as the UI shows it.
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Identifying<'a> {

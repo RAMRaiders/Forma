@@ -511,23 +511,11 @@ fn age_ratings_are_kept_short_known_and_in_order() {
 
 #[test]
 fn a_theme_adds_what_it_needs_unless_turned_off() {
-    let asked = crate::themes::ThemeScraper {
-        media: vec![
-            "boxside".into(),
-            "thumbnail".into(),
-            "hologram".into(),
-            "boxside".into(),
-        ],
-        fields: vec!["ageRating".into(), "aura".into()],
+    let needs = super::Needs {
+        media: vec![MediaKind::Boxside],
+        age_rating: true,
         ..Default::default()
     };
-    let needs = super::Needs::from_theme(&asked, None);
-    assert_eq!(
-        needs.media,
-        [MediaKind::Boxside, MediaKind::Thumbnail],
-        "unknown ones left out"
-    );
-    assert!(needs.age_rating);
 
     let mut cfg = config(&[], &[]);
     cfg.needs = needs;
@@ -607,20 +595,6 @@ fn a_missing_age_rating_is_scraped_only_for_a_theme_that_shows_it() {
     assert_eq!(out.sources, ["a"]);
     let list = std::fs::read_to_string(dir.path().join("gamelist.xml")).unwrap();
     assert!(list.contains("<agerating>PEGI:3</agerating>"), "{list}");
-}
-
-#[test]
-fn a_theme_asks_for_more_in_the_view_in_use() {
-    let asked: crate::themes::ThemeScraper = serde_json::from_str(
-        r#"{ "media": ["fanart"], "views": { "collector": { "media": ["boxside", "fanart"], "fields": ["ageRating"] } } }"#,
-    )
-    .unwrap();
-    let plain = Needs::from_theme(&asked, Some("immersive"));
-    assert_eq!(plain.media, [MediaKind::Fanart]);
-    assert!(!plain.age_rating);
-    let collector = Needs::from_theme(&asked, Some("collector"));
-    assert_eq!(collector.media, [MediaKind::Fanart, MediaKind::Boxside]);
-    assert!(collector.age_rating);
 }
 
 #[test]

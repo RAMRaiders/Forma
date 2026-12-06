@@ -1,6 +1,6 @@
 # HTTP fixtures
 
-Responses for the network clients' tests, and the SDK mock's RetroAchievements and netplay data.
+Responses for the network clients' tests.
 
 **These were written from the documented API formats, not recorded.** The sandbox they were
 written in has no outbound network, and RetroAchievements needs a personal API key. They use

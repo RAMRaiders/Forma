@@ -1,7 +1,6 @@
 //! Gamepad input, normalised into the actions a sofa UI needs.
 //!
-//! Gamepads are read in Rust rather than through the WebView's Gamepad API, which WebKitGTK does
-//! not support reliably. Themes receive [`InputEvent`]s: a semantic action (`confirm`, `back`,
+//! Gamepads are read in Rust (gilrs), the same on every UI. The UI receives [`InputEvent`]s: a semantic action (`confirm`, `back`,
 //! `up`…) plus the physical button, so a theme can follow conventions or show button glyphs.
 //!
 //! [`Mapper`] holds all of the logic (stick deadzones, hold-to-repeat, the confirm/back swap)
