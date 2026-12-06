@@ -26,13 +26,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::SDK_API_VERSION;
+use crate::API_VERSION;
 use crate::error::{Error, Result};
 use crate::net::Http;
 use crate::paths::Paths;
 use crate::scraper::MediaKind;
+use crate::themes::CONTRACT;
 use crate::themes::catalogue::{CatalogueTheme, MAX_PACKAGE, hex, swap_in, unpack};
-use crate::themes::godot::CONTRACT;
 use crate::themes::satisfies;
 
 /// The ids of the add-ons the user turned off (JSON list).
@@ -364,9 +364,9 @@ fn check(m: &Manifest, dir: &Path) -> std::result::Result<(), String> {
         }
         _ => {}
     }
-    if !satisfies(&m.sdk, SDK_API_VERSION) {
+    if !satisfies(&m.sdk, API_VERSION) {
         return Err(format!(
-            "it needs Forma API {}; this Forma has {SDK_API_VERSION}",
+            "it needs Forma API {}; this Forma has {API_VERSION}",
             m.sdk
         ));
     }
@@ -543,7 +543,7 @@ pub fn install(
                 entry.name, entry.version
             ),
             None => format!(
-                "{} {} needs Forma API {}; this Forma has {SDK_API_VERSION}",
+                "{} {} needs Forma API {}; this Forma has {API_VERSION}",
                 entry.name, entry.version, entry.sdk
             ),
         }));
@@ -671,7 +671,7 @@ fn install_package(
 /// says only what is known (its version is not: the theme's own `theme.json` says it). One
 /// whose id is taken by an add-on already is left where it is, and said in the log.
 pub fn adopt_theme_packs(paths: &Paths) {
-    let old = crate::themes::godot::dir(paths);
+    let old = crate::themes::dir(paths);
     let Ok(files) = std::fs::read_dir(&old) else {
         return;
     };

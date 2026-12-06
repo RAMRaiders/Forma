@@ -442,7 +442,7 @@ impl Library {
             .optional()?)
     }
 
-    /// A setting as text, whether it was stored raw or as a JSON string (as the SDK stores
+    /// A setting as text, whether it was stored raw or as a JSON string (as the old web UI stored
     /// every value). `views.default` set from the UI and from a theme read the same.
     pub fn setting_text(&self, key: &str) -> Result<Option<String>> {
         Ok(self

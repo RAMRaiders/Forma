@@ -52,9 +52,9 @@ pub use error::{Error, Result, Warning};
 pub use library::{Game, Library, RefreshReport, SystemSummary, warm as warm_library};
 pub use paths::Paths;
 
-/// Version of the theme-facing API this core implements. Themes declare the range they need in
-/// `theme.json` (`"sdk": "^1"`) and `@ramraiders/forma-sdk` checks it against this value at startup.
-pub const SDK_API_VERSION: &str = "1.49.0";
+/// Version of the Forma API add-on scripts use: an add-on names the range it needs in its
+/// `addon.json` (`"sdk": "^1"`), checked against this before it runs.
+pub const API_VERSION: &str = "1.49.0";
 
 #[cfg(test)]
 mod tests {
@@ -62,7 +62,7 @@ mod tests {
 
     #[test]
     fn api_version_is_semver() {
-        let parts: Vec<&str> = SDK_API_VERSION.split('.').collect();
+        let parts: Vec<&str> = API_VERSION.split('.').collect();
         assert_eq!(parts.len(), 3);
         assert!(parts.iter().all(|p| p.parse::<u32>().is_ok()));
     }

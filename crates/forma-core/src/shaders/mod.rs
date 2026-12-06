@@ -195,7 +195,7 @@ pub struct ShaderPage {
     /// Forma's shader is on at this level.
     pub enabled: bool,
     /// The shader at this level, as one choice: `none`, `crt:<preset>` (Forma's koko-aio from
-    /// that preset) or `set:<name>` (one of Batocera's shader sets). Since SDK 1.35.0.
+    /// that preset) or `set:<name>` (one of Batocera's shader sets).
     pub shader: ShaderChoice,
     /// Keys of the settings worth having at hand, in order.
     pub essentials: Vec<String>,

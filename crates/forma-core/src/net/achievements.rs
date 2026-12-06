@@ -764,7 +764,7 @@ mod tests {
 
     fn configured() -> (Library, Account) {
         let mut lib = Library::open_in_memory().unwrap();
-        // As the SDK stores it: a JSON string.
+        // As the old web UI stored it: a JSON string.
         lib.set_setting(API_KEY_SETTING, Some("\"k3y&/\"")).unwrap();
         let account = account(&lib, &fixture_paths()).unwrap();
         (lib, account)

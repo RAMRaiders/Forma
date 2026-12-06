@@ -1,9 +1,7 @@
-//! Games' videos, played by Forma rather than by the theme's page.
+//! Games' videos, played by Forma rather than by the theme.
 //!
-//! WebKitGTK's own player damages these videos on a Raspberry Pi (the bytes reach the decoder
-//! garbled: squares, then a frozen picture), whatever the file. So Forma plays them in a second
-//! `mpv`, full screen under its window; the theme leaves its page see-through where the video
-//! shows. One video at a time: a new one replaces the last, and the window goes when it stops.
+//! Forma plays them in a second `mpv` (the Pi's hardware decoder, no frames through the UI),
+//! under its window; the UI leaves a hole where the video shows. One video at a time: a new one replaces the last, and the window goes when it stops.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
