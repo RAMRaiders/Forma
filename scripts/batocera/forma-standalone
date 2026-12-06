@@ -69,13 +69,16 @@ stop_music() {
 }
 
 # Games' videos play in an mpv window (app id `forma-video`) under Forma's see-through window:
-# a labwc rule keeps it at the bottom and away from focus. Batocera may write labwc's config
-# afresh, so the rule goes back in at every start, and labwc reads it again.
+# a labwc rule keeps it at the bottom and away from focus, and gives the focus back to Forma's
+# window (app id `Forma`) when it appears: otherwise the keyboard went to the video. Batocera may
+# write labwc's config afresh, so the rule goes back in at every start (an older one replaced),
+# and labwc reads it again.
 LABWC_RC=/userdata/system/.config/labwc/rc.xml
-VIDEO_RULE='<windowRule identifier="forma-video" ignoreFocusRequest="yes" skipTaskbar="yes" skipWindowSwitcher="yes"><action name="ToggleAlwaysOnBottom" /></windowRule>'
+VIDEO_RULE='<windowRule identifier="forma-video" ignoreFocusRequest="yes" skipTaskbar="yes" skipWindowSwitcher="yes"><action name="ToggleAlwaysOnBottom" /><action name="ForEach"><query identifier="Forma" /><then><action name="Focus" /></then></action></windowRule>'
 keep_video_under() {
     [ -f "$LABWC_RC" ] || return 0
-    grep -q 'identifier="forma-video"' "$LABWC_RC" && return 0
+    grep -qF "$VIDEO_RULE" "$LABWC_RC" && return 0
+    sed -i '/identifier="forma-video"/d' "$LABWC_RC"
     if grep -q '</windowRules>' "$LABWC_RC"; then
         sed -i "s|</windowRules>|  $VIDEO_RULE\n  </windowRules>|" "$LABWC_RC"
     else
