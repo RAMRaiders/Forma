@@ -147,11 +147,11 @@ manufacturer → system view instead of the EmulationStation-style system list. 
 setting (`views.default`), not a theme setting, so it survives a theme change. Forma picks:
 
 1. your `views.default` setting;
-2. otherwise the view the theme suggests in `theme.json` (`"hierarchy"`);
+2. otherwise the view the theme suggests (its `suggested_view()`);
 3. otherwise the bundled `systems` view.
 
-If the chosen view is deleted or broken, Forma falls back to the next one and says why. Themes
-read and set it through the SDK: `nav.defaultView()` and `nav.setDefaultView(id)`.
+If the chosen view is deleted or broken, Forma falls back to the next one and says why. Start →
+Views sets it.
 
 ## Your own views
 
@@ -159,9 +159,9 @@ Drop JSON files in `/userdata/system/forma/views/` (Forma creates the folder). T
 reloaded as soon as you save. A file with the same `id` as a bundled view replaces it. A broken
 file is reported and skipped; it never takes the others down with it.
 
-## How themes browse a view
+## How a view is browsed
 
-A theme asks for a view and a **path**: the keys it has opened so far, from the root down.
+Forma's shell asks the core for a view and a **path**: the keys it has opened so far, from the root down.
 Each group's `key` (or branch `id`) is the next path segment. The answer is one page of:
 
 - **groups**: key, label, game count and a representative image (the best-rated game in the

@@ -1742,8 +1742,7 @@ func _show_hints() -> void:
 		_hints.show_hints(list)
 
 
-## Back: up a level. At the root of a try beside the current Forma
-## (scripts/batocera/try-godot.sh), it closes the Godot UI.
+## Back: up a level.
 func _back() -> void:
 	if screen == Screen.GAMES and not _filter().is_empty():
 		_apply_filter({})
@@ -1751,8 +1750,6 @@ func _back() -> void:
 	if levels.size() > 1:
 		levels.pop_back()
 		_show_level()
-	elif OS.get_environment("FORMA_BESIDE") == "1":
-		get_tree().quit()
 
 
 ## The system shown, for the screensaver's "Selected system": the selected game's, or the

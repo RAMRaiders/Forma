@@ -7,15 +7,10 @@
 # Forma cannot start, or fails three times in two minutes, counting "never became ready" as a
 # failure.
 
-# Forma's Godot UI (#341) when it is installed (install-godot.sh), else the Tauri app.
-GODOT=/userdata/system/forma/godot/forma-godot
-APP=/userdata/system/forma/app/AppRun
-APP_ARGS=()
-if [ -x "$GODOT" ]; then
-    APP=$GODOT
-    APP_ARGS=(--display-driver wayland --fullscreen)
-    export GODOT_SILENCE_ROOT_WARNING=1
-fi
+# Forma (install.sh puts it there).
+APP=/userdata/system/forma/godot/forma-godot
+APP_ARGS=(--display-driver wayland --fullscreen)
+export GODOT_SILENCE_ROOT_WARNING=1
 LOG=/userdata/system/logs/forma.log
 READY=/var/run/forma.ready
 # Written by Forma once its cover has gone over the theme: the boot picture can go then.
@@ -31,12 +26,6 @@ ES='^emulationstation( |$)'
 
 export WAYLAND_DISPLAY=wayland-0 XDG_RUNTIME_DIR=/var/run HOME=/userdata/system
 export FORMA_READY_FILE="$READY" FORMA_FULLSCREEN=1
-# AppRun's hooks build their paths from APPDIR, which only the AppImage runtime sets; run from the
-# extracted folder it was empty, so GStreamer's plugin path became Batocera's own /usr/lib one:
-# hundreds of plugins that do not load against Forma's libraries (15 s at start-up), and video
-# that would not play. And a registry of Forma's own, never mixed with Batocera's.
-export APPDIR="$(dirname "$APP")"
-export GST_REGISTRY_1_0=/userdata/system/forma/cache/gstreamer-registry.bin
 
 log() { echo "$(date '+%F %T') forma-standalone: $*" >> "$LOG"; }
 

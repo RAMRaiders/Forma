@@ -16,7 +16,6 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::host;
 use crate::xml;
 
 const PROGRAM: &str = "batocera-store";
@@ -110,7 +109,7 @@ impl Store {
         let _held = self.busy.try_lock().map_err(|_| {
             Error::Unsupported("the content downloader is busy with another package".into())
         })?;
-        let mut child = host::command(&self.program)
+        let mut child = std::process::Command::new(&self.program)
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

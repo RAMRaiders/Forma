@@ -1,17 +1,12 @@
-# Dependencies and build output
+# Commit hooks' tools (npm), and logs
 node_modules/
-dist/
-coverage/
-*.tsbuildinfo
 *.log
 
 # Rust
 target/
 
-# Tauri generates these from the capability files and config on every build.
-crates/forma-app/gen/
-
-# What `npm run dev` writes into the fixtures: the library database, views, user themes.
+# What a local run (FORMA_USERDATA=fixtures/userdata) writes into the fixtures: the library
+# database, views, user themes.
 fixtures/userdata/system/forma/
 fixtures/userdata/themes-forma/
 
@@ -31,8 +26,5 @@ fixtures/userdata/themes-forma/
 
 .DS_Store
 
-# The pinned themes, downloaded and unpacked (scripts/fetch-themes.sh).
+# Godot exports (build/godot/<arch>, as the CI's export presets write them).
 /build/
-
-# Spike AppImages (scripts/spike/build-appimage.sh).
-dist-spike/

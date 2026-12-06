@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/forma-app/boot/forma-logo.svg" alt="Forma" width="96">
+  <img src="docs/forma-logo.svg" alt="Forma" width="96">
 </p>
 
 <h1 align="center">Forma</h1>
@@ -10,10 +10,9 @@
 </p>
 
 > **Status: early development.** Forma runs as the daily frontend on a Raspberry Pi 5 and is
-> being made to run flawlessly there and on PCs ([#316](https://github.com/RAMRaiders/Forma/issues/316)).
-> Its UI renderer is being measured against a Godot 4 alternative
-> ([#322](https://github.com/RAMRaiders/Forma/issues/322)). Follow along on the
-> [Forma Roadmap](https://github.com/orgs/RAMRaiders/projects/5).
+> being made to run flawlessly there, on a Pi 4 and on PCs
+> ([#316](https://github.com/RAMRaiders/Forma/issues/316)). Its UI is Godot 4 over a Rust core.
+> Follow along on the [Forma Roadmap](https://github.com/orgs/RAMRaiders/projects/5).
 
 ## Why Forma
 
@@ -48,7 +47,7 @@ multiple users with their own saves, collections, magazines, menu music and a sc
 
 |                       | EmulationStation                               | Forma                                                                                                     |
 | --------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Themes**            | XML layouts over a fixed set of elements       | Any layout and animation; a public SDK gives themes the whole library and every feature                   |
+| **Themes**            | XML layouts over a fixed set of elements       | Any layout and animation, in Godot: a theme gets the whole library through Forma's theme contract         |
 | **Look vs function**  | One program draws both                         | Forma owns menus and features, the theme owns the look: changing theme never loses a feature              |
 | **Browsing**          | System first, with collections beside it       | Any hierarchy: console, handheld, computer, maker, genre, year, or your own views in JSON                 |
 | **Identifying games** | The scraper looks each game up when it scrapes | Every file hashed once and kept, checked against No-Intro/Redump DATs; a game's regional versions grouped |
@@ -61,10 +60,11 @@ Forma keeps what EmulationStation relies on: Batocera's systems, `gamelist.xml` 
 `emulatorlauncher`. Your scraped media and settings carry over, and EmulationStation stays
 available as a fallback.
 
-## The default theme: Cyber
+## The built-in theme: Plain
 
-Forma ships with [Cyber](https://github.com/RAMRaiders/forma-theme-cyber), a neon theme built in
-its own repository on nothing but the SDK, like any theme could be.
+Forma ships with **Plain**: categories across, their systems under them, games down, on soft
+bands of light, drawn to stay smooth on a Raspberry Pi 4. Other themes are Godot packs installed
+as add-ons ([theme authoring](docs/theme-authoring.md)).
 
 ## What it is not
 
@@ -81,26 +81,28 @@ external disk.
 
 ## Architecture
 
-| Path                     | What it is                                                              |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `crates/forma-core`      | Rust core: library, views, scraping, achievements, launching, input.    |
-| `crates/forma-app`       | Tauri 2 app that runs the core and hosts the shell and themes.          |
-| `packages/shell`         | Forma's own menus, settings and entry screen, over every theme.         |
-| `packages/sdk`           | `@ramraiders/forma-sdk`, the public TypeScript API themes are built on. |
-| `packages/theme-default` | The reference theme, built only on the SDK.                             |
-| `fixtures/userdata`      | A fake Batocera `/userdata` for tests and development.                  |
+| Path                 | What it is                                                           |
+| -------------------- | -------------------------------------------------------------------- |
+| `crates/forma-core`  | Rust core: library, views, scraping, achievements, launching, input. |
+| `crates/forma-godot` | The core as a Godot extension (`Core`), its answers as Godot values. |
+| `godot/shell`        | Forma's own UI: menus, settings, launching, the same in every theme. |
+| `godot/themes/plain` | Plain, the built-in theme.                                           |
+| `fixtures/userdata`  | A fake Batocera `/userdata` for tests and development.               |
 
 More in [docs/architecture.md](docs/architecture.md).
 
 ## Development
 
-Requirements: Node.js 24 (see `.nvmrc`) and Rust (pinned in `rust-toolchain.toml`). On Linux,
-Tauri also needs the WebKitGTK development packages.
+Requirements: Rust (pinned in `rust-toolchain.toml`), Godot 4.7, and Node.js 24 (see `.nvmrc`)
+for the commit hooks only.
 
 ```sh
-npm install
-npm run dev          # Tauri window with the default theme, hot reloading
-npm run verify       # every quality gate: format, lint, types, tests, build, clippy, knip
+npm install                              # commit hooks: commitlint, formatting
+cargo build -p forma-godot               # the core's extension, which godot/ loads
+cd godot && FORMA_USERDATA=../fixtures/userdata \
+  FORMA_SYSTEMS_CFG=../fixtures/usr-share-emulationstation/es_systems.cfg \
+  FORMA_LAUNCHER=mock godot --path .     # Forma on the fixtures
+npm run verify                           # formatting, clippy, tests
 ```
 
 Pull requests target `develop`; every push there builds a test release. Commits follow
@@ -109,7 +111,7 @@ Pull requests target `develop`; every push there builds a test release. Commits 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
-- [Theme authoring](docs/theme-authoring.md) and the [SDK reference](docs/sdk.md)
+- [Theme authoring](docs/theme-authoring.md)
 - [Views](docs/hierarchy.md): the library's hierarchies
 - [Scraper](docs/scraper.md) and [Add-ons](docs/addons.md)
 - [Batocera integration](docs/batocera-integration.md)

@@ -1,14 +1,15 @@
 #!/bin/bash
 # Installs (or updates) Forma on a Batocera box, run on the box itself:
 #
-#   ./install.sh /userdata/Forma_aarch64.AppImage
+#   ./install.sh forma-godot-aarch64.tar.gz
 #
-# Extracts the AppImage to /userdata/system/forma/app (no FUSE needed, and no RAM spent
-# unpacking it at every start), installs the `forma` user service and enables it. Forma
-# replaces EmulationStation from the next boot; `batocera-services start forma` starts it now.
+# Unpacks the build's forma-godot tarball into /userdata/system/forma/godot, installs the `forma`
+# user service and its launcher, and enables it: Forma replaces EmulationStation from the next
+# boot; `batocera-services start forma` starts it now. The old Tauri Forma, if there is one
+# (app/), is removed. Library, settings and saves are not touched. Undo: ./uninstall.sh.
 set -eu
 
-appimage="$(readlink -f "${1:?usage: install.sh <Forma AppImage>}")"
+tarball="$(readlink -f "${1:?usage: install.sh <forma-godot tarball>}")"
 here="$(cd "$(dirname "$0")" && pwd)"
 dest=/userdata/system/forma
 
@@ -16,12 +17,9 @@ mkdir -p "$dest/bin" /userdata/system/services
 work="$(mktemp -d "$dest/.install.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 
-echo "Extracting $(basename "$appimage")…"
-(cd "$work" && "$appimage" --appimage-extract > /dev/null)
-[ -x "$work/squashfs-root/AppRun" ] || { echo "not a Forma AppImage" >&2; exit 1; }
+tar xzf "$tarball" -C "$work"
+[ -x "$work/forma-godot" ] && [ -f "$work/forma-godot.pck" ] || { echo "not a forma-godot tarball" >&2; exit 1; }
 
-# A Forma running from the old copy would keep the library open: stop it first, with the new
-# service script (older ones missed a Forma whose binary had been replaced).
 install -m 755 "$here/forma-service" /userdata/system/services/forma
 if /userdata/system/services/forma status | grep -q "is running"; then
     echo "Stopping the running Forma…"
@@ -29,17 +27,17 @@ if /userdata/system/services/forma status | grep -q "is running"; then
     sleep 2
 fi
 
-# Swap in the new version only once it is fully extracted.
-rm -rf "$dest/app.old"
-[ -d "$dest/app" ] && mv "$dest/app" "$dest/app.old"
-mv "$work/squashfs-root" "$dest/app"
-rm -rf "$dest/app.old"
+rm -rf "$dest/godot.old"
+[ -d "$dest/godot" ] && mv "$dest/godot" "$dest/godot.old"
+mv "$work" "$dest/godot"
+chmod 755 "$dest/godot"
+trap - EXIT
+rm -rf "$dest/godot.old"
 
 install -m 755 "$here/forma-standalone" "$dest/bin/forma-standalone"
 batocera-services enable forma
-# Forma's service starts the screen session at boot, with Forma in it: EmulationStation is
-# not part of a boot any more.
 batocera-settings-set system.es.atstartup 0
 
+rm -rf "$dest/app" "$dest/app.prev" "$dest/app.old"
 echo "Installed. Forma replaces EmulationStation from the next boot (./uninstall.sh to undo)."
-echo "Now: batocera-services start forma   Undo: ./uninstall.sh"
+echo "Now: batocera-services start forma"

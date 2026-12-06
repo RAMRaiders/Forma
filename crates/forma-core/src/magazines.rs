@@ -191,7 +191,7 @@ pub struct HostTools;
 
 impl Tools for HostTools {
     fn output(&self, program: &str, args: &[&std::ffi::OsStr]) -> Result<Vec<u8>> {
-        let out = crate::host::command(program)
+        let out = std::process::Command::new(program)
             .args(args)
             .stdin(Stdio::null())
             .output()

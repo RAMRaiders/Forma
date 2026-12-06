@@ -13,8 +13,6 @@ use std::path::Path;
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 
-use crate::host;
-
 /// Batocera's list of BIOS files, in its script.
 pub const BATOCERA_SYSTEMS: &str = "/usr/bin/batocera-systems";
 
@@ -88,7 +86,7 @@ impl Table {
         if !script.is_file() {
             return None;
         }
-        let out = host::command("python3")
+        let out = std::process::Command::new("python3")
             .arg("-c")
             .arg(DUMP)
             .arg(script)

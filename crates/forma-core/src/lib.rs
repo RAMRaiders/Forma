@@ -1,8 +1,8 @@
 //! Forma core.
 //!
 //! Everything a frontend needs that is not a window: reading the Batocera library, resolving
-//! hierarchy views, launching games and normalising input. It must not depend on Tauri, so it
-//! can be tested on any machine and reused by other hosts.
+//! hierarchy views, launching games and normalising input. It depends on no UI (Godot's Forma is
+//! `forma-godot`), so it can be tested on any machine.
 
 pub mod addons;
 pub mod batocera;
