@@ -76,6 +76,8 @@ func _ready() -> void:
 	if not Core.start():
 		_loading.text = "Forma could not open the library."
 		return
+	get_viewport().size_changed.connect(_fit_stage)
+	_fit_stage()
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
 	if not _use_theme(ThemeStore.chosen()):
@@ -1210,11 +1212,32 @@ func _watch_music() -> void:
 		tween.tween_property(_song, "modulate:a", 0.0, 0.6)
 
 
+# --- The stage -------------------------------------------------------------------------------
+
+## Pixels drawn at `light`: two thirds of 1080p, half the pixels to fill; the screen scales them up.
+const LIGHT_HEIGHT := 720
+
+## Everything is laid out for 1080p. At `light` the window draws 720p and the shell, scaled down
+## by two thirds, keeps its 1080p layout; at the others the window draws the screen's pixels.
+func _fit_stage() -> void:
+	var window := get_window()
+	var light := ThemeStore.quality() == "light"
+	var mode := Window.CONTENT_SCALE_MODE_VIEWPORT if light else Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	var base := Vector2i(LIGHT_HEIGHT * 16 / 9, LIGHT_HEIGHT) if light else Vector2i(1920, 1080)
+	if window.content_scale_mode != mode or window.content_scale_size != base:
+		window.content_scale_mode = mode
+		window.content_scale_size = base
+	var k := LIGHT_HEIGHT / 1080.0 if light else 1.0
+	set_anchors_preset(Control.PRESET_TOP_LEFT)
+	position = Vector2.ZERO
+	scale = Vector2(k, k)
+	size = get_viewport_rect().size / k
+
+
 # --- A game's video ----------------------------------------------------------------------------
 
 ## The backdrop everywhere but `hole` (screen pixels); an empty one closes it.
 func _set_hole(hole: Rect2) -> void:
-	var size := get_viewport_rect().size
 	if not hole.has_area():
 		_backdrop[0].position = Vector2.ZERO
 		_backdrop[0].size = size
@@ -1239,7 +1262,7 @@ func _set_hole(hole: Rect2) -> void:
 ## A video full screen (the screensaver's, the viewer's): Forma's backdrop opens all the way
 ## and nothing of the theme or the menus covers it.
 func _see_through(on: bool) -> void:
-	_set_hole(get_viewport_rect() if on else Rect2())
+	_set_hole(Rect2(Vector2.ZERO, size) if on else Rect2())
 	_theme.visible = not on
 	_menu.visible = not on
 
@@ -1253,7 +1276,6 @@ func _rest_on_game() -> void:
 	var area := _theme.video_area()
 	if not area.has_area():
 		return
-	var size := get_viewport_rect().size
 	_video_asked = true
 	var got = await Core.task(Core.video_play(games[game_index].id,
 		Rect2(area.position / size, area.size / size), false))
@@ -1488,7 +1510,7 @@ func _theme_rows() -> Array:
 		"run": func() -> void: _menu.push("From a link", _addons.link_rows("theme")) })
 	var level = Core.setting(ThemeStore.QUALITY_SETTING)
 	var choices := [["auto", "Auto: %s for this box" % ThemeStore.auto_quality()],
-		["light", "Light: least drawing (Pi 4)"], ["normal", "Normal (Pi 5)"], ["full", "Full (a PC)"]]
+		["light", "Light: least drawing, at 720p (Pi 4)"], ["normal", "Normal (Pi 5)"], ["full", "Full (a PC)"]]
 	for i in choices.size():
 		var c: Array = choices[i]
 		var on: bool = c[0] == level or (c[0] == "auto" and not level in ThemeStore.QUALITIES)
@@ -1497,6 +1519,7 @@ func _theme_rows() -> Array:
 			"run": func() -> void:
 				Core.set_setting(ThemeStore.QUALITY_SETTING, null if c[0] == "auto" else c[0])
 				_theme.quality = ThemeStore.quality()
+				_fit_stage()
 				_reshow_theme()
 				_menu.refresh(_theme_rows()) })
 	return out

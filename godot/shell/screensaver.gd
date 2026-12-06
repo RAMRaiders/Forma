@@ -62,9 +62,8 @@ var _systems := {}
 
 
 func _ready() -> void:
-	# Under main, which has no size: the screen's, for what fills it.
-	position = Vector2.ZERO
-	size = get_viewport_rect().size
+	# Main's size, whatever the screen draws (see main's stage).
+	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	visible = false
 	_shade = ColorRect.new()
@@ -291,7 +290,6 @@ func _next(direction: int) -> void:
 
 ## The game's picture over the last one, faded in once decoded. Answers whether there was one.
 func _picture(game: Dictionary) -> bool:
-	var size := get_viewport_rect().size
 	if Core.art(game.id, _settings.picture, int(size.x)) == "":
 		return false
 	var got := [null]
