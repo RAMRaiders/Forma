@@ -3,7 +3,7 @@
 //! cargo run --release -p forma-core --example bench_browse -- <library.db> [view]
 //!
 //! Opens every view's top level, then each of its groups' first page as a theme does
-//! (300 games around the selection), and prints the slowest calls.
+//! (300 games around the selection), and the groups under those, and prints the slowest calls.
 
 use std::time::Instant;
 
@@ -42,11 +42,33 @@ fn main() {
                 limit: 300,
             };
             let t = Instant::now();
-            let ok = lib.browse(view, std::slice::from_ref(&key), page).is_ok();
+            let got = lib.browse(view, std::slice::from_ref(&key), page);
             times.push((
                 t.elapsed().as_micros(),
-                format!("{} /{key}{}", view.id, if ok { "" } else { " (error)" }),
+                format!(
+                    "{} /{key}{}",
+                    view.id,
+                    if got.is_ok() { "" } else { " (error)" }
+                ),
             ));
+            // A level of groups under it (a kind's systems): each one's first page too.
+            let Ok(Listing::Groups { items, .. }) = got.map(|p| p.listing) else {
+                continue;
+            };
+            for group in items {
+                let path = [key.clone(), group.key.clone()];
+                let t = Instant::now();
+                let ok = lib.browse(view, &path, page).is_ok();
+                times.push((
+                    t.elapsed().as_micros(),
+                    format!(
+                        "{} /{key}/{}{}",
+                        view.id,
+                        group.key,
+                        if ok { "" } else { " (error)" }
+                    ),
+                ));
+            }
         }
     }
     let total: u128 = times.iter().map(|(us, _)| us).sum();
