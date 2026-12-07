@@ -1706,9 +1706,7 @@ func _open_view(id: String) -> void:
 	view = id
 	levels.clear()
 	_read.clear()
-	if _go(PackedStringArray()):
-		_read_ahead()
-	else:
+	if not _go(PackedStringArray()):
 		_loading.visible = false
 		screen = Screen.GROUPS
 		_theme.show_groups([], "")
@@ -1721,7 +1719,7 @@ func _go(path: PackedStringArray) -> bool:
 	var started := Time.get_ticks_usec()
 	var page = _read.get(_read_key(path))
 	if page == null:
-		page = Core.browse(view, path, 0, PAGE)
+		page = _read_listing(path)
 	if not page is Dictionary:
 		return false
 	var listing: Dictionary = page.listing
@@ -1754,6 +1752,7 @@ func _show_level() -> void:
 		_show_screen("groups")
 		_select_group(level.index, false)
 	_show_hints()
+	_read_ahead()
 
 
 ## What the buttons do here, for the theme to show (or Forma's bar, if it does not).
@@ -1880,8 +1879,9 @@ func _forget_reads() -> void:
 	_read_ahead()
 
 
-## The previews of the first level's groups, read ahead one at a time while nobody presses
-## anything, nearest the selection first, up to this many: moving along them then reads nothing.
+## What the groups shown hold, read ahead one at a time while nobody presses anything, nearest
+## each level's selection first, up to this many a level: previews, opening a group and stepping
+## to the next from its list then read nothing.
 const READ_AHEAD := 16
 var _reading_ahead := 0
 
@@ -1890,22 +1890,29 @@ func _read_ahead() -> void:
 	_reading_ahead += 1
 	var turn := _reading_ahead
 	var at_view := view
-	if levels.is_empty() or not _theme.previews(levels[0].listing.get("groupBy", "")):
-		return
-	var root: Dictionary = levels[0]
-	var order := range(root.listing.items.size())
-	order.sort_custom(func(a: int, b: int) -> bool: return absi(a - root.index) < absi(b - root.index))
-	for i: int in order.slice(0, READ_AHEAD):
-		var path: PackedStringArray = root.path.duplicate()
-		var item: Dictionary = root.listing.items[i]
-		path.append(item.key if item.has("key") else item.id)
-		# Between presses only, and only while the view is the same one.
+	# What may open next: the groups of every level shown, the deepest first (left and right
+	# from a list step its groups), each level's nearest its selection first.
+	var paths: Array[PackedStringArray] = []
+	for d in range(levels.size() - 1, -1, -1):
+		var level: Dictionary = levels[d]
+		if level.listing.get("kind", "") == "games":
+			continue
+		var order := range(level.listing.items.size())
+		order.sort_custom(func(a: int, b: int) -> bool: return absi(a - level.index) < absi(b - level.index))
+		for i: int in order.slice(0, READ_AHEAD):
+			var path: PackedStringArray = level.path.duplicate()
+			var item: Dictionary = level.listing.items[i]
+			path.append(item.key if item.has("key") else item.id)
+			paths.append(path)
+	for path in paths:
+		if _read.has(_read_key(path)):
+			continue
+		# Between presses only, and only while nothing has moved since.
 		while Time.get_ticks_msec() < _awake_until or screen == Screen.PLAYING:
 			await get_tree().create_timer(0.5).timeout
-		if turn != _reading_ahead or view != at_view or levels.is_empty() or not is_same(levels[0], root):
+		if turn != _reading_ahead or view != at_view:
 			return
-		if not _read.has(_read_key(path)):
-			_read_listing(path)
+		_read_listing(path)
 		await get_tree().create_timer(0.1).timeout
 
 

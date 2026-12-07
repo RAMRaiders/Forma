@@ -40,9 +40,6 @@ pub struct Group {
     pub key: String,
     pub label: String,
     pub game_count: i64,
-    /// The game whose image represents the group: the best-rated one that has an image.
-    /// An id rather than a path, so a host can serve it without exposing the filesystem.
-    pub image_game: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -236,29 +233,31 @@ impl Library {
 
         let mut items = Vec::with_capacity(rows.len());
         for (k, n, fullname) in rows {
-            let mut c = conds.clone();
-            c.group(key, &k);
             let label = match (key, fullname) {
                 (GroupKey::System, Some(fullname)) => fullname,
                 _ => label(key, &k),
             };
             items.push(Group {
-                image_game: self.sample_image(&c)?,
                 key: k,
                 label,
                 game_count: n,
             });
         }
 
-        let total: i64 = self.conn.query_row(
-            &format!(
-                "SELECT COUNT(*) FROM (SELECT 1 FROM game g JOIN system s ON s.name = g.system
-                 WHERE {} GROUP BY {expr})",
-                conds.sql()
-            ),
-            params_from_iter(&conds.params),
-            |r| r.get(0),
-        )?;
+        // A first page that holds them all says how many there are; else they are counted.
+        let total: i64 = if page.offset == 0 && items.len() < page.limit as usize {
+            items.len() as i64
+        } else {
+            self.conn.query_row(
+                &format!(
+                    "SELECT COUNT(*) FROM (SELECT 1 FROM game g JOIN system s ON s.name = g.system
+                     WHERE {} GROUP BY {expr})",
+                    conds.sql()
+                ),
+                params_from_iter(&conds.params),
+                |r| r.get(0),
+            )?
+        };
         Ok(Listing::Groups {
             group_by: key,
             items,
@@ -282,9 +281,8 @@ impl Library {
             return self.recommended_page(spec, conds, page);
         }
         let cap = spec.limit.map_or(i64::MAX, i64::from);
-        let total = self.count(conds)?.min(cap);
         let offset = i64::from(page.offset);
-        let limit = i64::from(page.limit).min((total - offset).max(0));
+        let limit = i64::from(page.limit).min((cap - offset).max(0));
         let items = self.query_games(
             &format!(
                 "SELECT {GAME_COLUMNS} FROM game g JOIN system s ON s.name = g.system
@@ -294,6 +292,12 @@ impl Library {
             ),
             params_from_iter(&conds.params),
         )?;
+        // A first page that holds them all says how many there are; else they are counted.
+        let total = if offset == 0 && (items.len() as i64) < limit {
+            items.len() as i64
+        } else {
+            self.count(conds)?.min(cap)
+        };
         Ok(Listing::Games { items, total })
     }
 
@@ -360,20 +364,6 @@ impl Library {
             params_from_iter(&conds.params),
             |r| r.get(0),
         )?)
-    }
-
-    fn sample_image(&self, conds: &Conds) -> Result<Option<i64>> {
-        let mut stmt = self.conn.prepare_cached(&format!(
-            "SELECT g.id FROM game g JOIN system s ON s.name = g.system
-             JOIN media m ON m.game_id = g.id AND m.kind = 'image'
-             WHERE {} ORDER BY g.rating IS NULL, g.rating DESC, g.name LIMIT 1",
-            conds.sql()
-        ))?;
-        let mut rows = stmt.query(params_from_iter(&conds.params))?;
-        Ok(match rows.next()? {
-            Some(row) => Some(row.get(0)?),
-            None => None,
-        })
     }
 
     fn label(&self, key: GroupKey, value: &str) -> Result<String> {

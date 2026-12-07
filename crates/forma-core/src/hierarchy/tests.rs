@@ -77,12 +77,6 @@ fn the_systems_view_matches_emulationstation() {
             g("homebrew", "Homebrew", 1),
         ]
     );
-    let Listing::Groups { items, .. } = &root.listing else {
-        unreachable!()
-    };
-    let mario = lib.search("super mario", 1).unwrap()[0].id;
-    assert_eq!(items[0].image_game, Some(mario));
-    assert_eq!(items[1].image_game, None);
 
     let nes = browse(&lib, &view, &["nes"]);
     assert_eq!(

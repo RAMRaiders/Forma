@@ -21,7 +21,7 @@ pub use names::{DEFAULT_PREFIXES, NAME_STYLE_SETTING, NameRule, NameStyle};
 pub use users::{ADMIN, CURRENT_USER_SETTING, User};
 pub use versions::{GameVersion, VersionGroup};
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -532,36 +532,47 @@ impl Library {
             game.iconic = crate::iconic::is_iconic(&game.system, &game.given_name, &game.path);
         }
 
-        let mut media = self
-            .conn
-            .prepare_cached("SELECT kind, path FROM media WHERE game_id = ?1")?;
-        for game in &mut games {
-            game.media = media
-                .query_map([game.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-        }
-        let mut dump = self.conn.prepare_cached(
-            "SELECT status, catalogue, name, region FROM game_dump WHERE game_id = ?1",
-        )?;
-        for game in &mut games {
-            game.dump = dump
-                .query_row([game.id], |r| {
-                    Ok(Dump {
-                        status: r.get(0)?,
-                        catalogue: r.get(1)?,
-                        name: r.get(2)?,
-                        region: r.get(3)?,
-                    })
-                })
-                .optional()?;
-        }
-        let mut discs = self
-            .conn
-            .prepare_cached("SELECT path FROM game_disc WHERE game_id = ?1 ORDER BY n")?;
-        for game in &mut games {
-            game.discs = discs
-                .query_map([game.id], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
+        // Their media, dump checks and discs: three queries for the whole page, not three a game.
+        let at: HashMap<i64, usize> = games.iter().enumerate().map(|(i, g)| (g.id, i)).collect();
+        for chunk in games.iter().map(|g| g.id).collect::<Vec<_>>().chunks(500) {
+            let ids = chunk
+                .iter()
+                .map(i64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut media = self.conn.prepare(&format!(
+                "SELECT game_id, kind, path FROM media WHERE game_id IN ({ids})"
+            ))?;
+            let mut rows = media.query([])?;
+            while let Some(r) = rows.next()? {
+                if let Some(&i) = at.get(&r.get::<_, i64>(0)?) {
+                    games[i].media.insert(r.get(1)?, r.get(2)?);
+                }
+            }
+            let mut dump = self.conn.prepare(&format!(
+                "SELECT game_id, status, catalogue, name, region FROM game_dump
+                 WHERE game_id IN ({ids})"
+            ))?;
+            let mut rows = dump.query([])?;
+            while let Some(r) = rows.next()? {
+                if let Some(&i) = at.get(&r.get::<_, i64>(0)?) {
+                    games[i].dump = Some(Dump {
+                        status: r.get(1)?,
+                        catalogue: r.get(2)?,
+                        name: r.get(3)?,
+                        region: r.get(4)?,
+                    });
+                }
+            }
+            let mut discs = self.conn.prepare(&format!(
+                "SELECT game_id, path FROM game_disc WHERE game_id IN ({ids}) ORDER BY game_id, n"
+            ))?;
+            let mut rows = discs.query([])?;
+            while let Some(r) = rows.next()? {
+                if let Some(&i) = at.get(&r.get::<_, i64>(0)?) {
+                    games[i].discs.push(r.get(1)?);
+                }
+            }
         }
         Ok(games)
     }
