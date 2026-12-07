@@ -251,6 +251,7 @@ static func game_facts(game: Dictionary) -> Array[String]:
 ## thread: `done(game_id, texture)` follows, at once when it is cached, never when there is none.
 ## Check the game is still the one wanted before showing it.
 func request_art(game_id: int, kind: String, width: int, done: Callable) -> void:
+	width = _art_width(width)
 	var key := "%d/%s/%d" % [game_id, kind, width]
 	if _art_cache.has(key):
 		done.call(game_id, _art_cache[key])
@@ -264,6 +265,17 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 			WorkerThreadPool.wait_for_task_completion(task)
 			_decoding.erase(task)
 	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, width, done)))
+
+
+## A game's art of `kind` at `width` if it was read already (by `request_art`), else null.
+func cached_art(game_id: int, kind: String, width: int) -> Texture2D:
+	return _art_cache.get("%d/%s/%d" % [game_id, kind, _art_width(width)])
+
+
+## The width art is read at: at light the screen is drawn at 720p, so two thirds of the pixels
+## are enough, and less goes to the GPU.
+func _art_width(width: int) -> int:
+	return ceili(width * 2.0 / 3.0) if quality == "light" else width
 
 
 ## After a game, what it earned on RetroAchievements (`{ game, unlocked, points }`): a theme

@@ -1073,7 +1073,7 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 		# name alone.
 		row.icon.texture = null
 		for rank in ROW_ART.size():
-			var logo = _art_cache.get("%d/%s/%d" % [entry.id, ROW_ART[rank], int(ICON.x)])
+			var logo = cached_art(entry.id, ROW_ART[rank], int(ICON.x))
 			if logo != null:
 				row.icon.texture = logo
 				row.set_meta("logo_rank", rank)
