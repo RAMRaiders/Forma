@@ -112,6 +112,8 @@ in a 1920×1080 layout whatever the screen (at `light` Forma draws it at 720p an
 - `systems`: every system with games, `{ name, fullname, maker, year, hardware, games, theme }`.
 - `request_art(game_id, kind, width, done)`: a game's art (`image`, `thumbnail`, `marquee`,
   `wheel`…), decoded off the main thread and cached. Check the game is still the one wanted.
+  `width` is in the 1080p layout; at `light` Forma reads two thirds of it. `cached_art(game_id,
+kind, width)` gives it at once if it was read already.
 - `system_logo_file(system)`: Batocera's SVG logo for a system.
 - `systems_of_kind(kind)`, `game_facts(game)`, `item_name(item)`, `number(n)`.
 
