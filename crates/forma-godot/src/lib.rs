@@ -98,9 +98,44 @@ struct Core {
     pages: Arc<forma_core::magazines::Reader>,
     /// The scraper: its sources (add-ons among them), settings and the run.
     scraper: Arc<forma_core::scraper::service::Scraping>,
+    /// Reads for the UI off its thread ([`FormaCore::browse_later`]), on a connection of their
+    /// own, one at a time; `None` if it could not start.
+    reader: Option<std::sync::mpsc::Sender<ReadJob>>,
     /// Keeps the library in line with the disk: a pass at start, then the folders watched.
     /// Dropped last, which stops it.
     _sync: SyncHandle,
+}
+
+/// A read for the reader thread: the task's number, and what to read.
+type ReadJob = (i64, Box<dyn FnOnce(&Library) -> serde_json::Value + Send>);
+
+/// The reader thread: its own connection to the library, answering each job as a task.
+fn spawn_reader(
+    database: PathBuf,
+    notes: Arc<Mutex<Vec<TaskNote>>>,
+) -> Option<std::sync::mpsc::Sender<ReadJob>> {
+    let (tx, rx) = std::sync::mpsc::channel::<ReadJob>();
+    std::thread::Builder::new()
+        .name("forma-reader".into())
+        .spawn(move || {
+            let library = match Library::open(&database) {
+                Ok(library) => library,
+                Err(e) => {
+                    godot_warn!("forma: no reader: {e}");
+                    return;
+                }
+            };
+            for (id, job) in rx {
+                let value = job(&library);
+                notes
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(TaskNote::Done(id, value));
+            }
+        })
+        .map_err(|e| godot_warn!("forma: no reader: {e}"))
+        .ok()?;
+    Some(tx)
 }
 
 impl Core {
@@ -874,7 +909,9 @@ impl FormaCore {
                 .map_err(|e| godot_warn!("forma: no connection status: {e}"))
                 .ok();
         }
+        let reader = spawn_reader(paths.database(), self.tasks.clone());
         self.core = Some(Core {
+            reader,
             paths,
             library,
             views,
@@ -969,6 +1006,44 @@ impl FormaCore {
     #[func]
     fn browse(&self, view: GString, path: PackedStringArray, offset: i64, limit: i64) -> Variant {
         self.browse_filtered(view, path, offset, limit, VarDictionary::new())
+    }
+
+    /// [`Self::browse`] read off the main thread: a task's number, its answer (what `browse`
+    /// gives, or nil) in `task_done`. -1 when it cannot be asked (then call `browse`).
+    #[func]
+    fn browse_later(
+        &mut self,
+        view: GString,
+        path: PackedStringArray,
+        offset: i64,
+        limit: i64,
+    ) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let (Some(reader), Some(view)) = (&core.reader, core.views.get(&view.to_string())) else {
+            return -1;
+        };
+        let view = view.clone();
+        let path: Vec<String> = path.as_slice().iter().map(ToString::to_string).collect();
+        let page = Page {
+            offset: u32::try_from(offset.max(0)).unwrap_or(0),
+            limit: u32::try_from(limit.clamp(1, 1000)).unwrap_or(100),
+        };
+        self.last_task += 1;
+        let id = self.last_task;
+        let job: ReadJob = (
+            id,
+            Box::new(move |library: &Library| {
+                library
+                    .browse_filtered(&view, &path, page, &ListFilter::default())
+                    .ok()
+                    .and_then(|b| serde_json::to_value(b).ok())
+                    .unwrap_or_default()
+            }),
+        );
+        if reader.send(job).is_err() {
+            return -1;
+        }
+        id
     }
 
     /// [`Self::browse`] with a game list narrowed by `filter`, the core's `ListFilter`:

@@ -1705,6 +1705,7 @@ func _show_loading() -> void:
 func _open_view(id: String) -> void:
 	view = id
 	levels.clear()
+	_reads += 1
 	_read.clear()
 	if not _go(PackedStringArray()):
 		_loading.visible = false
@@ -1833,6 +1834,8 @@ func _child_path(level: Dictionary) -> PackedStringArray:
 ## once, and opening a group takes what its preview read. Dropped when anything may have changed
 ## them (the library, a favourite, an edit, a menu).
 var _read := {}
+## Counts the times `_read` was dropped: a read that began before is not kept.
+var _reads := 0
 var _preview_turn := 0
 ## A group's preview not read yet is read once the selection rests this long: holding a
 ## direction reads nothing on the way.
@@ -1850,10 +1853,13 @@ func _preview(path: PackedStringArray) -> void:
 	_theme.show_preview([], "")
 	var turn := _preview_turn
 	get_tree().create_timer(PREVIEW_AFTER).timeout.connect(func() -> void:
+		if turn != _preview_turn:
+			return
+		var page = await _read_later(path)
 		# Still on that group, not opened meanwhile.
 		if turn == _preview_turn and screen == Screen.GROUPS and not _groups_down() \
 				and _child_path(levels[-1]) == path:
-			_show_preview(_read_listing(path)))
+			_show_preview(page))
 
 
 func _show_preview(page: Variant) -> void:
@@ -1873,8 +1879,25 @@ func _read_listing(path: PackedStringArray) -> Variant:
 	return page
 
 
+## [`_read_listing`] read on the core's reader thread: the main thread waits for nothing. Kept
+## only if nothing was dropped meanwhile (the library changed, another view).
+func _read_later(path: PackedStringArray) -> Variant:
+	var key := _read_key(path)
+	if _read.has(key):
+		return _read[key]
+	var id: int = Core.browse_later(view, path, 0, PAGE)
+	if id < 0:
+		return _read_listing(path)
+	var reads := _reads
+	var page = await Core.task(id)
+	if page is Dictionary and reads == _reads and not _read.has(key):
+		_read[key] = page
+	return _read.get(key, page)
+
+
 ## What was read for previews may be out of date: it goes, and is read ahead again.
 func _forget_reads() -> void:
+	_reads += 1
 	_read.clear()
 	_read_ahead()
 
@@ -1912,8 +1935,7 @@ func _read_ahead() -> void:
 			await get_tree().create_timer(0.5).timeout
 		if turn != _reading_ahead or view != at_view:
 			return
-		_read_listing(path)
-		await get_tree().create_timer(0.1).timeout
+		await _read_later(path)
 
 
 ## Up on the first row of what down opened (a list under groups that run across): back to them.
