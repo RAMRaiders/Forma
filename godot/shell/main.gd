@@ -1735,6 +1735,8 @@ func _go(path: PackedStringArray) -> bool:
 
 
 func _show_level() -> void:
+	_step_turn += 1
+	_step_pending = {}
 	var level: Dictionary = levels[-1]
 	_loading.visible = false
 	_theme.show_path(levels.slice(0, -1).map(func(l: Dictionary) -> Dictionary:
@@ -1902,9 +1904,9 @@ func _forget_reads() -> void:
 	_read_ahead()
 
 
-## What the groups shown hold, read ahead one at a time while nobody presses anything, nearest
-## each level's selection first, up to this many a level: previews, opening a group and stepping
-## to the next from its list then read nothing.
+## What the groups shown hold, read ahead one at a time, nearest each level's selection first,
+## up to this many a level: previews, opening a group and stepping to the next from its list
+## then read nothing. The nearest few are read at once; the rest while nobody presses anything.
 const READ_AHEAD := 16
 var _reading_ahead := 0
 
@@ -1916,22 +1918,29 @@ func _read_ahead() -> void:
 	# What may open next: the groups of every level shown, the deepest first (left and right
 	# from a list step its groups), each level's nearest its selection first.
 	var paths: Array[PackedStringArray] = []
+	# The first of these (the deepest level's selection and its neighbours, what a step opens
+	# next) are read at once, even while keys are pressed: on the reader thread that costs the
+	# main thread only the conversion.
+	var now := -1
 	for d in range(levels.size() - 1, -1, -1):
 		var level: Dictionary = levels[d]
 		if level.listing.get("kind", "") == "games":
 			continue
 		var order := range(level.listing.items.size())
 		order.sort_custom(func(a: int, b: int) -> bool: return absi(a - level.index) < absi(b - level.index))
+		if now < 0:
+			now = paths.size() + mini(3, order.size())
 		for i: int in order.slice(0, READ_AHEAD):
 			var path: PackedStringArray = level.path.duplicate()
 			var item: Dictionary = level.listing.items[i]
 			path.append(item.key if item.has("key") else item.id)
 			paths.append(path)
-	for path in paths:
+	for n in paths.size():
+		var path := paths[n]
 		if _read.has(_read_key(path)):
 			continue
-		# Between presses only, and only while nothing has moved since.
-		while Time.get_ticks_msec() < _awake_until or screen == Screen.PLAYING:
+		# Past the neighbours, between presses only; and only while nothing has moved since.
+		while (n >= now and Time.get_ticks_msec() < _awake_until) or screen == Screen.PLAYING:
 			await get_tree().create_timer(0.5).timeout
 		if turn != _reading_ahead or view != at_view:
 			return
@@ -1984,20 +1993,43 @@ func _groups_down() -> bool:
 ## (another kind's systems), as backing out, moving and opening again would.
 func _step_parent(direction: int) -> void:
 	var parent: Dictionary = levels[-2]
-	var to := clampi(parent.index + direction, 0, parent.listing.items.size() - 1)
-	if to == parent.index:
+	var from: int = _step_pending.to if is_same(_step_pending.get("parent"), parent) else parent.index
+	var to := clampi(from + direction, 0, parent.listing.items.size() - 1)
+	if to == from:
+		return
+	var item: Dictionary = parent.listing.items[to]
+	var path: PackedStringArray = parent.path.duplicate()
+	path.append(item.key if item.has("key") else item.id)
+	_step_pending = { "parent": parent, "to": to }
+	if not await _await_read(path):
 		return
 	var showing: Dictionary = levels.pop_back()
 	var was: int = parent.index
 	parent.index = to
-	var item: Dictionary = parent.listing.items[to]
-	var path: PackedStringArray = parent.path.duplicate()
-	path.append(item.key if item.has("key") else item.id)
 	# One that cannot be opened (nothing in it): what shows stays, and says so.
 	if not _go(path):
 		parent.index = was
 		levels.append(showing)
 		_menu.notify("Nothing in %s" % FormaTheme.item_name(item))
+
+
+## A step waiting for its listing (`_await_read`): the parent level and where it goes. Steps
+## pressed meanwhile go on from there, so none is lost; showing any level clears it.
+var _step_pending := {}
+var _step_turn := 0
+
+
+## Waits, on the core's reader thread, for the listing at `path` when it is not read yet, so a
+## step never reads on the main thread. False when another step or move came meanwhile: that
+## one wins.
+func _await_read(path: PackedStringArray) -> bool:
+	if _read.has(_read_key(path)):
+		return true
+	_step_turn += 1
+	var turn := _step_turn
+	var at: Dictionary = levels[-1]
+	await _read_later(path)
+	return turn == _step_turn and not levels.is_empty() and is_same(levels[-1], at)
 
 
 func _open_group() -> void:
