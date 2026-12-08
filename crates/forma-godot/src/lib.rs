@@ -2997,4 +2997,33 @@ impl FormaCore {
         let (file, _) = core.thumbnails.served(&PathBuf::from(source), width);
         GString::from(file.to_string_lossy().as_ref())
     }
+
+    /// [`Self::art`] read off the main thread: a task's number, its answer (the file, "" when
+    /// the game has none) in `task_done`. -1 when it cannot be asked (then call `art`).
+    #[func]
+    fn art_later(&mut self, game_id: i64, kind: GString, width: i64) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let Some(reader) = &core.reader else {
+            return -1;
+        };
+        let server = core.thumbnails.server();
+        let kind = kind.to_string();
+        let width = u32::try_from(width.clamp(1, 4096)).unwrap_or(480);
+        self.last_task += 1;
+        let id = self.last_task;
+        let job: ReadJob = (
+            id,
+            Box::new(move |library: &Library| {
+                let Ok(Some(source)) = library.media_file(game_id, &kind) else {
+                    return serde_json::Value::String(String::new());
+                };
+                let (file, _) = server.served(&PathBuf::from(source), width);
+                serde_json::Value::String(file.to_string_lossy().into_owned())
+            }),
+        );
+        if reader.send(job).is_err() {
+            return -1;
+        }
+        id
+    }
 }
