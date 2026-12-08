@@ -1774,6 +1774,8 @@ func _show_hints() -> void:
 	elif screen == Screen.GROUPS:
 		list = [{ "button": "pad:h", "label": "Browse" }, { "button": "A", "label": "Open" }]
 	else:
+		if _same_hints([]):
+			return
 		_hints.visible = false
 		_theme.show_hints([])
 		return
@@ -1786,10 +1788,27 @@ func _show_hints() -> void:
 	if in_games:
 		list.append({ "button": "Select", "label": "Options" })
 	list.append({ "button": "Start", "label": "Menu" })
+	if _same_hints(list):
+		return
 	var drawn: bool = _theme.show_hints(list)
 	_hints.visible = not drawn
 	if not drawn:
 		_hints.show_hints(list)
+
+
+## The hints last drawn, and by which theme: drawing them costs a few milliseconds (a Pi 5 at
+## light: 3–6 ms), and stepping from one list to the next shows the same ones again.
+var _hints_drawn := []
+var _hints_theme: Object = null
+
+
+## Whether `list` is what shows already; if not, it is what will.
+func _same_hints(list: Array) -> bool:
+	if list == _hints_drawn and is_same(_hints_theme, _theme):
+		return true
+	_hints_drawn = list
+	_hints_theme = _theme
+	return false
 
 
 ## Back: up a level.
