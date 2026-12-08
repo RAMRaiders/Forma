@@ -368,6 +368,7 @@ func _paint_background() -> void:
 	if gradient == null:
 		return
 	if _sky != null:
+		_place_backdrop(null)
 		_sky.queue_free()
 		_sky = null
 	if not moving:
@@ -395,7 +396,46 @@ func _paint_background() -> void:
 	strip.material = _bands_material
 	_sky.add_child(strip)
 	add_child(_sky)
+	_place_backdrop(_sky)
 	_background.texture = _sky.get_texture()
+
+
+## A game's art behind is drawn into the small background picture where there is one (not at
+## light), not as a full-screen layer of its own: on a Pi 5 at 1080p, a second full-screen layer
+## fading in made every frame of it 23–32 ms. Small, it costs a quarter of the pixels, and the
+## screen still draws one picture behind everything. `into` null: back on the games' view.
+func _place_backdrop(into: SubViewport) -> void:
+	var parent := _backdrop.get_parent()
+	if parent:
+		parent.remove_child(_backdrop)
+	if into:
+		into.add_child(_backdrop)
+		_backdrop.position = Vector2.ZERO
+		_backdrop.size = Vector2(BACKGROUND_SIZE)
+		_backdrop.material.set_shader_parameter("screen", Vector2(BACKGROUND_SIZE))
+	else:
+		_games_view.add_child(_backdrop)
+		_games_view.move_child(_backdrop, 0)
+		_backdrop.position = BACKDROP.position
+		_backdrop.size = BACKDROP.size
+		_backdrop.material.set_shader_parameter("screen", Vector2(1920, 1080))
+	_art_drawn = []
+
+
+## What the background picture holds of the game's art: drawn again when that changes (a new
+## picture, a step of its fade).
+var _art_drawn := []
+
+
+func _draw_art_into_sky() -> void:
+	if _backdrop.get_parent() != _sky:
+		return
+	var now := [_backdrop.texture, _backdrop.modulate.a]
+	if now == _art_drawn:
+		return
+	_art_drawn = now
+	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
+	_background.queue_redraw()
 
 
 ## The veil: `colour`, thick on the left, thinner to the right, a little thicker again low on
@@ -434,7 +474,10 @@ func _paint(size: Vector2i, shader: String, parameters: Dictionary) -> Image:
 ## The bands move on: a frame drawn each time, only while something shows, nothing rests and
 ## someone used Forma in the last minute.
 func _process(delta: float) -> void:
-	if _sky == null or _resting or _video_on or not _clock.visible or not is_visible_in_tree():
+	if _sky == null:
+		return
+	_draw_art_into_sky()
+	if _resting or _video_on or not _clock.visible or not is_visible_in_tree():
 		return
 	var idle := (Time.get_ticks_msec() - _last_press) / 1000.0
 	var speed := clampf((STILL_AFTER - idle) / SETTLE, 0.0, 1.0)
