@@ -247,8 +247,9 @@ static func game_facts(game: Dictionary) -> Array[String]:
 	return out
 
 
-## A game's art of `kind` (`image`, `thumbnail`, `marquee`…) at `width`, decoded off the main
-## thread: `done(game_id, texture)` follows, at once when it is cached, never when there is none.
+## A game's art of `kind` (`image`, `thumbnail`, `marquee`…) at `width`, found and decoded off
+## the main thread: `done(game_id, texture)` follows, at once when it is cached, never when there
+## is none.
 ## Check the game is still the one wanted before showing it.
 func request_art(game_id: int, kind: String, width: int, done: Callable) -> void:
 	width = _art_width(width)
@@ -256,7 +257,18 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 	if _art_cache.has(key):
 		done.call(game_id, _art_cache[key])
 		return
-	var file: String = Core.art(game_id, kind, width)
+	# Which file is a database lookup and a file check: on the core's reader thread, so the
+	# main thread waits for neither (1–4 ms a call on a Pi 5 at light).
+	var file := ""
+	var id: int = Core.art_later(game_id, kind, width)
+	if id < 0:
+		file = Core.art(game_id, kind, width)
+	else:
+		var answer = await Core.task(id)
+		file = answer if answer is String else ""
+		if _art_cache.has(key):
+			done.call(game_id, _art_cache[key])
+			return
 	if file == "":
 		return
 	# Finished decodes are waited for (each must be, once) and let go.

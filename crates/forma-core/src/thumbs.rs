@@ -361,14 +361,14 @@ impl Thumbnailer {
     /// [`Self::file_for`], and whether it is the one that will be served from now on (the
     /// thumbnail, or the original where none is made): what may be kept and not asked again.
     pub fn served(&self, source: &Path, width: u32) -> (PathBuf, bool) {
-        let width = bucket(width);
-        match self.thumbs.cached(source, width) {
-            Some(Cached::Thumbnail(file)) => (file, true),
-            Some(Cached::UseOriginal) => (source.to_path_buf(), true),
-            None => {
-                self.work.push((source.to_path_buf(), width), true);
-                (source.to_path_buf(), false)
-            }
+        self.server().served(source, width)
+    }
+
+    /// What [`Self::served`] needs, for another thread (the UI's reader) to answer with.
+    pub fn server(&self) -> ThumbServer {
+        ThumbServer {
+            thumbs: self.thumbs.clone(),
+            work: self.work.clone(),
         }
     }
 
@@ -400,6 +400,28 @@ impl Thumbnailer {
     /// A game runs (`true`): the list's work waits until it ends, leaving the CPU to it.
     pub fn pause(&self, paused: bool) {
         self.work.set_paused(paused);
+    }
+}
+
+/// [`Thumbnailer::served`] from any thread: the same thumbnails and queue, cheap to clone.
+#[derive(Clone)]
+pub struct ThumbServer {
+    thumbs: Arc<Thumbs>,
+    work: Arc<Work>,
+}
+
+impl ThumbServer {
+    /// See [`Thumbnailer::served`].
+    pub fn served(&self, source: &Path, width: u32) -> (PathBuf, bool) {
+        let width = bucket(width);
+        match self.thumbs.cached(source, width) {
+            Some(Cached::Thumbnail(file)) => (file, true),
+            Some(Cached::UseOriginal) => (source.to_path_buf(), true),
+            None => {
+                self.work.push((source.to_path_buf(), width), true);
+                (source.to_path_buf(), false)
+            }
+        }
     }
 }
 
