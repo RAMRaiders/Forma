@@ -191,7 +191,10 @@ func _on_library_changed(changed: PackedStringArray) -> void:
 			break
 		var items: Array = page.listing.items
 		var old: Array = level.listing.get("items", [])
-		if JSON.stringify(items) != JSON.stringify(old):
+		# A long list holds more than the page read here (`_read_rest`): its first page and
+		# its total are compared.
+		if JSON.stringify(items) != JSON.stringify(old.slice(0, items.size())) \
+				or page.listing.get("total") != level.listing.get("total"):
 			var at: int = clampi(level.index, 0, maxi(0, old.size() - 1))
 			var was = _item_key(old[at]) if at < old.size() else null
 			level.listing = page.listing
@@ -967,6 +970,7 @@ func _reload_games(id: int) -> void:
 			at = i
 	_theme.show_games(games)
 	_select_game(at, false)
+	_read_rest(level)
 
 
 # --- Scraping ------------------------------------------------------------------------------
@@ -1144,6 +1148,7 @@ func _apply_filter(filter: Dictionary) -> void:
 	games = level.listing.items
 	_theme.show_games(games)
 	_select_game(0, false)
+	_read_rest(level)
 	_show_hints()
 	_menu.close()
 	_menu.notify(_filter_summary())
@@ -1748,6 +1753,7 @@ func _show_level() -> void:
 		_theme.show_games(games)
 		_show_screen("games")
 		_select_game(level.index, false)
+		_read_rest(level)
 	else:
 		screen = Screen.GROUPS
 		_stop_video()
@@ -1890,6 +1896,42 @@ func _show_preview(page: Variant) -> void:
 
 func _read_key(path: PackedStringArray) -> String:
 	return view + "/" + "/".join(path)
+
+
+## A games list longer than a page: the rest is read after the first page shows, a page at a
+## time (on the reader thread; a filtered one on the main thread), and given to the theme once
+## it is all there. Before, only the first page ever showed (PlayStation stopped at F).
+const REST_PAGE := 1000
+
+
+func _read_rest(level: Dictionary) -> void:
+	var items: Array = level.listing.get("items", [])
+	# Once a list: what is being read is that list's rest.
+	if is_same(level.get("reading_rest"), items) or items.size() >= int(level.listing.get("total", 0)):
+		return
+	level.reading_rest = items
+	var at_view := view
+	var filter: Dictionary = level.get("filter", {})
+	while items.size() < int(level.listing.get("total", 0)):
+		var page: Variant = null
+		var id: int = Core.browse_later(view, level.path, items.size(), REST_PAGE) if filter.is_empty() else -1
+		if id >= 0:
+			page = await Core.task(id)
+		else:
+			page = Core.browse_filtered(view, level.path, items.size(), REST_PAGE, filter)
+		# Read again meanwhile (an edit, a filter, another view): that one reads its own rest.
+		if view != at_view or not is_same(level.listing.get("items"), items) or not page is Dictionary:
+			if is_same(level.get("reading_rest"), items):
+				level.erase("reading_rest")
+			return
+		var more: Array = page.listing.get("items", [])
+		if more.is_empty():
+			break
+		items.append_array(more)
+	level.erase("reading_rest")
+	if screen == Screen.GAMES and not levels.is_empty() and is_same(levels[-1], level):
+		_theme.show_games(games)
+		_select_game(game_index, false)
 
 
 ## The listing at `path`, kept for the next preview or opening of it.
