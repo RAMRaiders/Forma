@@ -132,6 +132,8 @@ var _cat_cells: Array[Control] = []
 var _cat_keys := ""
 var _cat_index := 0
 var _cat_name: Label
+## Under the selected category's name, while the selection is on the categories: what it holds.
+var _cat_more: Label
 var _cat_items: Array = []
 var _spot: TextureRect
 var _bar: TextureRect
@@ -218,6 +220,11 @@ func _ready() -> void:
 	_cat_name.size = Vector2(300, 36)
 	_cat_name.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_cats.add_child(_cat_name)
+	_cat_more = _label(20, DIM)
+	_cat_more.position = Vector2(COLUMN_X - 200, CAT_CELL.y / 2 + 36)
+	_cat_more.size = Vector2(400, 28)
+	_cat_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cats.add_child(_cat_more)
 	var tick := Timer.new()
 	tick.wait_time = 10.0
 	tick.timeout.connect(_tick)
@@ -580,6 +587,9 @@ func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
 			_cats.add_child(cell)
 			_cat_cells.append(cell)
 		animate = false
+	if index != _cat_index or not focused:
+		_cat_more.text = ""
+	_cat_more.visible = focused
 	_cat_index = index
 	_cat_name.text = item_name(items[index]) if index >= 0 and index < items.size() else ""
 	var away := Vector2.ONE * (1.0 if focused else CATS_AWAY_SCALE)
@@ -685,8 +695,7 @@ func show_preview(items: Array, kind: String) -> void:
 	# holds its games straight away (ports, apps) shows them in the list, the band empty.
 	if _cats_focused and kind == "games":
 		_fill_band([], "")
-		_caption.text = "%d games" % items.size() if items.size() != 1 else "1 game"
-		_caption_more.text = ""
+		_cat_more.text = _count(items.size(), "game")
 		_set_entries(items, kind)
 		_lay_rows(true)
 		_place_groups(true)
@@ -696,16 +705,20 @@ func show_preview(items: Array, kind: String) -> void:
 		_lay_rows(true)
 		_fill_band(items, "system")
 		_group_index = 0
-		# Under them, what the category holds.
+		# Under the category's name, what it holds (nothing until it is read).
 		var games := 0
 		for item: Dictionary in items:
 			games += int(item.get("gameCount", 0))
-		_caption.text = "%d systems" % items.size() if items.size() != 1 else "1 system"
-		_caption_more.text = "%s games" % number(games) if games != 1 else "1 game"
+		_cat_more.text = "" if items.is_empty() else "%s · %s" % [_count(items.size(), "system"), _count(games, "game")]
 		_place_groups(true)
 		return
 	_set_entries(items, kind)
 	_lay_rows(true)
+
+
+## "1 game", "1,234 games".
+static func _count(n: int, what: String) -> String:
+	return "1 %s" % what if n == 1 else "%s %ss" % [number(n), what]
 
 
 func _set_entries(entries: Array, kind: String) -> void:
@@ -857,10 +870,9 @@ func _place_groups(animate: bool) -> void:
 			cell.scale = scale
 			cell.modulate.a = alpha
 		cell.visible = true
-	# A group shown by its name is not named again under it.
-	# A group shown by its name is not named again under it; on the categories, what the
-	# selected one holds is said there instead.
-	_caption.visible = _cats_focused or _band_focused and _group_index >= 0 \
+	# A group shown by its name is not named again under it. On the categories the band is
+	# not named: what the selected one holds is said under its name.
+	_caption.visible = _band_focused and _group_index >= 0 \
 		and _group_index < _groups.size() and not _groups[_group_index].get_meta("words", false)
 	_caption_more.visible = _caption.visible
 	# The band full size only while the selection is on it.
