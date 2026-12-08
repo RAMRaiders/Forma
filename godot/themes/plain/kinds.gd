@@ -1,6 +1,6 @@
 # Plain's pictures for the kinds of system (Batocera's hardware words, and virtual and
-# educational): solid shapes lit from above, their details cut through, drawn from SVG once at
-# the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box, a gear with a
+# educational): solid shapes, each kind in its own colour lit from above, their details cut
+# through, drawn from SVG once at the size wanted. Generic shapes: a pad, a handheld, a computer, a cabinet, a box, a gear with a
 # play sign, app tiles, a pixel heart, a graduation cap.
 class_name PlainKinds
 extends RefCounted
@@ -31,14 +31,38 @@ const SHAPES := {
 	"": '<path d="M16.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z M28.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z M40.5 24a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0-7 0z"/>',
 }
 
-## White at the top to a cool grey at the bottom; a box's sides darker.
-const LIGHT := '<defs><linearGradient id="lit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#c9d1e3"/></linearGradient><linearGradient id="side" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dfe5f1"/><stop offset="1" stop-color="#aeb8cf"/></linearGradient><linearGradient id="shade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b9c3d8"/><stop offset="1" stop-color="#8d98b3"/></linearGradient></defs>'
+## Each kind's colour, light at the top and deeper at the bottom: told apart at a glance, like
+## the systems' own logos beside them.
+const COLOURS := {
+	"console": ["#7cc0ff", "#2f74dc"],
+	"portable": ["#8ef0a0", "#2fae55"],
+	"computer": ["#ffd27a", "#e38a1f"],
+	"arcade": ["#ff8a8a", "#d22f3c"],
+	"port": ["#d2b0ff", "#7f52d6"],
+	"library": ["#7debe2", "#1c9e95"],
+	"app": ["#d9f07a", "#8bb02a"],
+	"virtual": ["#ff9cc6", "#d6407e"],
+	"educational": ["#aeb6ff", "#5862d6"],
+	"": ["#ffffff", "#c9d1e3"],
+}
+
+
+## The gradients `kind` is drawn in: its colour lit from above, and a box's sides darker.
+static func _light(kind: String) -> String:
+	var c: Array = COLOURS.get(kind, COLOURS[""])
+	var top := Color(c[0])
+	var bottom := Color(c[1])
+	var stop := func(id: String, a: Color, b: Color) -> String:
+		return '<linearGradient id="%s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#%s"/><stop offset="1" stop-color="#%s"/></linearGradient>' % [id, a.to_html(false), b.to_html(false)]
+	return "<defs>%s%s%s</defs>" % [stop.call("lit", top, bottom),
+		stop.call("side", top.darkened(0.12), bottom.darkened(0.15)),
+		stop.call("shade", top.darkened(0.25), bottom.darkened(0.35))]
 
 
 ## The picture of `kind`, `height` pixels high (the unknown's for a kind not known).
 static func image(kind: String, height: float) -> Image:
 	var shape: String = SHAPES.get(kind, SHAPES[""])
-	var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" fill="url(#lit)" fill-rule="evenodd">%s%s</svg>' % [VIEW.x, VIEW.y, LIGHT, shape]
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" fill="url(#lit)" fill-rule="evenodd">%s%s</svg>' % [VIEW.x, VIEW.y, _light(kind), shape]
 	var made := Image.new()
 	made.load_svg_from_string(svg, height / VIEW.y)
 	return made
