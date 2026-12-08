@@ -200,7 +200,7 @@ func _ready() -> void:
 	add_child(_veil)
 	_paint_background()
 
-	_clock = _label(28, TEXT)
+	_clock = _label(28, Color(TEXT, STILL_WHITE))
 	_clock.position = Vector2(1480, 22)
 	_clock.size = Vector2(380, 40)
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -322,7 +322,16 @@ const BLUE := [0.615, 0.82]
 ## Gradient and moving bands, drawn small for each frame; null at light.
 var _sky: SubViewport
 var _bands_material: ShaderMaterial
-var _time := 0.0
+var _time := randf_range(0.0, 1000.0)
+## At light, where the bands are painted still: where along their waves they are.
+var _phase := randf_range(0.0, TAU)
+## OLED screens keep what stays lit in one place too long. The bands' bright lines start
+## somewhere else each time, and move on a little every few minutes with nobody pressing
+## (drawn once each time). What is always in the same place (the clock, the categories'
+## pictures, the status) is never full white.
+const SHIFT_EVERY := 180.0
+const STILL_WHITE := 0.85
+var _last_shift := 0
 ## The month the background was painted for (it changes colour with it).
 var _painted_month := 0
 ## The bands move while someone uses Forma: a minute after the last press they slow to a stop
@@ -354,7 +363,7 @@ func _paint_background() -> void:
 	_veil.texture = _veil_texture(colours[0])
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
-		"band_strength": 0.0 if moving else 1.0, "top_color": colours[0],
+		"band_strength": 0.0 if moving else 1.0, "phase": _phase, "top_color": colours[0],
 		"bottom_color": colours[1], "band_color": colours[2] })
 	if gradient == null:
 		return
@@ -503,8 +512,30 @@ func status_corner() -> Vector2:
 func _tick() -> void:
 	var now := Time.get_datetime_dict_from_system()
 	_clock.text = "%d/%d  %02d:%02d" % [now.day, now.month, now.hour, now.minute]
+	var idle := (Time.get_ticks_msec() - _last_press) / 1000.0
+	if idle > STILL_AFTER and Time.get_ticks_msec() - _last_shift > SHIFT_EVERY * 1000.0 \
+			and _painted_month != 0 and _clock.visible and not _video_on and not _resting:
+		_shift_bands()
 	if _painted_month != 0 and now.month != _painted_month:
 		_paint_background()
+
+
+## The bands a little further on, drawn once: as far as they drift in a few seconds of use.
+func _shift_bands() -> void:
+	_last_shift = Time.get_ticks_msec()
+	if _sky != null:
+		_time += BANDS_SPEED * 6.0
+		_bands_material.set_shader_parameter("time", _time)
+		_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
+		_background.queue_redraw()
+	else:
+		_phase = fmod(_phase + 0.5, TAU)
+		_paint_background()
+
+
+## Forma's status (pads, network) in the clock's white.
+func status_ink() -> Color:
+	return TEXT.darkened(1.0 - STILL_WHITE)
 
 
 func warm_up(groups: Array, games: Array) -> void:
@@ -618,7 +649,7 @@ func _show_cats(items: Array, index: int, focused: bool, animate: bool) -> void:
 			continue
 		var target := Vector2(COLUMN_X - CAT_CELL.x / 2 + offset * CAT_GAP, -CAT_CELL.y / 2)
 		var scale := Vector2.ONE * (1.0 if offset == 0 else 0.75)
-		var alpha := (1.0 if focused else 0.9) if offset == 0 else (0.5 if focused else 0.3)
+		var alpha := (STILL_WHITE if focused else 0.8) if offset == 0 else (0.5 if focused else 0.3)
 		if animate and cell.visible:
 			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 			tween.tween_property(cell, "position", target, MOVE)
