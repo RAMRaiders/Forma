@@ -115,8 +115,6 @@ var _band: Control
 var _groups: Array[Control] = []
 ## Systems' logos made white, by system: made once, off the main thread.
 var _logos := {}
-var _logo_plain: ShaderMaterial
-var _logo_badge: ShaderMaterial
 ## Kinds' pictures, by kind.
 var _kinds := {}
 var _items: Array = []
@@ -595,19 +593,13 @@ func warm_up(groups: Array, games: Array) -> void:
 		add_child(label)
 		letters.append(label)
 	# Every system's logo, made now (on workers, for a moment at most): none is made while
-	# browsing. Both ways of drawing one are drawn once.
+	# browsing.
 	for system: String in systems:
 		if systems[system].get("games", 0) > 0:
 			_start_logo(system)
 	var started := Time.get_ticks_msec()
 	while null in _logos.values() and Time.get_ticks_msec() - started < LOGOS_WAIT_MS:
 		await get_tree().process_frame
-	_logo_materials()
-	for material in [_logo_plain, _logo_badge]:
-		var logo := _picture(_kind_texture(""), ICON)
-		logo.material = material
-		letters.append(logo)
-		add_child(logo)
 	_band.visible = true
 	_games_view.visible = true
 	show_groups(groups, "")
@@ -1207,11 +1199,7 @@ func _read_icons() -> void:
 
 # --- Logos -------------------------------------------------------------------------------------
 
-## A logo fills more of its box than this: a badge, drawn on a filled plate.
-const BADGE_COVER := 0.6
-
-
-## A system's logo, white, fitted in `box`; null while it is being made or where there is none.
+## A system's logo, in its own colours, fitted in `box`; null while it is being made or where there is none.
 func _logo_picture(system: String, box: Vector2) -> TextureRect:
 	var picture := _picture(null, box)
 	if _logo_into(picture, system):
@@ -1223,10 +1211,8 @@ func _logo_picture(system: String, box: Vector2) -> TextureRect:
 ## Puts `system`'s logo in `picture`, starting to make it if it is not; false until it is made.
 func _logo_into(picture: TextureRect, system: String) -> bool:
 	var made = _logos.get(system)
-	if made is Dictionary:
-		_logo_materials()
-		picture.texture = made.texture
-		picture.material = _logo_badge if made.badge else _logo_plain
+	if made is Texture2D:
+		picture.texture = made
 		return true
 	_start_logo(system)
 	return false
@@ -1248,20 +1234,13 @@ func _start_logo(system: String) -> void:
 	_decoding.append(WorkerThreadPool.add_task(_make_logo.bind(system, file)))
 
 
-## On a worker: the SVG drawn to fit the band's box, and whether it is a badge.
+## On a worker: the SVG drawn to fit the band's box.
 func _make_logo(system: String, file: String) -> void:
 	var svg := FileAccess.get_file_as_string(file)
 	var small := Image.new()
 	if svg == "" or small.load_svg_from_string(svg, 0.1) != OK or small.is_empty():
 		_logo_failed.call_deferred(system)
 		return
-	small.convert(Image.FORMAT_RGBA8)
-	var opaque := 0
-	for y in small.get_height():
-		for x in small.get_width():
-			if small.get_pixel(x, y).a > 0.5:
-				opaque += 1
-	var badge := float(opaque) / (small.get_width() * small.get_height()) > BADGE_COVER
 	var native := Vector2(small.get_size()) * 10.0
 	var fit := minf(LOGO_SIZE.x / native.x, LOGO_SIZE.y / native.y)
 	var image := Image.new()
@@ -1269,7 +1248,7 @@ func _make_logo(system: String, file: String) -> void:
 		_logo_failed.call_deferred(system)
 		return
 	image.generate_mipmaps()
-	_logo_made.call_deferred(system, image, badge)
+	_logo_made.call_deferred(system, image)
 
 
 ## A logo that could not be made: the system keeps its name.
@@ -1277,10 +1256,10 @@ func _logo_failed(system: String) -> void:
 	_logos[system] = false
 
 
-func _logo_made(system: String, image: Image, badge: bool) -> void:
+func _logo_made(system: String, image: Image) -> void:
 	if not is_inside_tree():
 		return
-	_logos[system] = { "texture": ImageTexture.create_from_image(image), "badge": badge }
+	_logos[system] = ImageTexture.create_from_image(image)
 	if _group_by == "system":
 		for i in mini(_groups.size(), _items.size()):
 			if str(_items[i].get("key", "")) == system:
@@ -1289,18 +1268,6 @@ func _logo_made(system: String, image: Image, badge: bool) -> void:
 				_band_logo(_groups[i], system, _items[i])
 	if _entries_kind == "groups" and _rows.has(system):
 		_put_icon(_rows[system], { "key": system })
-
-
-## The materials that draw a logo white (or a badge's lettering bright), made once.
-func _logo_materials() -> void:
-	if _logo_plain != null:
-		return
-	var shader: Shader = load("res://themes/plain/logo.gdshader")
-	_logo_plain = ShaderMaterial.new()
-	_logo_plain.shader = shader
-	_logo_badge = ShaderMaterial.new()
-	_logo_badge.shader = shader
-	_logo_badge.set_shader_parameter("badge", true)
 
 
 # --- A game's picture and details --------------------------------------------------------------
