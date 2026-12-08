@@ -167,6 +167,11 @@ var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
 var _details_facts: GridContainer
+## Its facts' cells, made once (developer, publisher, rating, played): showing a game only
+## changes their words and hides the ones it has nothing for. Making them each time cost
+## 1–4 ms on a Pi 5 at light.
+var _fact_cells: Array[VBoxContainer] = []
+var _facts_shown := 0
 var _about: Label
 var _box: TextureRect
 
@@ -1290,6 +1295,19 @@ func _make_details() -> void:
 	_details_facts.add_theme_constant_override("v_separation", 6)
 	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.add_child(_details_facts)
+	for i in 4:
+		var fact := VBoxContainer.new()
+		fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fact.add_theme_constant_override("separation", 0)
+		var named := _label(16, DIM)
+		named.custom_minimum_size.x = FACT_WIDTH
+		fact.add_child(named)
+		var said := _label(22, TEXT)
+		said.custom_minimum_size.x = FACT_WIDTH
+		fact.add_child(said)
+		fact.visible = false
+		_details_facts.add_child(fact)
+		_fact_cells.append(fact)
 	_about = _label(20, DIM)
 	_about.position = ABOUT.position
 	_about.size = ABOUT.size
@@ -1313,8 +1331,7 @@ func _hide_details() -> void:
 
 ## The selected game's details: its facts and words at once, its fan art when it is ready.
 func _show_details(game: Dictionary) -> void:
-	for old in _details_facts.get_children():
-		old.queue_free()
+	_facts_shown = 0
 	var developer = game.get("developer")
 	var publisher = game.get("publisher")
 	if developer is String and developer != "":
@@ -1326,6 +1343,8 @@ func _show_details(game: Dictionary) -> void:
 		var stars := clampi(roundi(float(rating) * 5.0), 0, 5)
 		_add_fact("Rating", "★".repeat(stars) + "☆".repeat(5 - stars))
 	_add_fact("Played", _played(game))
+	for i in range(_facts_shown, _fact_cells.size()):
+		_fact_cells[i].visible = false
 	var about = game.get("description")
 	_about.text = _one_paragraph(about) if about is String else ""
 	_details.modulate.a = 0.0
@@ -1347,20 +1366,13 @@ func _show_details(game: Dictionary) -> void:
 				request_art(asked, "image", 960, _backdrop_ready))
 
 
-## One of the details' facts: its name, small and faint, over it.
+## One of the details' facts, in the next cell: its name, small and faint, over it.
 func _add_fact(name: String, value: String) -> void:
-	var fact := VBoxContainer.new()
-	fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	fact.add_theme_constant_override("separation", 0)
-	var named := _label(16, DIM)
-	named.custom_minimum_size.x = FACT_WIDTH
-	named.text = name.to_upper()
-	fact.add_child(named)
-	var said := _label(22, TEXT)
-	said.custom_minimum_size.x = FACT_WIDTH
-	said.text = value
-	fact.add_child(said)
-	_details_facts.add_child(fact)
+	var fact := _fact_cells[_facts_shown]
+	_facts_shown += 1
+	(fact.get_child(0) as Label).text = name.to_upper()
+	(fact.get_child(1) as Label).text = value
+	fact.visible = true
 
 
 ## The game's fan art arrived: faded in behind, if its game is still the one wanted.
