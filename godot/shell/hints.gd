@@ -8,10 +8,11 @@ extends HBoxContainer
 var font: Font = null
 var font_size := 22
 var words := Color("8a93a8")
-var key_words := Color("e8ecf4")
+## Never full white: the bar stays in one place, and OLED screens keep what does.
+var key_words := Color("c5c8cf")
 var key_fill := Color(1, 1, 1, 0.1)
 ## The D-pad's arms that move here.
-var lit := Color("e8ecf4")
+var lit := Color("c5c8cf")
 ## From the screen's bottom-right corner.
 var margin := Vector2(60, 30)
 
