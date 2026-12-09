@@ -93,7 +93,6 @@ const LIFT := BOX.position.y - ART.position.y
 const ABOUT_FIRST := 5.0
 const ABOUT_EVERY := 4.0
 const ABOUT_STEP_TIME := 0.6
-const FAVOURITE := Color("ffd166")
 const BACKDROP := Rect2(0, 0, 1920, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -193,7 +192,16 @@ var _lifted := false
 var _box: TextureRect
 ## What the game has, as small tags: favourite, manual, achievements.
 var _marks: HFlowContainer
-var _mark_tags: Array[Label] = []
+## Its tags, made once: favourite, manual, achievements, each its icon and words.
+var _mark_tags: Array[PanelContainer] = []
+var _mark_words: Array[Label] = []
+## The tags' icons, drawn from SVG once: a star, a book, a trophy.
+const MARK_ICONS := [
+	["M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z", "ffe08a", "e0a526"],
+	["M2.5 5c3.2-1.3 6.4-1.1 8.8.9V20.3c-2.4-1.7-5.6-1.9-8.8-.9z M12.7 5.9C15.1 3.9 18.3 3.7 21.5 5v14.4c-3.2-1-6.4-.8-8.8.9z", "a9d8ff", "4a8fe0"],
+	["M6 2.5h12v2h3.5v3.2c0 3-2.3 5.4-5.2 5.6a5.6 5.6 0 0 1-3.1 2.4V18h3.3v2.2H7.5V18h3.3v-2.3a5.6 5.6 0 0 1-3.1-2.4C4.8 13.1 2.5 10.7 2.5 7.7V4.5H6z M4.6 6.6v1.1c0 1.7 1.1 3.1 2.6 3.5A8.4 8.4 0 0 1 6.2 6.6z M19.4 6.6h-1.6a8.4 8.4 0 0 1-1 4.6c1.5-.4 2.6-1.8 2.6-3.5z M6.5 21h11v1.8h-11z", "ffe08a", "e0a526"],
+]
+const MARK_ICON_SIZE := 20.0
 
 
 func _ready() -> void:
@@ -891,6 +899,13 @@ func page_size() -> int:
 	return ROWS_BELOW + 1
 
 
+## A favourite set or unset: only the selected game's tags change; its picture, video and words
+## stay as they are.
+func game_changed(index: int) -> void:
+	if index == _row_index and _details.visible and _entries_kind == "games":
+		_show_marks(_entries[index])
+
+
 ## What a group is, in a few words: a system its maker, year and games; a kind its systems.
 func _group_words(item: Dictionary, group_by: String) -> Array[String]:
 	var bits: Array[String] = []
@@ -1156,8 +1171,7 @@ func _row_for(entry: Dictionary, key: String) -> Row:
 	var row: Row = _spare.pop_back() if not _spare.is_empty() else _make_row()
 	row.key = key
 	row.visible = true
-	row.words.text = (("★ " if entry.get("favorite", false) else "") + entry.name) if _entries_kind == "games" \
-		else item_name(entry)
+	row.words.text = entry.name if _entries_kind == "games" else item_name(entry)
 	_put_icon(row, entry)
 	return row
 
@@ -1413,18 +1427,31 @@ func _make_details() -> void:
 	var tag_style := StyleBoxFlat.new()
 	tag_style.bg_color = Color(1, 1, 1, 0.12)
 	tag_style.set_corner_radius_all(13)
-	tag_style.content_margin_left = 12
+	tag_style.content_margin_left = 9
 	tag_style.content_margin_right = 12
 	tag_style.content_margin_top = 2
 	tag_style.content_margin_bottom = 3
-	for i in 3:
-		var tag := _label(16, TEXT)
-		tag.clip_text = false
-		tag.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
-		tag.add_theme_stylebox_override("normal", tag_style)
+	for i in MARK_ICONS.size():
+		var tag := PanelContainer.new()
+		tag.add_theme_stylebox_override("panel", tag_style)
+		tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		tag.visible = false
+		var inside := HBoxContainer.new()
+		inside.add_theme_constant_override("separation", 6)
+		inside.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tag.add_child(inside)
+		var icon := TextureRect.new()
+		icon.texture = ImageTexture.create_from_image(_mark_icon(MARK_ICONS[i]))
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inside.add_child(icon)
+		var words := _label(16, TEXT)
+		words.clip_text = false
+		words.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		inside.add_child(words)
 		_marks.add_child(tag)
 		_mark_tags.append(tag)
+		_mark_words.append(words)
 	_details_facts = GridContainer.new()
 	_details_facts.columns = 2
 	_details_facts.add_theme_constant_override("h_separation", int(SIDE.size.x - 2 * FACT_WIDTH))
@@ -1481,27 +1508,32 @@ func _lift_details(up: bool, animate: bool) -> void:
 		_show_about(_about.text)
 
 
-## What the game has, as tags beside its box: favourite, a manual, achievements (and how many are
-## earned, as last stored).
+## What the game has, as tags beside its box, each with its icon: favourite, a manual,
+## achievements (how many are earned of how many, as last stored).
 func _show_marks(game: Dictionary) -> void:
-	var marks: Array[Array] = []
+	var words: Array = ["", "", ""]
 	if game.get("favorite", false):
-		marks.append(["★ Favourite", FAVOURITE])
+		words[0] = "Favourite"
 	var media = game.get("media")
 	if media is Dictionary and media.has("manual"):
-		marks.append(["Manual", TEXT])
+		words[1] = "Manual"
 	if game.get("raGameId") != null:
 		var progress = Core.ra_progress(game.id)
 		if progress is Dictionary and int(progress.get("achievements", 0)) > 0:
-			marks.append(["Achievements %d/%d" % [progress.earned, progress.achievements], TEXT])
+			words[2] = "%d / %d" % [progress.earned, progress.achievements]
 		else:
-			marks.append(["Achievements", TEXT])
+			words[2] = "Achievements"
 	for i in _mark_tags.size():
-		var tag := _mark_tags[i]
-		tag.visible = i < marks.size()
-		if tag.visible:
-			tag.text = marks[i][0]
-			tag.add_theme_color_override("font_color", marks[i][1])
+		_mark_tags[i].visible = words[i] != ""
+		_mark_words[i].text = words[i]
+
+
+## A tag's icon: `[path, top colour, bottom colour]` on a 24-pixel square, lit from above.
+static func _mark_icon(icon: Array) -> Image:
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><defs><linearGradient id="lit" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#%s"/><stop offset="1" stop-color="#%s"/></linearGradient></defs><path fill="url(#lit)" fill-rule="evenodd" d="%s"/></svg>' % [icon[1], icon[2], icon[0]]
+	var made := Image.new()
+	made.load_svg_from_string(svg, MARK_ICON_SIZE / 24.0)
+	return made
 
 
 ## The words from their start; when they are more than their window, up a few lines at a time
