@@ -84,7 +84,7 @@ const DETAILS_AFTER := 0.6
 const BOX := Rect2(PANEL_X, 450, 200, 280)
 const SIDE := Rect2(1484, 646, 340, 140)
 const FACT_WIDTH := 165.0
-const ABOUT := Rect2(PANEL_X, 796, 560, 186)
+const ABOUT := Rect2(PANEL_X, 814, 560, 172)
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 const ABOUT_FIRST := 5.0
@@ -111,6 +111,9 @@ var _background: TextureRect
 ## While a game's video plays full screen behind everything, the background gives way to it and
 ## this darkens it: most on the left, where the list is read.
 var _veil: TextureRect
+## The veil's thicker part, low on the right, where a game's words are.
+var _veil_low: TextureRect
+const VEIL_LOW := Rect2(1150, 560, 770, 520)
 ## The background and the veil crossing over as a video comes in.
 var _video_fade: Tween
 const VIDEO_FADE := 0.6
@@ -210,6 +213,13 @@ func _ready() -> void:
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_veil.visible = false
 	add_child(_veil)
+	_veil_low = TextureRect.new()
+	_veil_low.position = VEIL_LOW.position
+	_veil_low.size = VEIL_LOW.size
+	_veil_low.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_veil_low.stretch_mode = TextureRect.STRETCH_SCALE
+	_veil_low.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.add_child(_veil_low)
 	_paint_background()
 
 	_clock = _label(28, Color(TEXT, STILL_WHITE))
@@ -375,6 +385,7 @@ func _paint_background() -> void:
 	_painted_month = Time.get_date_dict_from_system().month
 	var colours := _colours()
 	_veil.texture = _veil_texture(colours[0])
+	_veil_low.texture = _veil_low_texture(colours[0])
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
 		"band_strength": 0.0 if moving else 1.0, "phase": _phase, "top_color": colours[0],
@@ -462,6 +473,19 @@ static func _veil_texture(colour: Color) -> Texture2D:
 	texture.gradient = across
 	texture.width = 256
 	texture.height = 1
+	return texture
+
+
+static func _veil_low_texture(colour: Color) -> Texture2D:
+	var down := Gradient.new()
+	down.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+	down.colors = PackedColorArray([Color(colour, 0.0), Color(colour, 0.45), Color(colour, 0.55)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = down
+	texture.fill_from = Vector2(0.5, 0.0)
+	texture.fill_to = Vector2(0.5, 1.0)
+	texture.width = 1
+	texture.height = 128
 	return texture
 
 
@@ -1389,6 +1413,7 @@ func _make_details() -> void:
 	for i in 3:
 		var tag := _label(16, TEXT)
 		tag.clip_text = false
+		tag.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 		tag.add_theme_stylebox_override("normal", tag_style)
 		tag.visible = false
 		_marks.add_child(tag)
@@ -1422,6 +1447,7 @@ func _make_details() -> void:
 	_about = _label(21, DIM)
 	_about.size = Vector2(ABOUT.size.x, 0)
 	_about.clip_text = false
+	_about.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_about_clip.add_child(_about)
 
@@ -1463,9 +1489,12 @@ func _show_about(text: String) -> void:
 	_about.position.y = 0
 	_about.size.y = 0
 	_about.modulate.a = 1.0
-	var line := float(_about.get_line_height())
+	var line := float(_about.get_line_height() + _about.get_theme_constant("line_spacing"))
 	var shown := floori(ABOUT.size.y / line)
 	var lines := _about.get_line_count()
+	_about.size.y = lines * line
+	# Whole lines only in the window.
+	_about_clip.size.y = shown * line
 	if text == "" or lines <= shown:
 		return
 	var turn := _about_turn
