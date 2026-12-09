@@ -85,6 +85,9 @@ const BOX := Rect2(PANEL_X, 575, 180, 252)
 const SIDE := Rect2(1468, 575, 356, 252)
 const FACT_WIDTH := 172.0
 const ABOUT := Rect2(PANEL_X, 846, 560, 140)
+## While a video plays the picture is gone: the box and all under it go up into its place, and the
+## words have that much more room.
+const LIFT := BOX.position.y - ART.position.y
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 const ABOUT_FIRST := 5.0
@@ -113,7 +116,7 @@ var _background: TextureRect
 var _veil: TextureRect
 ## The veil's thicker part, low on the right, where a game's words are.
 var _veil_low: TextureRect
-const VEIL_LOW := Rect2(1150, 560, 770, 520)
+const VEIL_LOW := Rect2(1150, 200, 770, 880)
 ## The background and the veil crossing over as a video comes in.
 var _video_fade: Tween
 const VIDEO_FADE := 0.6
@@ -185,6 +188,8 @@ var _facts_shown := 0
 var _about: Label
 var _about_clip: Control
 var _about_turn := 0
+var _about_height := ABOUT.size.y
+var _lifted := false
 var _box: TextureRect
 ## What the game has, as small tags: favourite, manual, achievements.
 var _marks: HFlowContainer
@@ -478,7 +483,7 @@ static func _veil_texture(colour: Color) -> Texture2D:
 
 static func _veil_low_texture(colour: Color) -> Texture2D:
 	var down := Gradient.new()
-	down.offsets = PackedFloat32Array([0.0, 0.35, 1.0])
+	down.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
 	down.colors = PackedColorArray([Color(colour, 0.0), Color(colour, 0.45), Color(colour, 0.55)])
 	var texture := GradientTexture2D.new()
 	texture.gradient = down
@@ -1356,6 +1361,8 @@ func video_area() -> Rect2:
 ## bands stand still meanwhile.
 func video_shown(on: bool) -> void:
 	_video_on = on
+	if _details.visible:
+		_lift_details(on, on)
 	if _video_fade:
 		_video_fade.kill()
 	if not on:
@@ -1456,6 +1463,22 @@ func _hide_details() -> void:
 	_details.visible = false
 	_backdrop.texture = null
 	_about_turn += 1
+	_lift_details(false, false)
+
+
+## The details up in the picture's place (a video plays), or back under it.
+func _lift_details(up: bool, animate: bool) -> void:
+	if up == _lifted:
+		return
+	_lifted = up
+	_about_height = ABOUT.size.y + (LIFT if up else 0.0)
+	var y := -LIFT if up else 0.0
+	if animate:
+		_details.create_tween().set_trans(Tween.TRANS_SINE).tween_property(_details, "position:y", y, VIDEO_FADE)
+	else:
+		_details.position.y = y
+	if _details.visible and _about.text != "":
+		_show_about(_about.text)
 
 
 ## What the game has, as tags beside its box: favourite, a manual, achievements (and how many are
@@ -1490,7 +1513,7 @@ func _show_about(text: String) -> void:
 	_about.size.y = 0
 	_about.modulate.a = 1.0
 	var line := float(_about.get_line_height() + _about.get_theme_constant("line_spacing"))
-	var shown := floori(ABOUT.size.y / line)
+	var shown := floori(_about_height / line)
 	var lines := _about.get_line_count()
 	_about.size.y = lines * line
 	# Whole lines only in the window.
@@ -1539,6 +1562,7 @@ func _show_details(game: Dictionary) -> void:
 	for i in range(_facts_shown, _fact_cells.size()):
 		_fact_cells[i].visible = false
 	_show_marks(game)
+	_lift_details(_video_on, false)
 	var about = game.get("description")
 	_show_about(_one_paragraph(about) if about is String else "")
 	_details.modulate.a = 0.0
