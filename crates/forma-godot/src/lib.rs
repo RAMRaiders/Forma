@@ -378,6 +378,16 @@ impl FormaCore {
 /// One Batocera update at a time: a second would unpack over the first.
 static UPDATING: AtomicBool = AtomicBool::new(false);
 
+/// Batocera's content downloader: one for the process, so its busy lock keeps pacman to one
+/// operation at a time. `FORMA_BATOCERA_STORE` names a stand-in (the bench's).
+fn content_store() -> &'static forma_core::store::Store {
+    static STORE: OnceLock<forma_core::store::Store> = OnceLock::new();
+    STORE.get_or_init(|| match std::env::var_os("FORMA_BATOCERA_STORE") {
+        Some(program) => forma_core::store::Store::new(std::path::Path::new(&program)),
+        None => forma_core::store::Store::default(),
+    })
+}
+
 /// Forma's setting holding where the user is in each magazine: `{ id: page }` (the same as
 /// the current Forma's).
 const READING_SETTING: &str = "magazines.reading";
@@ -2947,6 +2957,60 @@ impl FormaCore {
                     answer(done)
                 }
                 other => serde_json::json!({ "error": format!("no updates action `{other}`") }),
+            }
+        })
+    }
+
+    /// Batocera's content downloader (free games, ports, decorations, music), as a task.
+    /// `list`: every package `{ name, description, group, system, systemName, version,
+    /// downloadSize, installed, update, … }` (systemName: the system's full name, or null). `refresh`: reads the catalogue again. `install` `name`: says
+    /// `download N%` then `install` on the way. `remove` `name`. `update`: every installed
+    /// package with a newer version. `{}` when done. The admin's only, on Batocera only;
+    /// a second operation while one runs is refused as busy.
+    #[func]
+    fn downloads(&mut self, action: GString, name: GString) -> i64 {
+        let Some(core) = &self.core else { return -1 };
+        let admin = core.library.current_user().is_ok_and(|u| u.admin);
+        let (action, name) = (action.to_string(), name.to_string());
+        let paths = core.paths.clone();
+        self.spawn_task(move |say| {
+            if !admin {
+                return serde_json::json!({ "error": "Only the admin can download content" });
+            }
+            if !forma_core::host::on_batocera()
+                && std::env::var_os("FORMA_BATOCERA_STORE").is_none()
+            {
+                return serde_json::json!({ "error": "Downloads are only on Batocera" });
+            }
+            let store = content_store();
+            match action.as_str() {
+                "list" => {
+                    // Each system's name as Batocera gives it, games or not.
+                    let names: std::collections::HashMap<String, String> = load_systems(&paths)
+                        .map(|l| {
+                            l.systems
+                                .into_iter()
+                                .map(|s| (s.name, s.fullname))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut packages = answer(store.list());
+                    for p in packages.as_array_mut().into_iter().flatten() {
+                        let system = p["system"].as_str().and_then(|s| names.get(s)).cloned();
+                        p["systemName"] =
+                            system.map_or(serde_json::Value::Null, serde_json::Value::String);
+                    }
+                    packages
+                }
+                "refresh" => answer(store.refresh().map(|()| serde_json::json!({}))),
+                "install" => answer(
+                    store
+                        .install(&name, |p| say(&format!("{} {}%", p.stage, p.percent)))
+                        .map(|()| serde_json::json!({})),
+                ),
+                "remove" => answer(store.remove(&name).map(|()| serde_json::json!({}))),
+                "update" => answer(store.update().map(|()| serde_json::json!({}))),
+                other => serde_json::json!({ "error": format!("no downloads action `{other}`") }),
             }
         })
     }
