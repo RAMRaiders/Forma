@@ -69,18 +69,31 @@ const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
 ## What shows under a group not opened yet: its first rows, quieter.
 const PREVIEW_ALPHA := 0.55
 
-## The picture and the details keep within the screen's safe area (96 px from its sides).
-const ART := Rect2(1264, 240, 560, 420)
+## The picture and the details keep within the screen's safe area (96 px from its sides): from
+## PANEL_X on. The list's names stop short of it.
+const PANEL_X := 1264.0
+const ART := Rect2(PANEL_X, 240, 560, 315)
 const ART_WIDTH := 600
 const MOVE := 0.18
 ## How long the selection rests before a game's details come in.
 const DETAILS_AFTER := 0.6
-## Two facts a line, each in its own width (a long name is cut short, never pushed off).
-## Under the picture: the game's box on the left, its facts and words beside it.
-const BOX := Rect2(1264, 680, 150, 224)
-const FACTS := Rect2(1434, 680, 390, 104)
-const FACT_WIDTH := 190.0
-const ABOUT := Rect2(1434, 812, 390, 108)
+## Under the picture, a row: the game's box, set on its top-left corner whatever its shape; beside
+## it what the game has (favourite, manual, achievements) and its facts, two a line, each in its
+## own width (a long name is cut short, never pushed off). Under them, across: its words, going
+## up a few lines at a time when they are more.
+const BOX := Rect2(PANEL_X, 575, 180, 252)
+const SIDE := Rect2(1468, 575, 356, 252)
+const FACT_WIDTH := 172.0
+const ABOUT := Rect2(PANEL_X, 846, 560, 140)
+## While a video plays the picture is gone: the box and all under it go up into its place, and the
+## words have that much more room.
+const LIFT := BOX.position.y - ART.position.y
+## The words rest this long before going up, and again after each step; at their end, back to
+## their start.
+const ABOUT_FIRST := 5.0
+const ABOUT_EVERY := 4.0
+const ABOUT_STEP_TIME := 0.6
+const FAVOURITE := Color("ffd166")
 const BACKDROP := Rect2(0, 0, 1920, 1080)
 
 const TEXT := Color("f4f7ff")
@@ -101,6 +114,9 @@ var _background: TextureRect
 ## While a game's video plays full screen behind everything, the background gives way to it and
 ## this darkens it: most on the left, where the list is read.
 var _veil: TextureRect
+## The veil's thicker part, low on the right, where a game's words are.
+var _veil_low: TextureRect
+const VEIL_LOW := Rect2(1150, 200, 770, 880)
 ## The background and the veil crossing over as a video comes in.
 var _video_fade: Tween
 const VIDEO_FADE := 0.6
@@ -170,7 +186,14 @@ var _details_facts: GridContainer
 var _fact_cells: Array[VBoxContainer] = []
 var _facts_shown := 0
 var _about: Label
+var _about_clip: Control
+var _about_turn := 0
+var _about_height := ABOUT.size.y
+var _lifted := false
 var _box: TextureRect
+## What the game has, as small tags: favourite, manual, achievements.
+var _marks: HFlowContainer
+var _mark_tags: Array[Label] = []
 
 
 func _ready() -> void:
@@ -195,6 +218,13 @@ func _ready() -> void:
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_veil.visible = false
 	add_child(_veil)
+	_veil_low = TextureRect.new()
+	_veil_low.position = VEIL_LOW.position
+	_veil_low.size = VEIL_LOW.size
+	_veil_low.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_veil_low.stretch_mode = TextureRect.STRETCH_SCALE
+	_veil_low.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_veil.add_child(_veil_low)
 	_paint_background()
 
 	_clock = _label(28, Color(TEXT, STILL_WHITE))
@@ -360,6 +390,7 @@ func _paint_background() -> void:
 	_painted_month = Time.get_date_dict_from_system().month
 	var colours := _colours()
 	_veil.texture = _veil_texture(colours[0])
+	_veil_low.texture = _veil_low_texture(colours[0])
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
 		"band_strength": 0.0 if moving else 1.0, "phase": _phase, "top_color": colours[0],
@@ -447,6 +478,19 @@ static func _veil_texture(colour: Color) -> Texture2D:
 	texture.gradient = across
 	texture.width = 256
 	texture.height = 1
+	return texture
+
+
+static func _veil_low_texture(colour: Color) -> Texture2D:
+	var down := Gradient.new()
+	down.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+	down.colors = PackedColorArray([Color(colour, 0.0), Color(colour, 0.45), Color(colour, 0.55)])
+	var texture := GradientTexture2D.new()
+	texture.gradient = down
+	texture.fill_from = Vector2(0.5, 0.0)
+	texture.fill_to = Vector2(0.5, 1.0)
+	texture.width = 1
+	texture.height = 128
 	return texture
 
 
@@ -929,7 +973,7 @@ func _gap() -> float:
 func _place_groups(animate: bool) -> void:
 	var open := _row_index >= 0
 	var gap := _gap()
-	var last := int((ART.position.x - 60 - COLUMN_X) / gap) if open else int((1920 - COLUMN_X) / gap) + 1
+	var last := int((PANEL_X - 60 - COLUMN_X) / gap) if open else int((1920 - COLUMN_X) / gap) + 1
 	for i in _groups.size():
 		var cell := _groups[i]
 		var offset: int = i - _group_index
@@ -1129,7 +1173,7 @@ func _make_row() -> Row:
 	row.words = _label(30, TEXT)
 	row.words.position = Vector2(WORDS_X, 0)
 	# Clear of the picture on the right, at the selected row's size.
-	row.words.size = Vector2((ART.position.x - 40 - ROW_X) / SELECTED_SCALE - WORDS_X, ROW_HEIGHT)
+	row.words.size = Vector2((PANEL_X - 40 - ROW_X) / SELECTED_SCALE - WORDS_X, ROW_HEIGHT)
 	row.words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(row.words)
 	_rows_layer.add_child(row)
@@ -1317,6 +1361,8 @@ func video_area() -> Rect2:
 ## bands stand still meanwhile.
 func video_shown(on: bool) -> void:
 	_video_on = on
+	if _details.visible:
+		_lift_details(on, on)
 	if _video_fade:
 		_video_fade.kill()
 	if not on:
@@ -1346,14 +1392,45 @@ func _make_details() -> void:
 	_details.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.visible = false
 	_games_view.add_child(_details)
+	_box = TextureRect.new()
+	_box.position = BOX.position
+	_box.size = BOX.size
+	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_box.stretch_mode = TextureRect.STRETCH_SCALE
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(_box)
+	var side := VBoxContainer.new()
+	side.position = SIDE.position
+	side.size = SIDE.size
+	side.add_theme_constant_override("separation", 10)
+	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(side)
+	_marks = HFlowContainer.new()
+	_marks.add_theme_constant_override("h_separation", 8)
+	_marks.add_theme_constant_override("v_separation", 6)
+	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	side.add_child(_marks)
+	var tag_style := StyleBoxFlat.new()
+	tag_style.bg_color = Color(1, 1, 1, 0.12)
+	tag_style.set_corner_radius_all(13)
+	tag_style.content_margin_left = 12
+	tag_style.content_margin_right = 12
+	tag_style.content_margin_top = 2
+	tag_style.content_margin_bottom = 3
+	for i in 3:
+		var tag := _label(16, TEXT)
+		tag.clip_text = false
+		tag.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
+		tag.add_theme_stylebox_override("normal", tag_style)
+		tag.visible = false
+		_marks.add_child(tag)
+		_mark_tags.append(tag)
 	_details_facts = GridContainer.new()
 	_details_facts.columns = 2
-	_details_facts.position = FACTS.position
-	_details_facts.size = FACTS.size
-	_details_facts.add_theme_constant_override("h_separation", int(FACTS.size.x - 2 * FACT_WIDTH))
+	_details_facts.add_theme_constant_override("h_separation", int(SIDE.size.x - 2 * FACT_WIDTH))
 	_details_facts.add_theme_constant_override("v_separation", 6)
 	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_details.add_child(_details_facts)
+	side.add_child(_details_facts)
 	for i in 4:
 		var fact := VBoxContainer.new()
 		fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1367,25 +1444,105 @@ func _make_details() -> void:
 		fact.visible = false
 		_details_facts.add_child(fact)
 		_fact_cells.append(fact)
-	_about = _label(20, DIM)
-	_about.position = ABOUT.position
-	_about.size = ABOUT.size
+	# The words, in a window they go up in.
+	_about_clip = Control.new()
+	_about_clip.position = ABOUT.position
+	_about_clip.size = ABOUT.size
+	_about_clip.clip_contents = true
+	_about_clip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_details.add_child(_about_clip)
+	_about = _label(21, DIM)
+	_about.size = Vector2(ABOUT.size.x, 0)
 	_about.clip_text = false
+	_about.text_overrun_behavior = TextServer.OVERRUN_NO_TRIMMING
 	_about.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_about.max_lines_visible = 4
-	_details.add_child(_about)
-	_box = TextureRect.new()
-	_box.position = BOX.position
-	_box.size = BOX.size
-	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_box.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT
-	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_details.add_child(_box)
+	_about_clip.add_child(_about)
 
 
 func _hide_details() -> void:
 	_details.visible = false
 	_backdrop.texture = null
+	_about_turn += 1
+	_lift_details(false, false)
+
+
+## The details up in the picture's place (a video plays), or back under it.
+func _lift_details(up: bool, animate: bool) -> void:
+	if up == _lifted:
+		return
+	_lifted = up
+	_about_height = ABOUT.size.y + (LIFT if up else 0.0)
+	var y := -LIFT if up else 0.0
+	if animate:
+		_details.create_tween().set_trans(Tween.TRANS_SINE).tween_property(_details, "position:y", y, VIDEO_FADE)
+	else:
+		_details.position.y = y
+	if _details.visible and _about.text != "":
+		_show_about(_about.text)
+
+
+## What the game has, as tags beside its box: favourite, a manual, achievements (and how many are
+## earned, as last stored).
+func _show_marks(game: Dictionary) -> void:
+	var marks: Array[Array] = []
+	if game.get("favorite", false):
+		marks.append(["★ Favourite", FAVOURITE])
+	var media = game.get("media")
+	if media is Dictionary and media.has("manual"):
+		marks.append(["Manual", TEXT])
+	if game.get("raGameId") != null:
+		var progress = Core.ra_progress(game.id)
+		if progress is Dictionary and int(progress.get("achievements", 0)) > 0:
+			marks.append(["Achievements %d/%d" % [progress.earned, progress.achievements], TEXT])
+		else:
+			marks.append(["Achievements", TEXT])
+	for i in _mark_tags.size():
+		var tag := _mark_tags[i]
+		tag.visible = i < marks.size()
+		if tag.visible:
+			tag.text = marks[i][0]
+			tag.add_theme_color_override("font_color", marks[i][1])
+
+
+## The words from their start; when they are more than their window, up a few lines at a time
+## after a rest, then back to their start.
+func _show_about(text: String) -> void:
+	_about_turn += 1
+	_about.text = text
+	_about.position.y = 0
+	_about.size.y = 0
+	_about.modulate.a = 1.0
+	var line := float(_about.get_line_height() + _about.get_theme_constant("line_spacing"))
+	var shown := floori(_about_height / line)
+	var lines := _about.get_line_count()
+	_about.size.y = lines * line
+	# Whole lines only in the window.
+	_about_clip.size.y = shown * line
+	if text == "" or lines <= shown:
+		return
+	var turn := _about_turn
+	var at := 0
+	await get_tree().create_timer(ABOUT_FIRST).timeout
+	while turn == _about_turn:
+		var tween := _about.create_tween().set_trans(Tween.TRANS_SINE)
+		if at + shown >= lines:
+			at = 0
+			tween.tween_property(_about, "modulate:a", 0.0, ABOUT_STEP_TIME)
+			tween.tween_property(_about, "position:y", 0.0, 0.0)
+			tween.tween_property(_about, "modulate:a", 1.0, ABOUT_STEP_TIME)
+		else:
+			at = mini(at + shown - 1, lines - shown)
+			tween.tween_property(_about, "position:y", -at * line, ABOUT_STEP_TIME)
+		await get_tree().create_timer(ABOUT_EVERY + ABOUT_STEP_TIME).timeout
+		if turn != _about_turn:
+			tween.kill()
+
+
+## The box at most BOX's size, its shape kept, on BOX's top-left corner.
+func _place_box(texture: Texture2D) -> void:
+	var fit := minf(BOX.size.x / texture.get_width(), BOX.size.y / texture.get_height())
+	_box.size = Vector2(texture.get_width(), texture.get_height()) * fit
+	_box.position = BOX.position
 
 
 ## The selected game's details: its facts and words at once, its fan art when it is ready.
@@ -1404,8 +1561,10 @@ func _show_details(game: Dictionary) -> void:
 	_add_fact("Played", _played(game))
 	for i in range(_facts_shown, _fact_cells.size()):
 		_fact_cells[i].visible = false
+	_show_marks(game)
+	_lift_details(_video_on, false)
 	var about = game.get("description")
-	_about.text = _one_paragraph(about) if about is String else ""
+	_show_about(_one_paragraph(about) if about is String else "")
 	_details.modulate.a = 0.0
 	_details.visible = true
 	_details.create_tween().tween_property(_details, "modulate:a", 1.0, MOVE)
@@ -1413,6 +1572,7 @@ func _show_details(game: Dictionary) -> void:
 	_box.texture = null
 	request_art(game.id, "thumbnail", int(BOX.size.x * 1.5), func(id: int, texture: Texture2D) -> void:
 		if id == _art_wanted and _details.visible:
+			_place_box(texture)
 			_box.texture = texture
 			_box.modulate.a = 0.0
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
