@@ -73,8 +73,7 @@ const PREVIEW_ALPHA := 0.55
 const ART := Rect2(1264, 240, 560, 420)
 const ART_WIDTH := 600
 const MOVE := 0.18
-## How long the selection rests before the rows' pictures are read, and a game's details come in.
-const ICONS_AFTER := 0.25
+## How long the selection rests before a game's details come in.
 const DETAILS_AFTER := 0.6
 ## Two facts a line, each in its own width (a long name is cut short, never pushed off).
 ## Under the picture: the game's box on the left, its facts and words beside it.
@@ -822,7 +821,9 @@ func _name_band() -> void:
 func select_game(index: int, animate: bool) -> void:
 	if _entries.is_empty() or _entries_kind != "games" or (animate and index == _row_index):
 		return
+	var step := signi(index - _row_index) if _row_index >= 0 else 1
 	_select_row(index, animate)
+	_logos_ahead(index, step)
 	var g: Dictionary = _entries[index]
 	_facts.text = " · ".join(game_facts(g))
 	_show_art(g.id)
@@ -1096,10 +1097,6 @@ func _lay_rows(animate: bool) -> void:
 			row.modulate.a = place[2]
 	_facts.visible = _row_index >= 0
 	_facts.position = Vector2(ROW_X + WORDS_X * SELECTED_SCALE, SELECTED_Y + ROW_HEIGHT * (1 + SELECTED_SCALE) / 2 - 10)
-	var turn := _turn
-	get_tree().create_timer(ICONS_AFTER).timeout.connect(func() -> void:
-		if turn == _turn:
-			_read_icons())
 
 
 func _row_for(entry: Dictionary, key: String) -> Row:
@@ -1161,6 +1158,8 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 				row.icon.texture = logo
 				row.set_meta("logo_rank", rank)
 				break
+		if row.icon.texture == null:
+			_ask_logo(row, int(entry.id))
 		return
 	# A system's logo; its name alone where it has none.
 	var key := str(entry.get("key", ""))
@@ -1168,33 +1167,43 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 		row.icon.texture = null
 
 
-## The shown rows' marquees, read now that the selection rests: one a frame (finding each is a
-## call to the core), the selected one first, until the selection moves.
-func _read_icons() -> void:
-	if _entries_kind != "games":
-		return
-	var turn := _turn
-	var order: Array = _rows.keys()
-	order.sort_custom(func(a: String, b: String) -> bool:
-		return absf(_rows[a].position.y - SELECTED_Y) < absf(_rows[b].position.y - SELECTED_Y))
-	for key: String in order:
-		if turn != _turn or not _rows.has(key):
-			return
-		var row: Row = _rows[key]
-		if row.icon.texture != null:
+## A row's logo asked for now, as the row comes in: found and decoded off the main thread, it
+## shows when it arrives, if the row still shows that game. Each kind asked for: the one first
+## in ROW_ART wins, whichever arrives first.
+func _ask_logo(row: Row, game_id: int) -> void:
+	var key := str(game_id)
+	for rank in ROW_ART.size():
+		request_art(game_id, ROW_ART[rank], int(ICON.x), func(id: int, texture: Texture2D) -> void:
+			if row.key != key or int(row.get_meta("logo_rank", 99)) < rank:
+				return
+			var first := row.icon.texture == null
+			row.set_meta("logo_rank", rank)
+			row.icon.texture = texture
+			if first:
+				row.icon.self_modulate.a = 0.0
+				row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
+
+
+## The logos of the games the list moves to next, asked for ahead: the rows coming in find them
+## read already. Those behind too, a few, for scrolling back.
+const LOGOS_AHEAD := 12
+const LOGOS_BEHIND := 4
+
+
+func _logos_ahead(index: int, step: int) -> void:
+	var near: Array[int] = []
+	for d in range(1, LOGOS_AHEAD + 1):
+		near.append(index + ROWS_BELOW * maxi(step, 0) + d * (1 if step >= 0 else -1))
+	for d in range(1, LOGOS_BEHIND + 1):
+		near.append(index - d * (1 if step >= 0 else -1))
+	for i in near:
+		if i < 0 or i >= _entries.size():
 			continue
-		# Each kind asked for: the one first in ROW_ART wins, whichever arrives first.
+		var id := int(_entries[i].id)
 		for rank in ROW_ART.size():
-			request_art(int(key), ROW_ART[rank], int(ICON.x), func(game_id: int, texture: Texture2D) -> void:
-				if row.key != str(game_id) or int(row.get_meta("logo_rank", 99)) < rank:
-					return
-				var first := row.icon.texture == null
-				row.set_meta("logo_rank", rank)
-				row.icon.texture = texture
-				if first:
-					row.icon.self_modulate.a = 0.0
-					row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
-			await get_tree().process_frame
+			if cached_art(id, ROW_ART[rank], int(ICON.x)) != null:
+				break
+			request_art(id, ROW_ART[rank], int(ICON.x), func(_id: int, _texture: Texture2D) -> void: pass)
 
 
 # --- Logos -------------------------------------------------------------------------------------
