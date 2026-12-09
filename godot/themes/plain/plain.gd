@@ -72,19 +72,19 @@ const PREVIEW_ALPHA := 0.55
 ## The picture and the details keep within the screen's safe area (96 px from its sides): from
 ## PANEL_X on. The list's names stop short of it.
 const PANEL_X := 1264.0
-const ART := Rect2(1304, 240, 520, 390)
+const ART := Rect2(PANEL_X, 240, 560, 315)
 const ART_WIDTH := 600
 const MOVE := 0.18
 ## How long the selection rests before a game's details come in.
 const DETAILS_AFTER := 0.6
-## The game's box over the picture's lower-left corner, set on its bottom-left corner whatever its
-## shape. Beside it, under the picture: what the game has (favourite, manual, achievements) and
-## its facts, two a line, each in its own width (a long name is cut short, never pushed off).
-## Under it all, across: its words, going up a few lines at a time when they are more.
-const BOX := Rect2(PANEL_X, 450, 200, 280)
-const SIDE := Rect2(1484, 646, 340, 140)
-const FACT_WIDTH := 165.0
-const ABOUT := Rect2(PANEL_X, 814, 560, 172)
+## Under the picture, a row: the game's box, set on its top-left corner whatever its shape; beside
+## it what the game has (favourite, manual, achievements) and its facts, two a line, each in its
+## own width (a long name is cut short, never pushed off). Under them, across: its words, going
+## up a few lines at a time when they are more.
+const BOX := Rect2(PANEL_X, 575, 180, 252)
+const SIDE := Rect2(1468, 575, 356, 252)
+const FACT_WIDTH := 172.0
+const ABOUT := Rect2(PANEL_X, 846, 560, 140)
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 const ABOUT_FIRST := 5.0
@@ -1515,11 +1515,11 @@ func _show_about(text: String) -> void:
 			tween.kill()
 
 
-## The box at most BOX's size, its shape kept, on BOX's bottom-left corner.
+## The box at most BOX's size, its shape kept, on BOX's top-left corner.
 func _place_box(texture: Texture2D) -> void:
 	var fit := minf(BOX.size.x / texture.get_width(), BOX.size.y / texture.get_height())
 	_box.size = Vector2(texture.get_width(), texture.get_height()) * fit
-	_box.position = Vector2(BOX.position.x, BOX.end.y - _box.size.y)
+	_box.position = BOX.position
 
 
 ## The selected game's details: its facts and words at once, its fan art when it is ready.
