@@ -338,6 +338,8 @@ const STILL_AFTER := 60.0
 const BANDS_SPEED := 4.0
 const SETTLE := 2.0
 var _last_press := 0
+const BANDS_HALF_AFTER := 1.5
+var _since_bands := 0.0
 var _video_on := false
 var _resting := false
 
@@ -482,6 +484,13 @@ func _process(delta: float) -> void:
 	if speed == 0.0:
 		return
 	_time += delta * speed * BANDS_SPEED
+	# A moment after the last press, half the frames: the bands move under a pixel a frame,
+	# smooth at this, and each of their frames costs the GPU the whole screen (on a Pi 5 at
+	# 1080p, more than a 60 Hz frame has).
+	_since_bands += delta
+	if idle > BANDS_HALF_AFTER and _since_bands < 1.0 / 30.0 - 0.002:
+		return
+	_since_bands = 0.0
 	_bands_material.set_shader_parameter("time", _time)
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
