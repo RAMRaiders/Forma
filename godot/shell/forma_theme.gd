@@ -257,6 +257,14 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 	if _art_cache.has(key):
 		done.call(game_id, _art_cache[key])
 		return
+	# Found to have none a moment ago: not asked again while scrolling past.
+	if Time.get_ticks_msec() < int(_no_art.get(key, 0)):
+		return
+	# Asked already and on its way: this one waits for the same picture.
+	if _asking.has(key):
+		_asking[key].append(done)
+		return
+	_asking[key] = [done]
 	# Which file is a database lookup and a file check: on the core's reader thread, so the
 	# main thread waits for neither (1–4 ms a call on a Pi 5 at light).
 	var file := ""
@@ -266,17 +274,28 @@ func request_art(game_id: int, kind: String, width: int, done: Callable) -> void
 	else:
 		var answer = await Core.task(id)
 		file = answer if answer is String else ""
-		if _art_cache.has(key):
-			done.call(game_id, _art_cache[key])
-			return
 	if file == "":
+		_asking.erase(key)
+		_no_art[key] = Time.get_ticks_msec() + NO_ART_FOR_MS
 		return
 	# Finished decodes are waited for (each must be, once) and let go.
 	for task in _decoding.duplicate():
 		if WorkerThreadPool.is_task_completed(task):
 			WorkerThreadPool.wait_for_task_completion(task)
 			_decoding.erase(task)
-	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, width, done)))
+	_decoding.append(WorkerThreadPool.add_task(_decode.bind(key, game_id, file, width)))
+
+
+## Pictures asked for and on their way, by key: who waits for each.
+var _asking := {}
+## Art a game was found not to have, by key: until when it is not asked again. A minute: a
+## scrape may bring it.
+var _no_art := {}
+const NO_ART_FOR_MS := 60000
+## The pictures kept, in pixels at most: the oldest go first. Rows' logos are small, a game's
+## art behind the list large; about 32 MB.
+const ART_PIXELS := 8_000_000
+var _art_pixels := 0
 
 
 ## A game's art of `kind` at `width` if it was read already (by `request_art`), else null.
@@ -318,25 +337,42 @@ func status_corner() -> Vector2:
 func forget_art(game_id: int) -> void:
 	for key: String in _art_cache.keys():
 		if key.begins_with("%d/" % game_id):
-			_art_cache.erase(key)
+			_drop_art(key)
+	for key: String in _no_art.keys():
+		if key.begins_with("%d/" % game_id):
+			_no_art.erase(key)
 
 
 ## On a worker: the file read, and made `width` wide when it is much wider (a picture whose
 ## thumbnail is not made yet), so that no large picture goes to the GPU from the main thread.
-func _decode(key: String, game_id: int, file: String, width: int, done: Callable) -> void:
+func _decode(key: String, game_id: int, file: String, width: int) -> void:
 	var image := Image.load_from_file(file)
 	if image != null and image.get_width() > width * 3 / 2:
 		image.resize(width, maxi(1, image.get_height() * width / image.get_width()), Image.INTERPOLATE_LANCZOS)
-	if image != null:
-		_decoded.call_deferred(key, game_id, image, done)
+	_decoded.call_deferred(key, game_id, image)
 
 
-func _decoded(key: String, game_id: int, image: Image, done: Callable) -> void:
+func _decoded(key: String, game_id: int, image: Image) -> void:
+	var waiting: Array = _asking.get(key, [])
+	_asking.erase(key)
+	if image == null:
+		return
 	var texture := ImageTexture.create_from_image(image)
-	if _art_cache.size() > 64:
-		_art_cache.clear()
+	_drop_art(key)
 	_art_cache[key] = texture
-	done.call(game_id, texture)
+	_art_pixels += image.get_width() * image.get_height()
+	# The oldest kept go (a dictionary keeps the order things went in).
+	while _art_pixels > ART_PIXELS and _art_cache.size() > 1:
+		_drop_art(_art_cache.keys()[0])
+	for done: Callable in waiting:
+		done.call(game_id, texture)
+
+
+func _drop_art(key: String) -> void:
+	var texture: Texture2D = _art_cache.get(key)
+	if texture:
+		_art_pixels -= texture.get_width() * texture.get_height()
+		_art_cache.erase(key)
 
 
 func _exit_tree() -> void:
