@@ -219,7 +219,7 @@ static func _item_key(item: Dictionary):
 
 
 func _process(delta: float) -> void:
-	if Engine.max_fps == 0 and Time.get_ticks_msec() > _awake_until and OS.get_environment("FORMA_BENCH") != "1":
+	if Engine.max_fps == 0 and Time.get_ticks_msec() > _full_until and OS.get_environment("FORMA_BENCH") != "1":
 		Engine.max_fps = IDLE_FPS
 	_frame_times.append(delta * 1000.0)
 	if _frame_times.size() > 120 and OS.get_environment("FORMA_BENCH") != "1":
@@ -234,17 +234,23 @@ func _process(delta: float) -> void:
 
 
 ## Frames a second while nobody presses anything: what moves by itself then (a theme's slow
-## background) moves under a pixel a frame, smooth at this; full speed for a moment after any
-## press, for the moves it starts. Half the frames is half of what the GPU spends.
+## background) moves under a pixel a frame, smooth at this. Half the frames is half of what the
+## GPU spends. At full speed for a while after any press (FULL_FOR): capped, Forma also looks at
+## the buttons only this often, so the first press after the cap set in waited up to a frame of
+## it (33 ms) and its move started with a jump; the pauses while browsing are shorter than this.
 const IDLE_FPS := 30
+const FULL_FOR := 10.0
+## How long after a press someone counts as pressing: the read-ahead waits until then.
 const AWAKE_FOR := 1.5
 var _awake_until := 0
+var _full_until := 0
 
 
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		return
 	_awake_until = Time.get_ticks_msec() + int(AWAKE_FOR * 1000)
+	_full_until = Time.get_ticks_msec() + int(FULL_FOR * 1000)
 	Engine.max_fps = 0
 	Core.touched()
 	if _theme:
