@@ -67,6 +67,12 @@ func select_game(_index: int, _animate: bool) -> void:
 	pass
 
 
+## The game at `index` changed in place (a favourite set or unset): what shows of it is drawn
+## again, the selection staying where it is. A theme that does not say draws it as selected anew.
+func game_changed(index: int) -> void:
+	select_game(index, false)
+
+
 ## How many games left and right move by.
 func page_size() -> int:
 	return 13

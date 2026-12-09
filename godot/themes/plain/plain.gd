@@ -899,6 +899,13 @@ func page_size() -> int:
 	return ROWS_BELOW + 1
 
 
+## A favourite set or unset: only the selected game's tags change; its picture, video and words
+## stay as they are.
+func game_changed(index: int) -> void:
+	if index == _row_index and _details.visible and _entries_kind == "games":
+		_show_marks(_entries[index])
+
+
 ## What a group is, in a few words: a system its maker, year and games; a kind its systems.
 func _group_words(item: Dictionary, group_by: String) -> Array[String]:
 	var bits: Array[String] = []
@@ -1164,8 +1171,7 @@ func _row_for(entry: Dictionary, key: String) -> Row:
 	var row: Row = _spare.pop_back() if not _spare.is_empty() else _make_row()
 	row.key = key
 	row.visible = true
-	row.words.text = (("★ " if entry.get("favorite", false) else "") + entry.name) if _entries_kind == "games" \
-		else item_name(entry)
+	row.words.text = entry.name if _entries_kind == "games" else item_name(entry)
 	_put_icon(row, entry)
 	return row
 

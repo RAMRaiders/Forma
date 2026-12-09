@@ -1167,7 +1167,7 @@ func _toggle_favourite(game: Dictionary) -> void:
 		_menu.notify("Could not change the favourite")
 		return
 	game.favorite = on
-	_select_game(game_index, false)
+	_theme.game_changed(game_index)
 	_menu.refresh(_game_rows(game))
 	_menu.notify("Added to favourites" if on else "Removed from favourites")
 
