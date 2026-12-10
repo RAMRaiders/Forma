@@ -198,6 +198,11 @@ func start() -> void:
 	_settings = read()
 	var s := _settings
 	active = true
+	# Main's size now: hidden since Forma started, it may never have taken it (it stayed 0x0, so
+	# nothing showed).
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Over everything, the hints at the bottom too.
+	move_to_front()
 	visible = true
 	_games = []
 	_at = -1

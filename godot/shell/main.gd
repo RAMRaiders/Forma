@@ -2413,8 +2413,9 @@ func _bench() -> void:
 	Core.set_setting("screensaver", { "type": "slideshow", "after": 0 })
 	_screensaver.start()
 	await get_tree().create_timer(1.0).timeout
-	print("forma bench: screensaver %d rows, active %s, %d games, picture %s" % [saver.size(),
-		_screensaver.active, _screensaver._games.size(), _screensaver._pictures[_screensaver._front].texture != null])
+	print("forma bench: screensaver %d rows, active %s, %d games, picture %s, covers %s" % [saver.size(),
+		_screensaver.active, _screensaver._games.size(), _screensaver._pictures[_screensaver._front].texture != null,
+		_screensaver.size == size])
 	_screensaver.stop()
 	Core.set_setting("screensaver", null)
 	var update_rows := await _updates.rows()
