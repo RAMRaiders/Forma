@@ -107,6 +107,22 @@ Start → Batocera updates does what EmulationStation's Updates menu does:
 - **Install:** `batocera-upgrade`, only after the user confirms on a second page. Its
   `… >>> 13%` lines become progress. The box restarts when the user chooses.
 
+## Downloads
+
+Start → Downloads is EmulationStation's content downloader: Batocera's free games, ports,
+decorations and music, all through `batocera-store` (pacman underneath), so what Forma installs
+EmulationStation sees too. EmulationStation themes are left out.
+
+- The page lists **Update all** (when any installed package has a newer version), **Refresh the
+  list**, **Installed**, then the categories: Decorations, Music, Ports, each system's games under
+  the system's name from `es_systems.cfg`, and Other.
+- A on a package offers Install or Update, with the download's `>>>42` lines as progress, and
+  Remove, which needs A twice.
+- Games land in the ROM folders, and the library's watcher picks them up.
+- Only the admin can use it, and pacman runs one operation at a time: a second one is refused as
+  busy. `FORMA_BATOCERA_STORE` names a stand-in program; the bench uses
+  `fixtures/batocera/fake-batocera-store`.
+
 ## Controllers
 
 The menu's Controllers screen shows the pads in use by player and drives Batocera's `batocera-bluetooth`, so EmulationStation

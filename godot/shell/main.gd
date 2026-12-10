@@ -37,6 +37,7 @@ var _screensaver: Screensaver
 var _viewer: Viewer
 ## Kept: an update installed is remembered while Forma runs (its page then offers the restart).
 var _updates: UpdatesPage
+var _downloads: DownloadsPage
 var _theme_id := ""
 var _hud: Label
 ## Each new song, shown for a moment (Start → Audio sets how long).
@@ -382,6 +383,7 @@ func _build() -> void:
 			_theme.request_art(id, kind, width, done),
 	}
 	_updates = UpdatesPage.new(_menu, _power)
+	_downloads = DownloadsPage.new(_menu)
 	_scraper = ScraperPage.new(_menu, _keyboard, _scrape)
 	_addons = AddonsPage.new(_menu, _keyboard)
 	_addons.hooks = {
@@ -537,7 +539,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Scraper", "Add-ons", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Scraper", "Add-ons", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "Downloads", "System settings", "Controllers", "Network"]
 
 
 func _start_rows() -> Array:
@@ -603,6 +605,10 @@ func _all_start_rows() -> Array:
 			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
 		{ "label": "Add-ons", "detail": "Themes, scrapers, music and tools: installed, and more to get",
 			"run": func() -> void: _menu.push("Add-ons", _addons.rows()) },
+		{ "label": "Downloads", "detail": "Free games, ports, decorations and music from Batocera",
+			"run": func() -> void:
+				_menu.notify("Reading…")
+				_menu.push("Downloads", await _downloads.rows()) },
 		{ "heading": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
@@ -2277,6 +2283,16 @@ func _bench() -> void:
 	Core.set_setting("screensaver", null)
 	var update_rows := await _updates.rows()
 	print("forma bench: updates %d rows, first %s · %s" % [update_rows.size(), update_rows[0].label, update_rows[0].get("detail", "")])
+	var download_rows := await _downloads.rows()
+	print("forma bench: downloads %s" % ", ".join(download_rows.map(func(r: Dictionary) -> String:
+		return "%s (%s)" % [r.label, r.get("detail", "")])))
+	if OS.has_environment("FORMA_BATOCERA_STORE"):
+		var everything := await _downloads._category("All", func(_p: Dictionary) -> bool: return true)
+		var installed = await Core.task(Core.downloads("install", "atari2600-amoeba-jump"), func(m: String) -> void:
+			print("forma bench: downloads install says %s" % m))
+		var broken = await Core.task(Core.downloads("install", "-rf"))
+		print("forma bench: downloads %d packages, first %s · %s; install %s; bad name %s" % [everything.size(),
+			everything[0].label, everything[0].detail, installed, broken])
 	var scraper_rows := _scraper.rows()
 	var scraper_settings: Dictionary = Core.scraper("settings", {})
 	var sources: Array = scraper_settings.sources.map(func(x: Dictionary) -> Dictionary: return { "id": x.id, "enabled": x.enabled })
