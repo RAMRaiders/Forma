@@ -1156,6 +1156,23 @@ impl FormaCore {
         out
     }
 
+    /// Forma's version: the workspace's, or for a development build (0.0.0) `dev`; then the
+    /// commit it was built from (`dev a0d0346`).
+    #[func]
+    fn version(&self) -> GString {
+        let release = env!("CARGO_PKG_VERSION");
+        let name = if release == "0.0.0" { "dev" } else { release };
+        let commit = env!("FORMA_COMMIT");
+        GString::from(
+            if commit.is_empty() {
+                name.to_owned()
+            } else {
+                format!("{name} {commit}")
+            }
+            .as_str(),
+        )
+    }
+
     /// What the box is: `[{ label, value }]` (Batocera's version, model, storage…). Empty off
     /// Batocera.
     #[func]

@@ -10,9 +10,13 @@ run/main_scene="res://shell/main.tscn"
 run/flush_stdout_on_print=true
 run/low_processor_mode=true
 config/features=PackedStringArray("4.7", "GL Compatibility")
-; RAMRaiders' logo while Godot starts, at its own size on its own dark blue.
+; Godot's own start screen shows nothing: Forma's boot screen (shell/boot_screen.gd) is the boot
+; picture under the see-through window, then Forma's first frame. Godot's would be drawn scaled
+; with the stretch, twice its size on a 4K screen, between the two. No image, and its colour all
+; zero: the compositor adds a see-through colour's light all the same.
+boot_splash/show_image=false
 boot_splash/image="res://boot/ramraiders.png"
-boot_splash/bg_color=Color(0, 0.0157, 0.0784, 1)
+boot_splash/bg_color=Color(0, 0, 0, 0)
 boot_splash/stretch_mode=0
 boot_splash/fullsize=false
 boot_splash/use_filter=true
