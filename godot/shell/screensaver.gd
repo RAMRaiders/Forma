@@ -35,8 +35,13 @@ const FADE := 0.9
 const WAKE_SWALLOW_MS := 400
 ## The game's logo in place of its name, the first of these it has (as Plain's rows).
 const LOGO_ART: Array[String] = ["wheel", "marquee"]
-## The most room the logo takes, above the system's line.
-const LOGO_BOX := Vector2(560, 200)
+## The most room the logo takes, beside the box.
+const LOGO_BOX := Vector2(620, 220)
+## The most room the box takes, at the bottom left.
+const BOX_ROOM := Vector2(300, 360)
+## The info's bottom left corner, and the gap between the box and the logo.
+const INFO_AT := Vector2(72, 1008)
+const INFO_GAP := 44.0
 
 ## What it asks of Forma: `blocked() -> bool` (a game runs, the keyboard is up), `active(on)`
 ## (it came or went), `see_through(on)` (a video shows under the window: nothing of Forma's may
@@ -53,6 +58,11 @@ var _pictures: Array[TextureRect] = []
 var _front := 0
 var _name: Label
 var _logo: TextureRect
+## The game's info: a dark fade from the bottom, its box (with a shadow) and its logo (else
+## its name), coming in together for each game.
+var _info: Control
+var _box: TextureRect
+var _box_shadow: Panel
 var _system: Label
 var _clock: Label
 var _games: Array = []
@@ -63,7 +73,6 @@ var _misses := 0
 var _woke_at := -100000
 ## Counts each start and stop, so a late answer is dropped.
 var _run := 0
-var _systems := {}
 
 
 func _ready() -> void:
@@ -82,14 +91,54 @@ func _ready() -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(picture)
 		_pictures.append(picture)
+	_info = Control.new()
+	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info.size = Vector2(1920, 1080)
+	_info.visible = false
+	add_child(_info)
+	var fade := TextureRect.new()
+	var ramp := Gradient.new()
+	ramp.set_color(0, Color(0, 0, 0, 0))
+	ramp.set_color(1, Color(0, 0, 0, 0.8))
+	var ramp_texture := GradientTexture2D.new()
+	ramp_texture.gradient = ramp
+	ramp_texture.fill_from = Vector2(0, 0)
+	ramp_texture.fill_to = Vector2(0, 1)
+	ramp_texture.width = 4
+	ramp_texture.height = 128
+	fade.texture = ramp_texture
+	fade.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	fade.stretch_mode = TextureRect.STRETCH_SCALE
+	fade.position = Vector2(0, 600)
+	fade.size = Vector2(1920, 480)
+	fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info.add_child(fade)
+	_box_shadow = Panel.new()
+	var shadow := StyleBoxFlat.new()
+	shadow.bg_color = Color(0, 0, 0, 0.9)
+	shadow.set_corner_radius_all(6)
+	shadow.shadow_color = Color(0, 0, 0, 0.55)
+	shadow.shadow_size = 28
+	shadow.shadow_offset = Vector2(0, 10)
+	_box_shadow.add_theme_stylebox_override("panel", shadow)
+	_box_shadow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box_shadow.visible = false
+	_info.add_child(_box_shadow)
+	_box = TextureRect.new()
+	_box.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_box.stretch_mode = TextureRect.STRETCH_SCALE
+	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_box.visible = false
+	_info.add_child(_box)
 	_logo = TextureRect.new()
 	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_logo.stretch_mode = TextureRect.STRETCH_SCALE
 	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_logo.visible = false
-	add_child(_logo)
-	_name = _label(44, Color.WHITE)
+	_info.add_child(_logo)
+	_name = _label(52, Color.WHITE)
 	_name.position = Vector2(64, 930)
+	_name.reparent(_info)
 	_system = _label(28, Color(1, 1, 1, 0.75))
 	_system.position = Vector2(64, 990)
 	_clock = _label(40, Color.WHITE)
@@ -234,17 +283,19 @@ func start() -> void:
 	var got = Core.random_games(PackedStringArray(["video" if s.type == "video" else s.picture]),
 		200, s.games == "favorites", system)
 	_games = got if got is Array else []
-	if _systems.is_empty():
-		for each: Dictionary in Core.systems():
-			_systems[each.name] = each.get("fullname", each.name)
 	if _games.is_empty():
 		# Nothing to show: dimmed, saying why.
 		_shade.color = Color(0, 0, 0, 0.7)
 		_shade.visible = true
 		_name.text = "No game has a video yet" if s.type == "video" else "No game has that picture yet"
+		_name.add_theme_font_size_override("font_size", 44)
+		_name.position = Vector2(64, 930)
 		_system.text = "Scrape your games first"
 		_name.visible = true
 		_system.visible = true
+		_info.visible = true
+		_info.modulate.a = 1.0
+		_info.position.y = 0.0
 		return
 	if s.type == "video":
 		hooks.see_through.call(true)
@@ -262,8 +313,7 @@ func stop() -> void:
 	_swap.stop()
 	for picture in _pictures:
 		picture.texture = null
-	_logo.texture = null
-	_logo.visible = false
+	_hide_info()
 	if _settings.type == "video" and not _games.is_empty():
 		Core.video_stop()
 		hooks.see_through.call(false)
@@ -332,50 +382,81 @@ func _picture(game: Dictionary) -> bool:
 
 
 func _show_info(game: Dictionary) -> void:
-	var shown: bool = not game.is_empty() and _settings.info != "off"
-	_name.visible = shown
-	_system.visible = shown
-	_logo.visible = false
-	if not shown:
+	_hide_info()
+	if game.is_empty() or _settings.info == "off":
 		return
+	# The name until the logo comes (and for good when there is none), where the logo goes.
 	_name.text = game.name
-	_show_logo(game)
-	var bits: Array[String] = [_systems.get(game.system, game.system)]
-	var released = game.get("releaseDate")
-	if released is String and released.length() >= 4:
-		bits.append(released.substr(0, 4))
-	_system.text = " · ".join(bits)
-	if _settings.info == "start":
-		var run := _run
-		var at := _at
-		await get_tree().create_timer(INFO_SECONDS).timeout
-		if run == _run and at == _at:
-			_name.visible = false
-			_system.visible = false
-			_logo.visible = false
-
-
-## The game's logo, where it has one, over the system's line in place of its name.
-func _show_logo(game: Dictionary) -> void:
-	var kind := ""
-	for each in LOGO_ART:
-		if Core.art(game.id, each, int(LOGO_BOX.x)) != "":
-			kind = each
-			break
-	if kind == "":
-		return
+	_name.add_theme_font_size_override("font_size", 52)
+	_name.visible = true
+	_info.visible = true
+	_place()
+	# Coming up and in, together.
+	_info.modulate.a = 0.0
+	_info.position.y = 24.0
+	var tween := _info.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	tween.tween_property(_info, "modulate:a", 1.0, 0.6)
+	tween.tween_property(_info, "position:y", 0.0, 0.6)
 	var run := _run
 	var at := _at
-	hooks.art.call(game.id, kind, int(LOGO_BOX.x), func(_id: int, texture: Texture2D) -> void:
-		if run != _run or at != _at or texture == null or not _system.visible:
+	_art(game, ["boxart"], int(BOX_ROOM.x), func(texture: Texture2D) -> void:
+		if run != _run or at != _at:
 			return
-		# As big as the box allows, its shape kept, its bottom left just above the system's line.
-		var k := minf(LOGO_BOX.x / texture.get_width(), LOGO_BOX.y / texture.get_height())
+		_box.texture = texture
+		_box.size = _fit(texture.get_size(), BOX_ROOM)
+		_box.visible = true
+		_box_shadow.visible = true
+		_place())
+	_art(game, LOGO_ART, int(LOGO_BOX.x), func(texture: Texture2D) -> void:
+		if run != _run or at != _at:
+			return
 		_logo.texture = texture
-		_logo.size = texture.get_size() * k
-		_logo.position = Vector2(64, _system.position.y - 16 - _logo.size.y)
+		_logo.size = _fit(texture.get_size(), LOGO_BOX)
 		_logo.visible = true
-		_name.visible = false)
+		_name.visible = false
+		_place())
+	if _settings.info == "start":
+		await get_tree().create_timer(INFO_SECONDS).timeout
+		if run == _run and at == _at:
+			_info.create_tween().tween_property(_info, "modulate:a", 0.0, 0.6)
+
+
+func _hide_info() -> void:
+	_info.visible = false
+	_box.texture = null
+	_box.visible = false
+	_box_shadow.visible = false
+	_logo.texture = null
+	_logo.visible = false
+	_name.visible = false
+	_system.visible = false
+
+
+## The first of `kinds` the game has, `width` wide, to `done` once decoded; never when it has none.
+func _art(game: Dictionary, kinds: Array, width: int, done: Callable) -> void:
+	for kind: String in kinds:
+		if Core.art(game.id, kind, width) != "":
+			hooks.art.call(game.id, kind, width, func(_id: int, texture: Texture2D) -> void:
+				if texture != null:
+					done.call(texture))
+			return
+
+
+static func _fit(have: Vector2, room: Vector2) -> Vector2:
+	return have * minf(room.x / have.x, room.y / have.y)
+
+
+## The box at the bottom left; the logo (or the name) beside it, their bottoms on one line.
+func _place() -> void:
+	var left := INFO_AT.x
+	if _box.visible:
+		_box.position = Vector2(left, INFO_AT.y - _box.size.y)
+		_box_shadow.position = _box.position
+		_box_shadow.size = _box.size
+		left += _box.size.x + INFO_GAP
+	_logo.position = Vector2(left, INFO_AT.y - _logo.size.y)
+	_name.position = Vector2(left, INFO_AT.y - 64)
+	_name.size = Vector2(1920 - left - 72, 64)
 
 
 # --- Start → Screensaver ----------------------------------------------------------------------
@@ -417,7 +498,7 @@ func rows(menu: Menu) -> Array:
 			"run": func() -> void: save.call("swap", next_of.call(SWAP_SECONDS, swap)) })
 		out.append({ "label": "Games: %s" % games[1], "detail": games[2],
 			"run": func() -> void: save.call("games", next_of.call(GAMES, s.games)) })
-		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's logo (else its name) and system over it",
+		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's box and logo (else its name) over it",
 			"run": func() -> void: save.call("info", next_of.call(INFO, s.info)) })
 		if s.type == "slideshow":
 			var picture: Array = entry.call(PICTURES, s.picture)
