@@ -129,6 +129,21 @@ mkdir -p "$(dirname "$LOG")"
 # A Forma that cannot start hands the screen to EmulationStation rather than leaving it black.
 [ -x "$APP" ] || back_to_emulationstation "no Forma at $APP"
 wait_for 60 wlr-randr || back_to_emulationstation "no Wayland compositor"
+# The screen's mode, as EmulationStation's start script sets it: the video mode chosen (Forma's
+# Display settings, kept in Batocera's boot configuration), or the best one up to 1920x1080. Left
+# alone, a 4K TV stayed at its own 3840x2160 at 30 Hz: four times the pixels, half the frames.
+BOOTCONF=/boot/batocera-boot.conf
+output="$(batocera-resolution currentOutput)"
+if [ -n "$output" ]; then
+    mode="$(batocera-settings-get-master -f "$BOOTCONF" es.resolution)"
+    if [ -n "$mode" ]; then
+        log "screen: $output at $mode (chosen)"
+        batocera-resolution --screen "$output" setMode "$mode" > /dev/null 2>&1
+    else
+        log "screen: $output at the best mode up to 1920x1080"
+        batocera-resolution --screen "$output" minTomaxResolution-secure > /dev/null 2>&1
+    fi
+fi
 # Forma's boot screen (#321), drawn by Forma at the console's size (main.gd), under everything
 # from the moment the compositor is up until Forma is ready: where EmulationStation showed its
 # loading screen. No black screen while Forma loads, and Forma's window opens on the same picture
