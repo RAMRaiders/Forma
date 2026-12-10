@@ -1338,13 +1338,18 @@ func _watch_music() -> void:
 
 ## Pixels drawn at `light`: two thirds of 1080p, half the pixels to fill; the screen scales them up.
 const LIGHT_HEIGHT := 720
+## The most lines Forma draws: a bigger screen gets a 1080p frame, stretched (see `_fit_stage`).
+const MAX_HEIGHT := 1080
 
 ## Everything is laid out for 1080p. At `light` the window draws 720p and the shell, scaled down
 ## by two thirds, keeps its 1080p layout; at the others the window draws the screen's pixels.
 func _fit_stage() -> void:
 	var window := get_window()
 	var light := ThemeStore.quality() == "light"
-	var mode := Window.CONTENT_SCALE_MODE_VIEWPORT if light else Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	# Past 1080p (a 4K TV) drawn at 1080p and the finished frame stretched to the screen: at
+	# 3840x2160 the Pi 5 took 50-70 ms a frame (15-20 fps) on every move, standing still too.
+	var big := window.size.y > MAX_HEIGHT
+	var mode := Window.CONTENT_SCALE_MODE_VIEWPORT if light or big else Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	var base := Vector2i(LIGHT_HEIGHT * 16 / 9, LIGHT_HEIGHT) if light else Vector2i(1920, 1080)
 	if window.content_scale_mode != mode or window.content_scale_size != base:
 		window.content_scale_mode = mode
