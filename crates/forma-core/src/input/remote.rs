@@ -1,8 +1,9 @@
 //! TV remotes over HDMI-CEC: the TV passes its remote's buttons to the box, and Linux makes
-//! each CEC adapter a little keyboard (its remote-control device, driver `cec`). Its arrows
-//! reach Forma as any keyboard's do, through the compositor; OK and Back do not (`KEY_OK` has no
-//! key in the keyboard tables, `KEY_EXIT` only one Godot does not know). They are read here,
-//! from the device itself, as Confirm and Back.
+//! each CEC adapter a little keyboard (its remote-control device, driver `cec`). Most of its
+//! keys reach Forma as any keyboard's do, through the compositor: the arrows, and Back (an LG's
+//! `KEY_EXIT`). OK does not: `KEY_OK` and `KEY_SELECT` have no key in the keyboard tables. Those
+//! two are read here, from the device itself, as Confirm; any other key read here too would
+//! act twice.
 //!
 //! One thread per device, blocked on its reads: nothing runs between presses. Not joined: a
 //! read cannot be woken, so the thread ends with Forma.
@@ -38,16 +39,12 @@ pub(super) fn devices(sys: &Path) -> Vec<PathBuf> {
 /// What a remote's key does, for those the compositor does not pass on.
 pub(super) fn action(code: u16) -> Option<Action> {
     match code {
-        KEY_ENTER | KEY_OK | KEY_SELECT => Some(Action::Confirm),
-        KEY_EXIT | KEY_BACK => Some(Action::Back),
+        KEY_OK | KEY_SELECT => Some(Action::Confirm),
         _ => None,
     }
 }
 
 const EV_KEY: u16 = 1;
-const KEY_ENTER: u16 = 28;
-const KEY_BACK: u16 = 158;
-const KEY_EXIT: u16 = 174;
 const KEY_OK: u16 = 352;
 const KEY_SELECT: u16 = 353;
 
@@ -71,11 +68,7 @@ pub(super) fn event(record: &[u8; EVENT_SIZE]) -> Option<InputEvent> {
     let action = action(code)?;
     Some(InputEvent {
         action,
-        button: Some(if action == Action::Confirm {
-            Button::South
-        } else {
-            Button::East
-        }),
+        button: Some(Button::South),
         gamepad: 0,
         pressed: value == 1,
         repeat: false,

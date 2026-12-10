@@ -182,7 +182,7 @@ fn tv_remotes_are_the_cec_adapters_input_devices() {
 }
 
 #[test]
-fn a_remotes_ok_and_back_are_confirm_and_back_and_its_arrows_left_to_the_keyboard() {
+fn a_remotes_ok_is_confirm_and_its_other_keys_left_to_the_keyboard() {
     let record = |kind: u16, code: u16, value: i32| {
         let mut r = [0u8; 2 * std::mem::size_of::<std::ffi::c_long>() + 8];
         let at = r.len() - 8;
@@ -194,14 +194,15 @@ fn a_remotes_ok_and_back_are_confirm_and_back_and_its_arrows_left_to_the_keyboar
     let got = |kind, code, value| {
         remote::event(&record(kind, code, value)).map(|e| (e.action, e.pressed))
     };
-    // KEY_OK, KEY_EXIT (an LG's OK and Back), KEY_BACK, KEY_SELECT.
+    // KEY_OK (an LG's OK) and KEY_SELECT: no key in the keyboard tables.
     assert_eq!(got(1, 352, 1), Some((Action::Confirm, true)));
     assert_eq!(got(1, 352, 0), Some((Action::Confirm, false)));
-    assert_eq!(got(1, 174, 1), Some((Action::Back, true)));
-    assert_eq!(got(1, 158, 1), Some((Action::Back, true)));
     assert_eq!(got(1, 353, 1), Some((Action::Confirm, true)));
-    // Arrows come through the compositor; a key's own repeat and other event types are not used.
-    assert_eq!(got(1, 103, 1), None);
+    // Arrows, Exit and Back (an LG's Back), Enter: through the compositor, as a keyboard's;
+    // here too they would act twice. A key's own repeat and other event types are not used.
+    for code in [103, 174, 158, 28] {
+        assert_eq!(got(1, code, 1), None, "key {code}");
+    }
     assert_eq!(got(1, 352, 2), None);
     assert_eq!(got(4, 352, 1), None);
 }
