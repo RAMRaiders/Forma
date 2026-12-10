@@ -974,6 +974,26 @@ fn users_have_unique_names_and_the_admin_stays() {
 }
 
 #[test]
+fn each_user_has_a_picture_of_forma_s_own() {
+    let (mut lib, _, _) = with_users();
+    let sam = lib.add_user("Sam").unwrap().id;
+    assert_eq!(lib.users().unwrap()[0].avatar, None);
+    lib.set_avatar(sam, "fox").unwrap();
+    lib.set_avatar(ADMIN, "robot-2").unwrap();
+    let users = lib.users().unwrap();
+    let of = |id: i64| users.iter().find(|u| u.id == id).unwrap().avatar.clone();
+    assert_eq!(of(sam).as_deref(), Some("fox"));
+    assert_eq!(of(ADMIN).as_deref(), Some("robot-2"));
+    // Only a name of Forma's own: no paths.
+    assert!(lib.set_avatar(sam, "../etc/passwd").is_err());
+    assert!(lib.set_avatar(sam, "Fox").is_err());
+    assert!(lib.set_avatar(999, "fox").is_err());
+    lib.set_avatar(sam, "").unwrap();
+    let users = lib.users().unwrap();
+    assert_eq!(users.iter().find(|u| u.id == sam).unwrap().avatar, None);
+}
+
+#[test]
 fn each_user_has_their_own_settings() {
     let (mut lib, _, _) = with_users();
     let ann = lib.add_user("Ann").unwrap();

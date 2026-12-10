@@ -25,6 +25,8 @@ var ink_of := Callable()
 ## Where it ends, top right, in screen pixels.
 var corner := Vector2(1872, 52)
 var _user := ""
+## The user's picture's name (Avatars); empty: a person's outline.
+var _avatar := ""
 var _last := ""
 var _icons := {}
 
@@ -41,8 +43,9 @@ func _ready() -> void:
 
 
 ## Who is playing, shown first.
-func set_user(name: String) -> void:
+func set_user(name: String, avatar := "") -> void:
 	_user = name
+	_avatar = avatar
 	refresh()
 
 
@@ -57,6 +60,7 @@ func refresh() -> void:
 	if not status is Dictionary:
 		return
 	status["user"] = _user
+	status["avatar"] = _avatar
 	var ink: Color = ink_of.call() if ink_of.is_valid() else TEXT
 	var key := JSON.stringify(status) + str(corner) + ink.to_html()
 	if key == _last:
@@ -70,7 +74,15 @@ func refresh() -> void:
 	if _user != "":
 		var who := HBoxContainer.new()
 		who.add_theme_constant_override("separation", 8)
-		who.add_child(_icon("person", PERSON, ink.to_html(false), 22))
+		if _avatar != "":
+			var face := TextureRect.new()
+			face.texture = Avatars.texture(_avatar, 32)
+			face.custom_minimum_size = Vector2(32, 32)
+			face.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			face.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			who.add_child(face)
+		else:
+			who.add_child(_icon("person", PERSON, ink.to_html(false), 22))
 		var name := Label.new()
 		name.text = _user
 		name.add_theme_font_size_override("font_size", 22)
