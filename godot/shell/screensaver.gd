@@ -33,6 +33,10 @@ const MAX_MISSES := 8
 const INFO_SECONDS := 5.0
 const FADE := 0.9
 const WAKE_SWALLOW_MS := 400
+## The game's logo in place of its name, the first of these it has (as Plain's rows).
+const LOGO_ART: Array[String] = ["wheel", "marquee"]
+## The most room the logo takes, above the system's line.
+const LOGO_BOX := Vector2(560, 200)
 
 ## What it asks of Forma: `blocked() -> bool` (a game runs, the keyboard is up), `active(on)`
 ## (it came or went), `see_through(on)` (a video shows under the window: nothing of Forma's may
@@ -48,6 +52,7 @@ var _shade: ColorRect
 var _pictures: Array[TextureRect] = []
 var _front := 0
 var _name: Label
+var _logo: TextureRect
 var _system: Label
 var _clock: Label
 var _games: Array = []
@@ -77,6 +82,12 @@ func _ready() -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(picture)
 		_pictures.append(picture)
+	_logo = TextureRect.new()
+	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_logo.stretch_mode = TextureRect.STRETCH_SCALE
+	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_logo.visible = false
+	add_child(_logo)
 	_name = _label(44, Color.WHITE)
 	_name.position = Vector2(64, 930)
 	_system = _label(28, Color(1, 1, 1, 0.75))
@@ -251,6 +262,8 @@ func stop() -> void:
 	_swap.stop()
 	for picture in _pictures:
 		picture.texture = null
+	_logo.texture = null
+	_logo.visible = false
 	if _settings.type == "video" and not _games.is_empty():
 		Core.video_stop()
 		hooks.see_through.call(false)
@@ -322,9 +335,11 @@ func _show_info(game: Dictionary) -> void:
 	var shown: bool = not game.is_empty() and _settings.info != "off"
 	_name.visible = shown
 	_system.visible = shown
+	_logo.visible = false
 	if not shown:
 		return
 	_name.text = game.name
+	_show_logo(game)
 	var bits: Array[String] = [_systems.get(game.system, game.system)]
 	var released = game.get("releaseDate")
 	if released is String and released.length() >= 4:
@@ -337,6 +352,30 @@ func _show_info(game: Dictionary) -> void:
 		if run == _run and at == _at:
 			_name.visible = false
 			_system.visible = false
+			_logo.visible = false
+
+
+## The game's logo, where it has one, over the system's line in place of its name.
+func _show_logo(game: Dictionary) -> void:
+	var kind := ""
+	for each in LOGO_ART:
+		if Core.art(game.id, each, int(LOGO_BOX.x)) != "":
+			kind = each
+			break
+	if kind == "":
+		return
+	var run := _run
+	var at := _at
+	hooks.art.call(game.id, kind, int(LOGO_BOX.x), func(_id: int, texture: Texture2D) -> void:
+		if run != _run or at != _at or texture == null or not _system.visible:
+			return
+		# As big as the box allows, its shape kept, its bottom left just above the system's line.
+		var k := minf(LOGO_BOX.x / texture.get_width(), LOGO_BOX.y / texture.get_height())
+		_logo.texture = texture
+		_logo.size = texture.get_size() * k
+		_logo.position = Vector2(64, _system.position.y - 16 - _logo.size.y)
+		_logo.visible = true
+		_name.visible = false)
 
 
 # --- Start → Screensaver ----------------------------------------------------------------------
@@ -378,7 +417,7 @@ func rows(menu: Menu) -> Array:
 			"run": func() -> void: save.call("swap", next_of.call(SWAP_SECONDS, swap)) })
 		out.append({ "label": "Games: %s" % games[1], "detail": games[2],
 			"run": func() -> void: save.call("games", next_of.call(GAMES, s.games)) })
-		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's name and system over its picture",
+		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's logo (else its name) and system over it",
 			"run": func() -> void: save.call("info", next_of.call(INFO, s.info)) })
 		if s.type == "slideshow":
 			var picture: Array = entry.call(PICTURES, s.picture)
