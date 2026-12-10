@@ -224,6 +224,7 @@ func _ready() -> void:
 	_background.size = Vector2(1920, 1080)
 	_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_background.stretch_mode = TextureRect.STRETCH_SCALE
+	_background.material = _dithered()
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
 	_veil = TextureRect.new()
@@ -253,6 +254,7 @@ func _ready() -> void:
 	add_child(_trail)
 	_spot = TextureRect.new()
 	_spot.texture = _glow_texture()
+	_spot.material = _dithered()
 	_spot.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_spot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_spot.modulate.a = 0.0
@@ -323,6 +325,7 @@ func _ready() -> void:
 
 	_bar = TextureRect.new()
 	_bar.texture = _bar_texture()
+	_bar.material = _dithered()
 	_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_bar.position = BAR.position
 	_bar.size = BAR.size
@@ -1050,6 +1053,18 @@ func _light(animate: bool) -> void:
 	_light_tween.tween_property(_spot, "size", box, MOVE * 1.5)
 	_light_tween.tween_property(_spot, "modulate:a", spot, MOVE * 1.5)
 	_light_tween.tween_property(_bar, "modulate:a", bar, MOVE * 1.5)
+
+
+## The background's, the glow's and the band's material: their fades dithered
+## (dither.gdshader). One for all.
+static var _dither: ShaderMaterial
+
+
+static func _dithered() -> ShaderMaterial:
+	if _dither == null:
+		_dither = ShaderMaterial.new()
+		_dither.shader = load("res://themes/plain/dither.gdshader")
+	return _dither
 
 
 ## A round soft light, white at its middle, gone at its edge: stretched to its box.
