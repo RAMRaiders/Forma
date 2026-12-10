@@ -1,9 +1,10 @@
-# Forma's status, over every theme, in the colour the theme asks for (light by default): who is playing, one icon per
-# pad connected (one shape for every kind, numbered by player when there are several), then the connection. Grows leftwards
-# from the theme's `status_corner`; a theme may draw its own (FormaTheme.show_status). Asked
-# once a second, drawn only when it changed.
+# Forma's status, over every theme, in the colour the theme asks for (light by default): top
+# left, who is playing (their picture and name), from the theme's `user_corner`; top right, one
+# icon per pad connected (one shape for every kind, numbered by player when there are several),
+# then the connection, growing leftwards from its `status_corner`. A theme may draw it all itself
+# (FormaTheme.show_status). Asked once a second, drawn only when it changed.
 class_name StatusCorner
-extends HBoxContainer
+extends Control
 
 const ICON_HEIGHT := 24
 const TEXT := Color(0.93, 0.95, 1.0)
@@ -22,8 +23,16 @@ const PERSON := '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fil
 var theme_draws := Callable()
 ## Asked for each draw: the colour to draw in (FormaTheme.status_ink); light when not set.
 var ink_of := Callable()
-## Where it ends, top right, in screen pixels.
+## Where the pads and connection end, top right, in screen pixels.
 var corner := Vector2(1872, 52)
+## Where who is playing starts, top left, in screen pixels.
+var user_corner := Vector2(48, 52)
+## Told where who is playing ends on the right (`user_corner.x` when no one is shown), so the
+## theme can start what it has there after it (FormaTheme.user_shown).
+var user_shown := Callable()
+## Who is playing (left) and the pads and connection (right).
+var _left := HBoxContainer.new()
+var _right := HBoxContainer.new()
 var _user := ""
 ## The user's picture's name (Avatars); empty: a person's outline.
 var _avatar := ""
@@ -33,8 +42,12 @@ var _icons := {}
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_theme_constant_override("separation", 14)
-	alignment = BoxContainer.ALIGNMENT_END
+	for box: HBoxContainer in [_left, _right]:
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		box.add_theme_constant_override("separation", 14)
+		add_child(box)
+	_left.add_theme_constant_override("separation", 8)
+	_right.alignment = BoxContainer.ALIGNMENT_END
 	var tick := Timer.new()
 	tick.wait_time = 1.0
 	tick.timeout.connect(refresh)
@@ -66,14 +79,15 @@ func refresh() -> void:
 	if key == _last:
 		return
 	_last = key
-	for child in get_children():
-		if not child is Timer:
+	for box: HBoxContainer in [_left, _right]:
+		for child in box.get_children():
+			box.remove_child(child)
 			child.queue_free()
 	if theme_draws.is_valid() and theme_draws.call(status):
+		_tell_user_end(user_corner.x)
 		return
 	if _user != "":
-		var who := HBoxContainer.new()
-		who.add_theme_constant_override("separation", 8)
+		var who := _left
 		if _avatar != "":
 			var face := TextureRect.new()
 			face.texture = Avatars.texture(_avatar, 32)
@@ -90,7 +104,6 @@ func refresh() -> void:
 		if ink.get_luminance() >= 0.5:
 			_shadow(name)
 		who.add_child(name)
-		add_child(who)
 	for c: Dictionary in status.controllers:
 		# The pad; with more than one, its player's number beside it, small and quiet.
 		var pad := HBoxContainer.new()
@@ -98,7 +111,7 @@ func refresh() -> void:
 		pad.tooltip_text = "Player %d: %s" % [c.player, c.name]
 		pad.add_child(_icon("pad", _svg(PAD), ink.to_html(false), ICON_HEIGHT))
 		if status.controllers.size() < 2:
-			add_child(pad)
+			_right.add_child(pad)
 			continue
 		var number := Label.new()
 		number.text = str(c.player)
@@ -106,16 +119,33 @@ func refresh() -> void:
 		number.add_theme_color_override("font_color", Color(ink, 0.6))
 		number.size_flags_vertical = Control.SIZE_SHRINK_END
 		pad.add_child(number)
-		add_child(pad)
+		_right.add_child(pad)
 	if status.network is Dictionary:
 		var none: bool = status.network.kind == "none"
 		# Offline: the same colour, halfway to grey.
 		var colour := (ink.lerp(Color(0.5, 0.52, 0.58), 0.5) if none or not status.network.internet else ink).to_html(false)
-		add_child(_icon("net-%s" % none, _svg(NO_LINK if none else WAVES), colour, ICON_HEIGHT))
-	# Laid out leftwards from the corner.
-	reset_size()
+		_right.add_child(_icon("net-%s" % none, _svg(NO_LINK if none else WAVES), colour, ICON_HEIGHT))
+	# Laid out: who from the left corner, the rest leftwards from the right one.
+	_left.reset_size()
+	_right.reset_size()
 	await get_tree().process_frame
-	position = Vector2(corner.x - size.x, corner.y)
+	_left.position = user_corner
+	_right.position = Vector2(corner.x - _right.size.x, corner.y)
+	_tell_user_end(user_corner.x + _left.size.x if _user != "" else user_corner.x)
+
+
+## How many things are drawn (the bench), and where the right side ends.
+func drawn() -> int:
+	return _left.get_child_count() + _right.get_child_count()
+
+
+func right_end() -> Vector2:
+	return _right.position + _right.size
+
+
+func _tell_user_end(x: float) -> void:
+	if user_shown.is_valid():
+		user_shown.call(x)
 
 
 static func _svg(body: String) -> String:

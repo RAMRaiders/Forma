@@ -339,6 +339,18 @@ func status_corner() -> Vector2:
 	return Vector2(1872, 52)
 
 
+## The top-left corner of who is playing (their picture and name), in screen pixels: it grows
+## rightwards.
+func user_corner() -> Vector2:
+	return Vector2(48, 52)
+
+
+## Who is playing ends at `x` (at `user_corner().x` when no one is shown): what the theme draws
+## top left can start after it.
+func user_shown(_x: float) -> void:
+	pass
+
+
 ## A game's art changed (turned, removed): what is kept of it goes, so it is read again.
 func forget_art(game_id: int) -> void:
 	for key: String in _art_cache.keys():

@@ -6,6 +6,10 @@
 class_name UsersPage
 extends RefCounted
 
+## Called after any change to the users (a picture, a name, one added or removed), so who is
+## playing is shown again (main sets it once).
+static var changed := Callable()
+
 var _menu: Menu
 var _keyboard: Keyboard
 var _screen: PickScreen
@@ -68,6 +72,8 @@ func pick_picture(u: Dictionary, done := Callable()) -> void:
 		var error: String = Core.user_avatar(u.id, names[i])
 		_screen.close()
 		_menu.notify("Could not: %s" % error if error != "" else "%s's picture changed" % u.name)
+		if error == "":
+			_changed()
 		if error == "" and done.is_valid():
 			done.call()
 		if _menu.showing() == "Users":
@@ -165,8 +171,15 @@ func _rename(u: Dictionary) -> void:
 
 func _done(error: String, done: String) -> void:
 	_menu.notify(done if error == "" else "Could not: %s" % error)
+	if error == "":
+		_changed()
 	if _menu.showing() == "Users":
 		_menu.refresh(manage_rows())
+
+
+static func _changed() -> void:
+	if changed.is_valid():
+		changed.call()
 
 
 ## Add games: each system with games the user took off their list; in one, A puts a game back.
