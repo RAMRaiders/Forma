@@ -126,14 +126,12 @@ drop_backdrop() {
 }
 
 mkdir -p "$(dirname "$LOG")"
-choose_library
 # A Forma that cannot start hands the screen to EmulationStation rather than leaving it black.
 [ -x "$APP" ] || back_to_emulationstation "no Forma at $APP"
 wait_for 60 wlr-randr || back_to_emulationstation "no Wayland compositor"
-keep_video_under
 # Forma's boot picture (what Batocera showed while booting) under everything, from the moment
 # the compositor is up until Forma is ready: no black screen while Forma loads, and Forma's
-# window starts see-through over it. Forma draws it (#321): Godot's start screen, its logo at its
+# window opens on the same look (main.gd's boot layer) until its first screen. Forma draws it (#321): Godot's start screen, its logo at its
 # own size on its colour (godot/project.godot's boot_splash), at the console's size. Centred, not
 # scaled: the logo stays where Godot draws it however the output's size differs.
 PICTURE=/userdata/splash/forma.png
@@ -141,6 +139,9 @@ if [ -s "$PICTURE" ] && command -v swaybg > /dev/null; then
     swaybg -i "$PICTURE" -m center -c "#000414" > /dev/null 2>&1 &
     backdrop=$!
 fi
+# Then the rest, behind the picture: from labwc's start to it the screen is black.
+choose_library
+keep_video_under
 # An EmulationStation already on screen (Forma started by hand, or just installed over a session
 # Batocera started): stop its restart loop, then it.
 emulationstation-standalone --stop-rebooting

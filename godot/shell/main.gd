@@ -53,6 +53,8 @@ var _unlocks: Unlocks
 var _status: StatusCorner
 var _last_song := ""
 var _cover: ColorRect
+## The boot picture's look, over everything while Forma starts (see `_boot_layer`).
+var _boot: ColorRect
 var _menu: Menu
 var _keyboard: Keyboard
 var _system_settings: SettingsPages
@@ -66,6 +68,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(BG)
 	_build()
 	_show_loading()
+	get_viewport().size_changed.connect(_place_boot)
 	Core.game_started.connect(_on_game_started)
 	Core.game_ended.connect(_on_game_ended)
 	Core.library_changed.connect(_on_library_changed)
@@ -76,6 +79,7 @@ func _ready() -> void:
 	var started := Time.get_ticks_msec()
 	if not Core.start():
 		_loading.text = "Forma could not open the library."
+		_loading.visible = true
 		return
 	get_viewport().size_changed.connect(_fit_stage)
 	_fit_stage()
@@ -97,6 +101,7 @@ func _ready() -> void:
 	for s: Dictionary in Core.systems():
 		systems[s.name] = s
 	_open_view(view)
+	_boot.queue_free()
 	_status.visible = true
 	_show_user()
 	# More than the admin: who plays is asked first (B keeps the one in last).
@@ -115,7 +120,7 @@ func _ready() -> void:
 
 ## Batocera shows the user's own boot picture from here in place of its video (its S28splash, with
 ## fbv, at the console's size and never enlarged); the folder survives Batocera's updates.
-## forma-standalone then keeps it under Forma's see-through window until Forma is ready.
+## forma-standalone then keeps it under Forma's window, which opens on the same look, until ready.
 const SPLASH_DIR := "/userdata/splash"
 
 
@@ -354,6 +359,9 @@ func _build() -> void:
 	_cover.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_cover.visible = false
 	add_child(_cover)
+	_boot = _boot_layer()
+	add_child(_boot)
+	_place_boot()
 	move_child(_loading, -1)
 
 	_menu = Menu.new()
@@ -1298,6 +1306,45 @@ func _fit_stage() -> void:
 	position = Vector2.ZERO
 	scale = Vector2(k, k)
 	size = get_viewport_rect().size / k
+	_place_boot()
+
+
+## Godot's start screen once more, from Forma's first frame until its first screen is up: the
+## project's boot splash (its logo at its own size, centred on its colour), the look of the boot
+## picture that forma-standalone keeps under the window, so the screen stays one picture from
+## Batocera's boot to Forma's first screen (#321). Opaque: Forma's backdrop, warm-up and theme
+## start underneath it, out of sight.
+func _boot_layer() -> ColorRect:
+	var layer := ColorRect.new()
+	layer.color = ProjectSettings.get_setting("application/boot_splash/bg_color", Color.BLACK)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
+	if not path.is_empty():
+		var logo := TextureRect.new()
+		logo.name = "Logo"
+		logo.texture = load(path)
+		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		logo.stretch_mode = TextureRect.STRETCH_SCALE
+		layer.add_child(logo)
+	return layer
+
+
+## The boot layer over the whole window, its logo at one screen pixel per pixel, whatever the
+## stage's scale (the boot picture is drawn that way, and Godot's start screen too).
+func _place_boot() -> void:
+	if not is_instance_valid(_boot) or _boot.is_queued_for_deletion():
+		return
+	var view := get_viewport_rect().size
+	var window := Vector2(get_window().size)
+	_boot.position = Vector2.ZERO
+	_boot.size = view / scale.x
+	var logo := _boot.get_node_or_null("Logo") as TextureRect
+	if logo == null or window.x <= 0.0:
+		return
+	# Screen pixels per stage unit: the stage's own scale, then the window's over its view.
+	var pixels := scale.x * window.x / view.x
+	logo.size = logo.texture.get_size() / pixels
+	logo.position = ((_boot.size - logo.size) / 2).floor()
 
 
 # --- A game's video ----------------------------------------------------------------------------
@@ -1713,9 +1760,10 @@ func _use_theme(theme: Dictionary) -> bool:
 
 # --- Screens ------------------------------------------------------------------------------
 
+## Starting: the boot layer is the loading screen, so no words over it (only an error).
 func _show_loading() -> void:
 	screen = Screen.LOADING
-	_loading.visible = true
+	_loading.visible = false
 
 
 ## Browses `id` from its root.
