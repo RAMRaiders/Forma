@@ -116,6 +116,7 @@ func _ready() -> void:
 		Core.music("menu", {})
 	_watch_music()
 	_draw_boot_picture()
+	_check_batocera_update()
 	if OS.get_environment("FORMA_BENCH") == "1":
 		_bench()
 
@@ -1484,6 +1485,32 @@ func _entered(user: Dictionary) -> void:
 	_open_view(view)
 	_show_user()
 	_menu.notify("%s is playing" % user.name)
+	if user.get("admin", false) and _update_notice != "":
+		_menu.notify(_update_notice, 6.0)
+		_update_notice = ""
+
+
+## A newer Batocera, said once to the admin (EmulationStation says so at its start too): asked
+## once, after the first screen, in the background, when Batocera's "Check for updates" is not
+## off. Quiet offline, off Batocera, and on any error. Not the admin in yet: said when they enter.
+var _update_notice := ""
+
+
+func _check_batocera_update() -> void:
+	if OS.get_environment("FORMA_BENCH") == "1":
+		return
+	for setting: Dictionary in Core.system_settings():
+		if setting.key == "updates.enabled" and setting.value == "0":
+			return
+	var check = await Core.task(Core.updates("check"))
+	if not check is Dictionary or check.has("error") or not check.get("available", false):
+		return
+	print("forma: Batocera %s available (this box %s)" % [check.latest, check.current])
+	var notice := "Batocera %s is available: Start → Batocera updates" % check.latest
+	if UsersPage.current().get("admin", false):
+		_menu.notify(notice, 6.0)
+	else:
+		_update_notice = notice
 
 
 func _power(action: String) -> void:

@@ -30,6 +30,7 @@ var _list: Control
 var _highlight: ColorRect
 var _toast: Label
 var _slide: Tween  # the panel sliding in or out
+var _toast_tween: Tween
 
 
 func _ready() -> void:
@@ -136,17 +137,26 @@ func close() -> void:
 		_slide.kill()
 	_slide = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
 	_slide.tween_property(_panel, "position:x", 1920.0, MOVE)
-	_slide.tween_callback(func() -> void: visible = false)
+	# Hidden once out, unless a message is still showing (it hides the menu when it goes).
+	_slide.tween_callback(func() -> void: visible = _toast.modulate.a > 0.0)
 	closed.emit()
 
 
 ## A short message at the bottom of the screen, menu open or not.
-func notify(message: String) -> void:
+func notify(message: String, seconds := 2.4) -> void:
 	_toast.text = message
-	var tween := _toast.create_tween()
-	tween.tween_property(_toast, "modulate:a", 1.0, 0.12)
-	tween.tween_interval(2.4)
-	tween.tween_property(_toast, "modulate:a", 0.0, 0.4)
+	# The message is the menu's: shown with it closed too (its panel stays out of sight), then
+	# hidden again unless the menu opened meanwhile.
+	visible = true
+	if _toast_tween:
+		_toast_tween.kill()
+	_toast_tween = _toast.create_tween()
+	_toast_tween.tween_property(_toast, "modulate:a", 1.0, 0.12)
+	_toast_tween.tween_interval(seconds)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.4)
+	_toast_tween.tween_callback(func() -> void:
+		if not is_open():
+			visible = false)
 
 
 func _unhandled_input(event: InputEvent) -> void:
