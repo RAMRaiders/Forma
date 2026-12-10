@@ -5,9 +5,16 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 14;
+pub(crate) const SCHEMA_VERSION: i64 = 15;
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
+const MIGRATIONS: &[&str] = &[
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15,
+];
+
+/// Each user's picture: one of Forma's own, by name; NULL: none chosen yet.
+const V15: &str = r"
+ALTER TABLE user ADD COLUMN avatar TEXT;
+";
 
 /// Each RetroAchievements game's achievements and how many of them an account has earned, as
 /// its console's answer said when it was last asked (matching, and after a game is played):

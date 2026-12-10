@@ -1963,6 +1963,30 @@ impl FormaCore {
         )
     }
 
+    /// Sets user `id`'s picture (one of Forma's own, by name; empty takes it off): the admin
+    /// sets anyone's, every user their own. Empty when done, else why not.
+    #[func]
+    fn user_avatar(&mut self, id: i64, avatar: GString) -> GString {
+        let Some(core) = &mut self.core else {
+            return GString::from("Forma has not started");
+        };
+        let library = &mut core.library;
+        let result = match library.current_user() {
+            Ok(user) if !user.admin && user.id != id => Err(forma_core::Error::Invalid(
+                "Only the admin can do this".into(),
+            )),
+            Err(e) => Err(e),
+            Ok(_) => library.set_avatar(id, &avatar.to_string()),
+        };
+        GString::from(
+            result
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+                .as_str(),
+        )
+    }
+
     /// Takes a game off the user's own list (it stays in the library), or puts it back.
     #[func]
     fn set_listed(&mut self, game_id: i64, listed: bool) -> bool {

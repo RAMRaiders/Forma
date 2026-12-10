@@ -1,16 +1,20 @@
 # Who plays here (#301), as the current Forma has it: Who's playing? (at start when there is
-# more than the admin, and Start → Switch user); the admin's Manage users (rename, add, remove,
-# their PIN); and for the others, Add games: what they took off their own list, to put back.
+# more than the admin, and Start → Switch user), a whole screen of their pictures and names;
+# each user's picture (Avatars), chosen on a whole screen too; the admin's Manage users
+# (rename, add, remove, their PIN); and for the others, Add games: what they took off their own
+# list, to put back.
 class_name UsersPage
 extends RefCounted
 
 var _menu: Menu
 var _keyboard: Keyboard
+var _screen: PickScreen
 
 
-func _init(menu: Menu, keyboard: Keyboard) -> void:
+func _init(menu: Menu, keyboard: Keyboard, screen: PickScreen) -> void:
 	_menu = menu
 	_keyboard = keyboard
+	_screen = screen
 
 
 static func current() -> Dictionary:
@@ -23,35 +27,57 @@ static func others() -> bool:
 	return all is Dictionary and all.users.size() > 1
 
 
-## Every user; A enters as them, asking the PIN of one who has it. `entered` follows, with them.
-func who_rows(entered: Callable) -> Array:
+## Who's playing?, the whole screen: every user's picture and name; A enters as them, asking
+## the PIN of one who has it, then `entered` follows, with them. B (when `back` is given) leaves
+## the one in.
+func who(entered: Callable, back := Callable()) -> void:
 	var all = Core.users()
 	if not all is Dictionary:
-		return []
-	var out := []
-	for u: Dictionary in all.users:
+		return
+	var users: Array = all.users
+	var items := users.map(func(u: Dictionary) -> Dictionary:
 		var marks := []
 		if u.admin:
 			marks.append("Admin")
 		if u.pin:
 			marks.append("PIN")
-		if u.id == all.current.id:
-			marks.append("In now")
-		out.append({ "heading": "Who's playing?" if out.is_empty() else "", "label": u.name,
-			"detail": " · ".join(marks),
-			"run": func() -> void:
-				var pin := ""
-				if u.pin:
-					var typed = await _keyboard.ask("%s's PIN" % u.name, "", true, "address")
-					if not typed is String:
-						return
-					pin = typed.strip_edges()
-				var error: String = Core.user_enter(u.id, pin)
-				if error != "":
-					_menu.notify(error)
-					return
-				entered.call(u) })
-	return out
+		return { "texture": Avatars.texture(Avatars.of(u), 220), "label": u.name, "detail": " · ".join(marks) })
+	var at := users.find_custom(func(u: Dictionary) -> bool: return u.id == all.current.id)
+	_screen.open("Who's playing?", items, mini(users.size(), 5), 220, at, func(i: int) -> void:
+		var u: Dictionary = users[i]
+		var pin := ""
+		if u.pin:
+			var typed = await _keyboard.ask("%s's PIN" % u.name, "", true, "address")
+			if not typed is String:
+				return
+			pin = typed.strip_edges()
+		var error: String = Core.user_enter(u.id, pin)
+		if error != "":
+			_screen.say(error)
+			return
+		_screen.close()
+		entered.call(u), back)
+
+
+## A user's picture, chosen on the whole screen among Forma's own; `done` follows a change.
+## B keeps the one they have.
+func pick_picture(u: Dictionary, done := Callable()) -> void:
+	var names := Avatars.names()
+	var items := names.map(func(n: String) -> Dictionary: return { "texture": Avatars.texture(n, 130) })
+	_screen.open("A picture for %s" % u.name, items, 7, 130, names.find(Avatars.of(u)), func(i: int) -> void:
+		var error: String = Core.user_avatar(u.id, names[i])
+		_screen.close()
+		_menu.notify("Could not: %s" % error if error != "" else "%s's picture changed" % u.name)
+		if error == "" and done.is_valid():
+			done.call()
+		if _menu.showing() == "Users":
+			_menu.refresh(manage_rows()), _screen.close)
+
+
+## The user's own picture row (Start → Users), for each user.
+func picture_row(u: Dictionary, done := Callable()) -> Dictionary:
+	return { "label": "Picture", "detail": "%s: A to choose another" % Avatars.of(u).capitalize(),
+		"run": pick_picture.bind(u, done) }
 
 
 ## The admin's page: themselves (rename), their PIN, each other user, and adding one.
@@ -66,6 +92,7 @@ func manage_rows() -> Array:
 		{ "label": "PIN", "detail": "Set: A to change it or take it off" if admin.pin \
 				else "No PIN: anyone can enter as the admin. A to set one",
 			"run": func() -> void: _menu.push("PIN", _pin_rows(admin.pin)) },
+		picture_row(admin),
 	]
 	var listed := 0
 	for u: Dictionary in all.users:
@@ -79,14 +106,28 @@ func manage_rows() -> Array:
 		"detail": "Their list starts as every game; they take off what they do not want",
 		"run": func() -> void:
 			var typed = await _keyboard.ask("Their name")
-			if typed is String and typed.strip_edges() != "":
-				_done(Core.manage_user("add", -1, typed.strip_edges()), "%s added" % typed.strip_edges()) })
+			if not typed is String or typed.strip_edges() == "":
+				return
+			var name: String = typed.strip_edges()
+			var error: String = Core.manage_user("add", -1, name)
+			_done(error, "%s added" % name)
+			if error != "":
+				return
+			# A picture of their own straight away: one nobody has, then theirs to change.
+			var users: Array = Core.users().users
+			for u: Dictionary in users:
+				if u.name.to_lower() == name.to_lower():
+					Core.user_avatar(u.id, Avatars.free_one(users.filter(func(x: Dictionary) -> bool: return x.id != u.id)))
+					pick_picture(Core.users().users.filter(func(x: Dictionary) -> bool: return x.id == u.id)[0]) })
 	return out
 
 
 func _user_rows(u: Dictionary) -> Array:
 	return [
 		{ "label": "Rename", "detail": u.name, "run": _rename.bind(u) },
+		picture_row(u, func() -> void:
+			if _menu.showing() == u.name:
+				_menu.back()),
 		# Keep first, so a stray A does no harm.
 		{ "label": "Keep them", "detail": "Nothing is removed", "run": _menu.back },
 		{ "label": "Remove %s" % u.name, "danger": true,
