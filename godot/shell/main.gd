@@ -598,94 +598,106 @@ func _bios_rows() -> Array:
 const ADMIN_ONLY := ["Scraper", "Add-ons", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "Downloads", "System settings", "Controllers", "Network"]
 
 
+## The Start menu: a few entries, each opening its related options (a group's detail names
+## them). What only the admin may open is left out for the others; a group left with one option
+## is that option itself, and one left with none is not shown.
 func _start_rows() -> Array:
-	var users := UsersPage.new(_menu, _keyboard)
-	var me := UsersPage.current()
-	var rows := _all_start_rows()
-	var at := rows.find_custom(func(r: Dictionary) -> bool: return r.get("heading", "") == "Power")
-	var own := []
-	if UsersPage.others():
-		own.append({ "label": "Switch user", "detail": "%s is playing: another enters" % me.name,
-			"run": func() -> void: _menu.push("Switch user", users.who_rows(_entered)) })
-	if me.admin:
-		own.append({ "label": "Manage users", "detail": "Who plays here: add or remove them, and your PIN",
-			"run": func() -> void: _menu.push("Users", users.manage_rows()) })
-	else:
-		own.append({ "label": "Add games", "detail": "Put back on your list the games you took off it",
-			"run": func() -> void: _menu.push("Add games", users.my_games_rows(systems)) })
-	own[0]["heading"] = "Users"
-	for i in own.size():
-		rows.insert(at + i, own[i])
-	if me.admin:
-		return rows
+	var groups := {}
+	var order: Array[String] = []
+	for item: Dictionary in _start_items():
+		var group: String = item.get("group", item.label)
+		if not groups.has(group):
+			groups[group] = []
+			order.append(group)
+		groups[group].append(item)
 	var out := []
-	var heading := ""  # a hidden row's section title passes to the next row shown
-	for r: Dictionary in rows:
-		if r.label in ADMIN_ONLY:
-			if r.get("heading", "") != "":
-				heading = r.heading
+	for group in order:
+		var items: Array = groups[group]
+		if items.size() == 1:
+			out.append(items[0])
 			continue
-		if heading != "" and r.get("heading", "") == "":
-			r = r.duplicate()
-			r.heading = heading
-		heading = ""
-		out.append(r)
+		out.append({ "label": group,
+			"detail": ", ".join(items.map(func(r: Dictionary) -> String: return r.label)),
+			"run": func() -> void: _menu.push(group, items) })
 	return out
 
 
-func _all_start_rows() -> Array:
+## Every option of the Start menu that the user in may open, each with its group, in order.
+func _start_items() -> Array:
+	var users := UsersPage.new(_menu, _keyboard)
+	var me := UsersPage.current()
+	var own := []
+	if UsersPage.others():
+		own.append({ "group": "Users", "label": "Switch user", "detail": "%s is playing: another enters" % me.name,
+			"run": func() -> void: _menu.push("Switch user", users.who_rows(_entered)) })
+	if me.admin:
+		own.append({ "group": "Users", "label": "Manage users", "detail": "Who plays here: add or remove them, and your PIN",
+			"run": func() -> void: _menu.push("Users", users.manage_rows()) })
+	else:
+		own.append({ "group": "Users", "label": "Add games", "detail": "Put back on your list the games you took off it",
+			"run": func() -> void: _menu.push("Add games", users.my_games_rows(systems)) })
+	var items := _all_start_items()
+	var at := items.find_custom(func(r: Dictionary) -> bool: return r.get("group", "") == "System")
+	for i in own.size():
+		items.insert(at + i, own[i])
+	if me.admin:
+		return items
+	return items.filter(func(r: Dictionary) -> bool: return not r.label in ADMIN_ONLY)
+
+
+func _all_start_items() -> Array:
 	return [
-		{ "heading": "Library", "label": "Collections", "detail": "Your own lists of games",
+		{ "group": "Library", "label": "Collections", "detail": "Your own lists of games",
 			"run": func() -> void: _menu.push("Collections", _collection_rows()) },
-		{ "label": "Magazines", "detail": "Scanned magazines, read page by page",
-			"run": func() -> void: _menu.push("Magazines", _magazine_rows()) },
-		{ "label": "Views", "detail": "Organise the library another way",
+		{ "group": "Library", "label": "Views", "detail": "Organise the library another way",
 			"run": func() -> void: _menu.push("Views", _view_rows()) },
-		{ "label": "Order", "detail": _order_line(),
+		{ "group": "Library", "label": "Order", "detail": _order_line(),
 			"run": func() -> void: _menu.push("Order", _order_rows()) },
-		{ "label": "Scraper", "detail": "Boxes, videos and details from the web: accounts, regions, scraping",
+		{ "group": "Media", "label": "Scraper", "detail": "Boxes, videos and details from the web: accounts, regions, scraping",
 			"run": func() -> void: _menu.push("Scraper", _scraper.rows()) },
-		{ "heading": "Play", "label": "Achievements",
-			"detail": "Your RetroAchievements account and how achievements work",
-			"run": func() -> void: _menu.push("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows()) },
-		{ "label": "Netplay", "detail": "Join a room online or on your network, and how others reach you",
-			"run": func() -> void: _menu.push("Netplay", NetplayPage.new(_menu, _keyboard).rows()) },
-		{ "heading": "Settings", "label": "Emulator options",
+		{ "group": "Media", "label": "Magazines", "detail": "Scanned magazines, read page by page",
+			"run": func() -> void: _menu.push("Magazines", _magazine_rows()) },
+		{ "group": "Play", "label": "Emulator options",
 			"detail": "For every game: emulator, picture, decorations, rewind, saves…",
 			"run": _open_options.bind("", -1, "Emulator options") },
-		{ "label": "Audio", "detail": "The menu music: what plays, volume, web radios",
-			"run": func() -> void: _menu.push("Audio", await MusicPage.new(_menu, _keyboard).rows()) },
-		{ "label": "Screensaver", "detail": "When it starts, and what it shows",
-			"run": func() -> void: _menu.push("Screensaver", _screensaver.rows(_menu)) },
-		{ "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
+		{ "group": "Play", "label": "Achievements",
+			"detail": "Your RetroAchievements account and how achievements work",
+			"run": func() -> void: _menu.push("RetroAchievements", AchievementsPage.new(_menu, _keyboard).rows()) },
+		{ "group": "Play", "label": "Netplay", "detail": "Join a room online or on your network, and how others reach you",
+			"run": func() -> void: _menu.push("Netplay", NetplayPage.new(_menu, _keyboard).rows()) },
+		{ "group": "Play", "label": "BIOS files", "detail": _bios_summary(),
+			"run": func() -> void: _menu.push("BIOS files", _bios_rows()) },
+		{ "group": "Look & sound", "label": "Theme", "detail": "%s · %s" % [ThemeStore.chosen().get("name", _theme_id), _quality_line()],
 			"run": func() -> void: _menu.push("Theme", _theme_rows()) },
-		{ "label": "Add-ons", "detail": "Themes, scrapers, music and tools: installed, and more to get",
+		{ "group": "Look & sound", "label": "Audio", "detail": "The menu music: what plays, volume, web radios",
+			"run": func() -> void: _menu.push("Audio", await MusicPage.new(_menu, _keyboard).rows()) },
+		{ "group": "Look & sound", "label": "Screensaver", "detail": "When it starts, and what it shows",
+			"run": func() -> void: _menu.push("Screensaver", _screensaver.rows(_menu)) },
+		{ "group": "Get more", "label": "Add-ons", "detail": "Themes, scrapers, music and tools: installed, and more to get",
 			"run": func() -> void: _menu.push("Add-ons", _addons.rows()) },
-		{ "label": "Downloads", "detail": "Free games, ports, decorations and music from Batocera",
+		{ "group": "Get more", "label": "Downloads", "detail": "Free games, ports, decorations and music from Batocera",
 			"run": func() -> void:
 				_menu.notify("Reading…")
 				_menu.push("Downloads", await _downloads.rows()) },
-		{ "heading": "System", "label": "System settings",
+		{ "group": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
-		{ "label": "Batocera updates", "detail": "The version this box runs, and the newest",
+		{ "group": "System", "label": "Controllers", "detail": "Pads in use, Bluetooth, pairing a new one",
+			"run": func() -> void: _menu.push("Controllers", await ControllersPage.new(_menu).rows()) },
+		{ "group": "System", "label": "Network", "detail": "Wi-Fi and Ethernet",
+			"run": func() -> void: _menu.push("Network", await NetworkPage.new(_menu, _keyboard).rows()) },
+		{ "group": "System", "label": "Batocera updates", "detail": "The version this box runs, and the newest",
 			"run": func() -> void:
 				_menu.notify("Checking…")
 				_menu.push("Batocera updates", await _updates.rows()) },
-		{ "label": "Controllers", "detail": "Pads in use, Bluetooth, pairing a new one",
-			"run": func() -> void: _menu.push("Controllers", await ControllersPage.new(_menu).rows()) },
-		{ "label": "Network", "detail": "Wi-Fi and Ethernet",
-			"run": func() -> void: _menu.push("Network", await NetworkPage.new(_menu, _keyboard).rows()) },
 		{ "label": "About this box", "detail": "Batocera's version, the model, storage",
 			"run": func() -> void: _menu.push("About this box", _info_rows()) },
-		{ "label": "BIOS files", "detail": _bios_summary(),
-			"run": func() -> void: _menu.push("BIOS files", _bios_rows()) },
-		{ "heading": "Power", "label": "Switch to ES",
-			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
-		{ "label": "Restart", "detail": "Restart the console. Press A twice",
+		{ "group": "Power", "label": "Restart", "detail": "Restart the console. Press A twice",
 			"run": _power.bind("restart") },
-		{ "label": "Shut down", "detail": "Turn the console off. Press A twice", "danger": true,
+		{ "group": "Power", "label": "Shut down", "detail": "Turn the console off. Press A twice", "danger": true,
 			"run": _power.bind("shutdown") },
+		{ "group": "Power", "label": "Switch to ES",
+			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
 	]
 
 
@@ -2490,7 +2502,7 @@ func _bench() -> void:
 		var removed: String = Core.manage_user("remove", bench_id, "")
 		print("forma bench: users: add '%s', enter '%s' as %s; off list %s, %d unlisted, back %s; Start %d rows → %d (%s); admin '%s' %s, remove '%s', %d left" % [
 			added, entered, "Bench", off, unlisted, put_back, admin_rows, user_rows.size(),
-			", ".join(user_rows.filter(func(r: Dictionary) -> bool: return r.get("heading", "") == "Users" or r.label == "Add games").map(func(r: Dictionary) -> String: return r.label)),
+			", ".join(user_rows.map(func(r: Dictionary) -> String: return r.label)),
 			back, UsersPage.current().name, removed, Core.users().users.size()])
 	if test_library:
 		Core.set_setting("bench.check", { "a": 1 })
