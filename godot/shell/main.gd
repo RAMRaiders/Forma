@@ -53,8 +53,10 @@ var _unlocks: Unlocks
 var _status: StatusCorner
 var _last_song := ""
 var _cover: ColorRect
-## The boot picture's look, over everything while Forma starts (see `_boot_layer`).
-var _boot: ColorRect
+## Forma's boot screen, over everything while Forma starts (see `_boot_layer`).
+var _boot: Control
+## The theme in use, as listed (its name and version are on the boot screen).
+var _theme_info := {}
 var _menu: Menu
 var _keyboard: Keyboard
 var _system_settings: SettingsPages
@@ -124,17 +126,15 @@ func _ready() -> void:
 const SPLASH_DIR := "/userdata/splash"
 
 
-## Draws the boot picture (#321): Godot's own start screen (the project's boot splash: its image
-## at its own size, centred on its colour) at the console's real size, so from Batocera's logo
-## to the loading screen one picture shows, at one place. Off the main thread; only on Batocera.
+## Draws the boot picture (#321): Forma's boot screen (BootScreen) at the console's real size,
+## so from Batocera's logo to Forma's first screen one picture shows. Drawn again when what it
+## shows changes (the screen's size, a version, the theme). Only on Batocera.
 ## No screen is bigger than this (8K is 7680 wide): a size past it is a misread.
 const MAX_SCREEN := 8192
 
 
 func _draw_boot_picture() -> void:
-	var dir := OS.get_environment("FORMA_SPLASH_DIR")
-	if dir.is_empty():
-		dir = SPLASH_DIR
+	var dir := _splash_dir()
 	if not DirAccess.dir_exists_absolute(dir):
 		return
 	var screen_size := DisplayServer.screen_get_size()
@@ -147,23 +147,30 @@ func _draw_boot_picture() -> void:
 		var size := Vector2i(fb[0].to_int(), fb[1].to_int())
 		if size.x > 0 and size.y > 0 and size.x <= MAX_SCREEN and size.y <= MAX_SCREEN:
 			screen_size = size
-	var logo_path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
-	var colour := BOOT_COLOUR
-	var key := "%dx%d %s %s" % [screen_size.x, screen_size.y, logo_path, colour.to_html(false)]
+	var rows := _boot_rows()
+	var key := "%dx%d boot screen 1 %s" % [screen_size.x, screen_size.y, JSON.stringify(rows)]
 	var picture := dir.path_join("forma.png")
 	# What it was drawn for, to draw it again only when that changes (fbv shows only pictures).
 	var key_file := dir.path_join("forma.key")
 	if FileAccess.file_exists(picture) and FileAccess.get_file_as_string(key_file) == key:
 		return
-	var texture := load(logo_path) as Texture2D if not logo_path.is_empty() else null
-	var logo := texture.get_image() if texture else null
+	# The screen drawn once, off screen, at the console's size: one frame on the GPU.
+	var stage := SubViewport.new()
+	stage.size = screen_size
+	stage.transparent_bg = false
+	stage.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var screen := BootScreen.new()
+	stage.add_child(screen)
+	screen.build(Vector2(screen_size), rows)
+	add_child(stage)
+	await RenderingServer.frame_post_draw
+	var image := stage.get_texture().get_image()
+	stage.queue_free()
+	if image == null or image.is_empty():
+		printerr("forma: cannot draw the boot picture")
+		return
+	image.convert(Image.FORMAT_RGB8)
 	WorkerThreadPool.add_task(func() -> void:
-		var image := Image.create_empty(screen_size.x, screen_size.y, false, Image.FORMAT_RGBA8)
-		image.fill(colour)
-		if logo:
-			logo.convert(Image.FORMAT_RGBA8)
-			image.blend_rect(logo, Rect2i(Vector2i.ZERO, logo.get_size()), (screen_size - logo.get_size()) / 2)
-		image.convert(Image.FORMAT_RGB8)
 		# Written beside, then moved: a box that stops halfway never boots on half a picture.
 		var part := picture + ".part"
 		if image.save_png(part) != OK or DirAccess.rename_absolute(part, picture) != OK:
@@ -173,6 +180,26 @@ func _draw_boot_picture() -> void:
 		if f:
 			f.store_string(key)
 		print("forma: boot picture drawn at %dx%d" % [screen_size.x, screen_size.y]))
+
+
+## Where the boot picture goes (FORMA_SPLASH_DIR for tests).
+static func _splash_dir() -> String:
+	var dir := OS.get_environment("FORMA_SPLASH_DIR")
+	return SPLASH_DIR if dir.is_empty() else dir
+
+
+## The versions on the boot screen: Batocera's (on Batocera), Forma's, the theme's (once known).
+func _boot_rows() -> Array:
+	var rows := []
+	var batocera := FileAccess.open("/usr/share/batocera/batocera.version", FileAccess.READ)
+	if batocera:
+		# `43.1 2026/05/29 12:46`: the version is the first word.
+		rows.append(["Batocera", batocera.get_line().get_slice(" ", 0)])
+	rows.append(["Forma", Core.version() if Core.has_method("version") else "dev"])
+	if not _theme_info.is_empty():
+		rows.append(["Theme", "%s %s" % [_theme_info.get("name", _theme_info.get("id", "")),
+			_theme_info.get("version", "")]])
+	return rows
 
 
 ## How long the loading screen waits for the sync's first pass, from the core's start.
@@ -1319,47 +1346,37 @@ func _fit_stage() -> void:
 	_place_boot()
 
 
-## Godot's start screen once more, from Forma's first frame until its first screen is up: the
-## project's boot splash (its logo at its own size, centred on its colour), the look of the boot
-## picture that forma-standalone keeps under the window, so the screen stays one picture from
-## Batocera's boot to Forma's first screen (#321). Opaque: Forma's backdrop, warm-up and theme
-## start underneath it, out of sight.
-func _boot_layer() -> ColorRect:
-	var layer := ColorRect.new()
-	layer.color = BOOT_COLOUR
-	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
-	if not path.is_empty():
-		var logo := TextureRect.new()
-		logo.name = "Logo"
-		logo.texture = load(path)
-		logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		logo.stretch_mode = TextureRect.STRETCH_SCALE
-		layer.add_child(logo)
-	return layer
+## Forma's boot screen from Forma's first frame until its first screen is up: the boot picture
+## itself, which forma-standalone keeps under the window (so the screen stays one picture from
+## Batocera's boot to Forma's first screen, #321), or without one the screen drawn here. Opaque:
+## Forma's backdrop, warm-up and theme start underneath it, out of sight.
+func _boot_layer() -> Control:
+	var image := Image.load_from_file(_splash_dir().path_join("forma.png")) \
+			if FileAccess.file_exists(_splash_dir().path_join("forma.png")) else null
+	if image and not image.is_empty():
+		var picture := TextureRect.new()
+		picture.texture = ImageTexture.create_from_image(image)
+		picture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		picture.stretch_mode = TextureRect.STRETCH_SCALE
+		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return picture
+	var screen := BootScreen.new()
+	screen.build(get_viewport_rect().size, _boot_rows())
+	return screen
 
 
-## The boot picture's colour, RAMRaiders' dark blue. Not the project's boot splash colour: that
-## one is see-through and black, so that Godot's own start screen shows nothing (project.godot).
-const BOOT_COLOUR := Color(0, 0.0157, 0.0784)
-
-
-## The boot layer over the whole window, its logo at one screen pixel per pixel, whatever the
-## stage's scale (the boot picture is drawn that way, and Godot's start screen too).
+## The boot screen over the whole window. The picture is drawn at the screen's size: stretched
+## over the window, it is one screen pixel per pixel.
 func _place_boot() -> void:
 	if not is_instance_valid(_boot) or _boot.is_queued_for_deletion():
 		return
-	var view := get_viewport_rect().size
-	var window := Vector2(get_window().size)
+	var cover := get_viewport_rect().size / scale.x
 	_boot.position = Vector2.ZERO
-	_boot.size = view / scale.x
-	var logo := _boot.get_node_or_null("Logo") as TextureRect
-	if logo == null or window.x <= 0.0:
-		return
-	# Screen pixels per stage unit: the stage's own scale, then the window's over its view.
-	var pixels := scale.x * window.x / view.x
-	logo.size = logo.texture.get_size() / pixels
-	logo.position = ((_boot.size - logo.size) / 2).floor()
+	if _boot is BootScreen:
+		if not _boot.size.is_equal_approx(cover):
+			(_boot as BootScreen).lay_out(cover)
+	else:
+		_boot.size = cover
 
 
 # --- A game's video ----------------------------------------------------------------------------
@@ -1757,6 +1774,7 @@ func _use_theme(theme: Dictionary) -> bool:
 		_theme.queue_free()
 	_theme = made
 	_theme_id = theme.id
+	_theme_info = theme
 	_theme.id = theme.id
 	_theme.declared = theme.get("settings", []) if theme.get("settings") is Array else []
 	_theme.quality = ThemeStore.quality()
