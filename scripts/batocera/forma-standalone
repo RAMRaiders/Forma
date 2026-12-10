@@ -129,18 +129,38 @@ mkdir -p "$(dirname "$LOG")"
 # A Forma that cannot start hands the screen to EmulationStation rather than leaving it black.
 [ -x "$APP" ] || back_to_emulationstation "no Forma at $APP"
 wait_for 60 wlr-randr || back_to_emulationstation "no Wayland compositor"
-# The screen's mode, as EmulationStation's start script sets it: the video mode chosen (Forma's
-# Display settings, kept in Batocera's boot configuration), or the best one up to 1920x1080. Left
-# alone, a 4K TV stayed at its own 3840x2160 at 30 Hz: four times the pixels, half the frames.
+# The screen's mode: the video mode chosen (Forma's Display settings, kept in Batocera's boot
+# configuration, as EmulationStation's start script reads it), or Forma's default: the most
+# pixels up to 1920x1080, at the highest refresh up to 60 Hz. Left alone, a 4K TV stayed at its
+# own 3840x2160 at 30 Hz (four times the pixels, half the frames); Batocera's own pick at 1080p
+# is the first the TV lists, 120 Hz on some, twice the frames to draw.
 BOOTCONF=/boot/batocera-boot.conf
+default_mode() {
+    # `1920x1080.60000:1920x1080 60.000000 Hz`: size, then the refresh in thousandths of a hertz.
+    batocera-resolution listModes | awk -F'[x.:]' '
+        /^[0-9]+x[0-9]+\.[0-9]+:/ {
+            area = $1 * $2; hz = $3 / 1000
+            if (area > 1920 * 1080) next
+            # Up to 60 Hz the faster the better; past it, the slower the better.
+            rank = hz <= 60.5 ? 1000 + hz : 1000 - hz
+            if (area > best_area || (area == best_area && rank > best_rank)) {
+                best_area = area; best_rank = rank; best = $0
+            }
+        }
+        END { if (best != "") { split(best, f, ":"); print f[1] } }'
+}
 output="$(batocera-resolution currentOutput)"
 if [ -n "$output" ]; then
     mode="$(batocera-settings-get-master -f "$BOOTCONF" es.resolution)"
     if [ -n "$mode" ]; then
         log "screen: $output at $mode (chosen)"
+    else
+        mode="$(default_mode)"
+        log "screen: $output at ${mode:-the best up to 1920x1080} (default)"
+    fi
+    if [ -n "$mode" ]; then
         batocera-resolution --screen "$output" setMode "$mode" > /dev/null 2>&1
     else
-        log "screen: $output at the best mode up to 1920x1080"
         batocera-resolution --screen "$output" minTomaxResolution-secure > /dev/null 2>&1
     fi
 fi

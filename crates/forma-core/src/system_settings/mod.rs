@@ -112,7 +112,7 @@ const DEFS: &[Def] = &[
         key: "es.resolution",
         label: "Video mode",
         section: "Display",
-        description: "The display's resolution and refresh rate. Unset: the best up to 1920x1080.",
+        description: "The display's resolution and refresh rate. Unset: the best up to 1920x1080, at up to 60 Hz.",
         kind: Kind::VideoModes,
         applies: "reboot",
     },
