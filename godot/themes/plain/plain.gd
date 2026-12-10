@@ -159,6 +159,11 @@ var _caption_more: Label
 ## Where the selection is: on the categories' row, or on the band (or under it).
 var _cats_focused := false
 var _band_focused := true
+## A level was just shown (opened or come back to): its first selection moves into place, as
+## every step does, though Forma gives it without moving.
+var _entering := false
+## How far below its place a row that comes in starts.
+const RISE_IN := 80.0
 ## What the band holds now, to keep it as it is when it is shown again.
 var _band_holds := ""
 
@@ -790,6 +795,7 @@ func show_screen(which: String) -> void:
 
 func show_groups(items: Array, group_by: String) -> void:
 	_message.text = ""
+	_entering = true
 	_set_entries([], "")
 	_lay_rows(true)
 	# The categories themselves: their own row on the middle, nothing under it until one is
@@ -809,6 +815,7 @@ func show_groups(items: Array, group_by: String) -> void:
 
 func show_games(games: Array) -> void:
 	_message.text = ""
+	_entering = true
 	_cats_focused = false
 	_band_focused = true
 	_cats_from_path()
@@ -839,6 +846,8 @@ func _set_entries(entries: Array, kind: String) -> void:
 
 
 func select_group(index: int, animate: bool) -> void:
+	animate = animate or _entering
+	_entering = false
 	if _cats_focused:
 		_show_cats(_cat_items, index, true, animate)
 		return
@@ -862,6 +871,8 @@ func _name_band() -> void:
 func select_game(index: int, animate: bool) -> void:
 	if _entries.is_empty() or _entries_kind != "games" or (animate and index == _row_index):
 		return
+	animate = animate or _entering
+	_entering = false
 	var step := signi(index - _row_index) if _row_index >= 0 else 1
 	_select_row(index, animate)
 	_logos_ahead(index, step)
@@ -1003,6 +1014,9 @@ func _place_groups(animate: bool) -> void:
 	if _band_tween:
 		_band_tween.kill()
 	if animate:
+		# Coming in (a category opened): up from below as it shows.
+		if _band.modulate.a < 0.05 and band_alpha > 0.0:
+			_band.position.y = band_y + RISE_IN
 		_band_tween = _band.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 		_band_tween.tween_property(_band, "scale", band_scale, MOVE * 1.5)
 		_band_tween.tween_property(_band, "position:y", band_y, MOVE * 1.5)
@@ -1135,7 +1149,7 @@ func _lay_rows(animate: bool) -> void:
 			row = _row_for(entry, key)
 			_rows[key] = row
 			# From below in a preview or going down; from above going up.
-			row.position = target + Vector2(0, ROW_HEIGHT * 0.5)
+			row.position = target + Vector2(0, RISE_IN)
 			row.scale = Vector2.ONE * place[1]
 			row.modulate.a = 0.0
 		if row.tween:
