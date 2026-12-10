@@ -49,6 +49,7 @@ var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
 var _store: StorePage
+var _picker: PickScreen
 ## What a game earned, shown after it.
 var _unlocks: Unlocks
 var _status: StatusCorner
@@ -109,7 +110,7 @@ func _ready() -> void:
 	_show_user()
 	# More than the admin: who plays is asked first (B keeps the one in last).
 	if UsersPage.others() and OS.get_environment("FORMA_BENCH") != "1":
-		_menu.open("Who's playing?", UsersPage.new(_menu, _keyboard).who_rows(_entered))
+		UsersPage.new(_menu, _keyboard, _picker).who(_entered, _picker.close)
 	print("forma: %d systems, view %s, ready in %d ms" % [systems.size(), view, Time.get_ticks_msec() - started])
 	_tell_ready()
 	_screensaver.apply()
@@ -421,6 +422,13 @@ func _build() -> void:
 	# Over the menu: it answers what the menu asks.
 	_keyboard = Keyboard.new()
 	add_child(_keyboard)
+	_picker = PickScreen.new()
+	_picker.hooks = {
+		"blocked": _keyboard.is_open,
+		"opened": func() -> void: move_child(_keyboard, -1),
+	}
+	add_child(_picker)
+	move_child(_picker, _keyboard.get_index())
 	_screensaver = Screensaver.new()
 	# While it shows, the theme rests: whatever moves by itself stops.
 	_screensaver.visibility_changed.connect(func() -> void:
@@ -628,18 +636,23 @@ func _start_rows() -> Array:
 
 ## Every option of the Start menu that the user in may open, each with its group, in order.
 func _start_items() -> Array:
-	var users := UsersPage.new(_menu, _keyboard)
+	var users := UsersPage.new(_menu, _keyboard, _picker)
 	var me := UsersPage.current()
 	var own := []
 	if UsersPage.others():
 		own.append({ "group": "Users", "label": "Switch user", "detail": "%s is playing: another enters" % me.name,
-			"run": func() -> void: _menu.push("Switch user", users.who_rows(_entered)) })
+			"run": func() -> void:
+				_menu.close()
+				users.who(_entered, _picker.close) })
 	if me.admin:
 		own.append({ "group": "Users", "label": "Manage users", "detail": "Who plays here: add or remove them, and your PIN",
 			"run": func() -> void: _menu.push("Users", users.manage_rows()) })
 	else:
 		own.append({ "group": "Users", "label": "Add games", "detail": "Put back on your list the games you took off it",
 			"run": func() -> void: _menu.push("Add games", users.my_games_rows(systems)) })
+		var mine := users.picture_row(me, _show_user)
+		mine.label = "Your picture"
+		own.append(mine.merged({ "group": "Users" }))
 	var items := _all_start_items()
 	var at := items.find_custom(func(r: Dictionary) -> bool: return r.get("group", "") == "System")
 	for i in own.size():
@@ -1485,8 +1498,13 @@ func _tell_ready() -> void:
 
 
 ## Who is playing, in the status: only where there is more than the admin to tell apart.
+func _exit_tree() -> void:
+	Avatars.forget()
+
+
 func _show_user() -> void:
-	_status.set_user(UsersPage.current().get("name", "") if UsersPage.others() else "")
+	var me := UsersPage.current()
+	_status.set_user(me.get("name", "") if UsersPage.others() else "", Avatars.of(me) if UsersPage.others() else "")
 
 
 ## Another user entered: their games, from the top of the view.
@@ -2512,7 +2530,7 @@ func _bench() -> void:
 		_use_theme(themes[0])
 		await _theme.warm_up([], [])
 		_reshow_theme()
-	var users := UsersPage.new(_menu, _keyboard)
+	var users := UsersPage.new(_menu, _keyboard, _picker)
 	print("forma bench: users: %s in, manage %d rows" % [UsersPage.current().name, users.manage_rows().size()])
 	if test_library:
 		var admin_rows := _start_rows().size()

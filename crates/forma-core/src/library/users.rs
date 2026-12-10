@@ -29,6 +29,8 @@ pub(crate) const PER_USER: [&str; 4] = [
 
 /// The longest a user's name may be.
 const NAME_MAX: usize = 24;
+/// The longest a picture's name may be.
+const AVATAR_MAX: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -39,6 +41,8 @@ pub struct User {
     pub admin: bool,
     /// Whether entering as them asks for a PIN.
     pub pin: bool,
+    /// Their picture: the name of one of Forma's own; None until one is chosen.
+    pub avatar: Option<String>,
 }
 
 /// The user whose games are worked out now, and whether they are the admin.
@@ -79,7 +83,7 @@ impl Library {
     /// Every user, the admin first, then by name.
     pub fn users(&self) -> Result<Vec<User>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, name, admin, pin IS NOT NULL FROM user
+            "SELECT id, name, admin, pin IS NOT NULL, avatar FROM user
              ORDER BY admin DESC, name COLLATE NOCASE",
         )?;
         let users = stmt
@@ -89,6 +93,7 @@ impl Library {
                     name: r.get(1)?,
                     admin: r.get(2)?,
                     pin: r.get(3)?,
+                    avatar: r.get(4)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -132,7 +137,30 @@ impl Library {
             name: name.to_owned(),
             admin: false,
             pin: false,
+            avatar: None,
         })
+    }
+
+    /// Sets a user's picture (the admin too): the name of one of Forma's own, lower-case
+    /// letters, digits and dashes; empty takes it off.
+    pub fn set_avatar(&mut self, id: i64, avatar: &str) -> Result<()> {
+        let avatar = avatar.trim();
+        if avatar.chars().count() > AVATAR_MAX
+            || !avatar
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            return Err(invalid(format!("no picture `{avatar}`")));
+        }
+        let value = Some(avatar).filter(|a| !a.is_empty());
+        if self.conn.execute(
+            "UPDATE user SET avatar = ?2 WHERE id = ?1",
+            params![id, value],
+        )? == 0
+        {
+            return Err(invalid(format!("no user {id}")));
+        }
+        Ok(())
     }
 
     /// Renames a user (the admin too), keeping names unique.
