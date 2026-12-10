@@ -127,6 +127,10 @@ const SPLASH_DIR := "/userdata/splash"
 ## Draws the boot picture (#321): Godot's own start screen (the project's boot splash: its image
 ## at its own size, centred on its colour) at the console's real size, so from Batocera's logo
 ## to the loading screen one picture shows, at one place. Off the main thread; only on Batocera.
+## No screen is bigger than this (8K is 7680 wide): a size past it is a misread.
+const MAX_SCREEN := 8192
+
+
 func _draw_boot_picture() -> void:
 	var dir := OS.get_environment("FORMA_SPLASH_DIR")
 	if dir.is_empty():
@@ -134,9 +138,15 @@ func _draw_boot_picture() -> void:
 	if not DirAccess.dir_exists_absolute(dir):
 		return
 	var screen_size := DisplayServer.screen_get_size()
-	var fb := FileAccess.get_file_as_string("/sys/class/graphics/fb0/virtual_size").strip_edges().split(",")
-	if fb.size() == 2 and fb[0].to_int() > 0 and fb[1].to_int() > 0:
-		screen_size = Vector2i(fb[0].to_int(), fb[1].to_int())
+	# Its first line only: a sysfs file says it is 4096 bytes long whatever it holds, and
+	# get_file_as_string reads that many, the rest whatever was in memory ("1920,10804" made a
+	# picture ten times too tall; a height in the billions crashed Forma).
+	var file := FileAccess.open("/sys/class/graphics/fb0/virtual_size", FileAccess.READ)
+	var fb := file.get_line().strip_edges().split(",") if file else PackedStringArray()
+	if fb.size() == 2 and fb[0].is_valid_int() and fb[1].is_valid_int():
+		var size := Vector2i(fb[0].to_int(), fb[1].to_int())
+		if size.x > 0 and size.y > 0 and size.x <= MAX_SCREEN and size.y <= MAX_SCREEN:
+			screen_size = size
 	var logo_path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
 	var colour: Color = ProjectSettings.get_setting("application/boot_splash/bg_color", Color.BLACK)
 	var key := "%dx%d %s %s" % [screen_size.x, screen_size.y, logo_path, colour.to_html(false)]
