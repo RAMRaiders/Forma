@@ -48,6 +48,7 @@ var _hints: FormaHints
 var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
+var _store: StorePage
 ## What a game earned, shown after it.
 var _unlocks: Unlocks
 var _status: StatusCorner
@@ -451,8 +452,10 @@ func _build() -> void:
 			return [{ "label": "It cannot be used: see Forma's log" }],
 		"changed": func(category) -> void:
 			if category == "theme" and _menu.showing() == "Theme":
-				_menu.refresh(_theme_rows()),
+				_menu.refresh(_theme_rows())
+			_store.again(),
 	}
+	_store = StorePage.new(_menu, _addons, _downloads)
 	_viewer = Viewer.new()
 	_viewer.hooks = { "see_through": _see_through }
 	_unlocks = Unlocks.new()
@@ -596,7 +599,7 @@ func _bios_rows() -> Array:
 
 
 ## What only the admin may open: the pool's and the box's settings.
-const ADMIN_ONLY := ["Scraper", "Add-ons", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "Downloads", "System settings", "Controllers", "Network"]
+const ADMIN_ONLY := ["Scraper", "Get more", "Emulator options", "Theme", "Audio", "Screensaver", "Batocera updates", "System settings", "Controllers", "Network"]
 
 
 ## The Start menu: a few entries, each opening its related options (a group's detail names
@@ -674,12 +677,10 @@ func _all_start_items() -> Array:
 			"run": func() -> void: _menu.push("Audio", await MusicPage.new(_menu, _keyboard).rows()) },
 		{ "group": "Look & sound", "label": "Screensaver", "detail": "When it starts, and what it shows",
 			"run": func() -> void: _menu.push("Screensaver", _screensaver.rows(_menu)) },
-		{ "group": "Get more", "label": "Add-ons", "detail": "Themes, scrapers, music and tools: installed, and more to get",
-			"run": func() -> void: _menu.push("Add-ons", _addons.rows()) },
-		{ "group": "Get more", "label": "Downloads", "detail": "Free games, ports, decorations and music from Batocera",
+		{ "label": StorePage.TITLE, "detail": "Games, themes, music, decorations, scrapers and tools: installed, and more to get",
 			"run": func() -> void:
 				_menu.notify("Reading…")
-				_menu.push("Downloads", await _downloads.rows()) },
+				_menu.push(StorePage.TITLE, await _store.rows()) },
 		{ "group": "System", "label": "System settings",
 			"detail": "Display, audio, language, region, storage",
 			"run": func() -> void: _menu.push("System settings", _system_settings.rows()) },
@@ -2420,9 +2421,12 @@ func _bench() -> void:
 	Core.set_setting("screensaver", null)
 	var update_rows := await _updates.rows()
 	print("forma bench: updates %d rows, first %s · %s" % [update_rows.size(), update_rows[0].label, update_rows[0].get("detail", "")])
-	var download_rows := await _downloads.rows()
-	print("forma bench: downloads %s" % ", ".join(download_rows.map(func(r: Dictionary) -> String:
+	var store_rows := await _store.rows()
+	print("forma bench: store %s" % ", ".join(store_rows.map(func(r: Dictionary) -> String:
 		return "%s (%s)" % [r.label, r.get("detail", "")])))
+	for kind: Array in StorePage.KINDS:
+		var inside := await _store._kind_rows(kind)
+		print("forma bench: store %s: %d rows, first %s" % [kind[0], inside.size(), inside[0].label])
 	if OS.has_environment("FORMA_BATOCERA_STORE"):
 		var everything := await _downloads._category("All", func(_p: Dictionary) -> bool: return true)
 		var installed = await Core.task(Core.downloads("install", "atari2600-amoeba-jump"), func(m: String) -> void:
@@ -2474,7 +2478,7 @@ func _bench() -> void:
 	print("forma bench: unlocks card shown %s, %d×%d, %d rows; progress %s; profile: %s · %s" % [_unlocks.visible,
 		_unlocks.size.x, _unlocks.size.y, _unlocks.get_child(0).get_child_count() if _unlocks.get_child_count() > 0 else 0,
 		Core.ra_progress(games[game_index].id) if not games.is_empty() else null, profile[0].label, profile[0].get("detail", "")])
-	var addon_rows := _addons.rows()
+	var addon_rows := await _store._installed_rows()
 	print("forma bench: add-ons %d rows, first %s · %s" % [addon_rows.size(), addon_rows[0].label, addon_rows[0].get("detail", "")])
 	if test_library:
 		# A theme add-on, made here: a pack holding a theme.json that runs Plain's script.
@@ -2490,7 +2494,7 @@ func _bench() -> void:
 			"id": "bench-theme", "name": "Bench theme", "version": "1.0.0", "category": "theme",
 			"theme": { "pack": "theme.pck", "contract": 1 } }))
 		var listed: Array = ThemeStore.themes().map(func(t: Dictionary) -> String: return "%s %s" % [t.id, t.get("version", "")])
-		var added := _addons.rows()
+		var added := await _store._installed_rows()
 		Core.addon_change("enable", { "id": "bench-theme", "on": false })
 		var off := ThemeStore.themes().size()
 		Core.addon_change("enable", { "id": "bench-theme", "on": true })

@@ -1,6 +1,6 @@
-# Start → Add-ons (the admin's): what is installed, by category (themes, scrapers, music,
-# tools), each turned on or off, set up, opened, updated or removed; and getting more from
-# Forma's catalogue or from a link. Themes are add-ons too: Start → Theme chooses among them,
+# Forma's add-ons (the admin's), as Start → Get more lists them (StorePage): an installed one
+# turned on or off, set up, opened, updated or removed; the catalogue's, each checked before it
+# is installed; anyone's, from a link. Themes are add-ons too: Start → Theme chooses among them,
 # and gets more through here, its category alone.
 class_name AddonsPage
 extends RefCounted
@@ -10,7 +10,7 @@ const CATEGORIES := [["theme", "Themes"], ["scraper", "Scrapers"], ["music", "Mu
 var _menu: Menu
 var _keyboard: Keyboard
 ## What it asks of main: `theme_rows(id) -> Array` (a theme's page in Start → Theme), and
-## `changed(category)` once an add-on came, went or changed.
+## `changed(category)` once an add-on came, went or changed (installed, updated, removed too).
 var hooks := {}
 
 
@@ -32,34 +32,13 @@ static func _version(a: Dictionary) -> String:
 	return v if v is String and v != "0.0.0" else ""
 
 
-static func _installed() -> Array:
+static func installed() -> Array:
 	var got = Core.addons()
 	return got if got is Array else []
 
 
-func rows() -> Array:
-	var all := _installed()
-	var out := []
-	for c: Array in CATEGORIES:
-		var mine := all.filter(func(a: Dictionary) -> bool: return a.get("category") == c[0])
-		for i in mine.size():
-			out.append(_addon_row(mine[i], c[1] if i == 0 else ""))
-	# One whose addon.json cannot be read has no category: it is listed with why.
-	var broken := all.filter(func(a: Dictionary) -> bool: return a.get("category") == null)
-	for i in broken.size():
-		out.append(_addon_row(broken[i], "Cannot be read" if i == 0 else ""))
-	if all.is_empty():
-		out.append({ "heading": "Installed", "label": "None yet", "detail": "Get some below" })
-	out.append({ "heading": "More", "label": "Get add-ons…", "detail": "From Forma's catalogue, each checked before it is installed",
-		"run": func() -> void:
-			_menu.notify("Asking the catalogue…")
-			_menu.push("Get add-ons", await catalogue_rows("")) })
-	out.append({ "label": "From a link…", "detail": "An add-on package anyone made: you are asked first",
-		"run": func() -> void: _menu.push("From a link", link_rows("add-on")) })
-	return out
-
-
-func _addon_row(a: Dictionary, heading: String) -> Dictionary:
+## An installed add-on's row: its version and state; A opens its page.
+func installed_row(a: Dictionary, heading: String) -> Dictionary:
 	var state: String
 	if a.get("problem") is String:
 		state = "Cannot run: " + a.problem
@@ -76,7 +55,7 @@ func _addon_row(a: Dictionary, heading: String) -> Dictionary:
 
 ## One add-on: what it is and may do, on or off, its settings, its pages, update, remove.
 func _one_rows(id: String) -> Array:
-	var found := _installed().filter(func(x: Dictionary) -> bool: return x.id == id)
+	var found := installed().filter(func(x: Dictionary) -> bool: return x.id == id)
 	if found.is_empty():
 		return [{ "label": "It is no longer installed" }]
 	var a: Dictionary = found[0]
@@ -125,7 +104,7 @@ func _one_rows(id: String) -> Array:
 		out.append({ "label": "Sites it may reach", "detail": ", ".join(a.hosts) })
 	if a.get("update") is String:
 		out.append({ "heading": "Version", "label": "Update to %s" % a.update, "detail": "From Forma's catalogue",
-			"run": func() -> void: await _install(a.name, id, false, true) })
+			"run": func() -> void: await install(a.name, id, false, true) })
 	out.append({ "heading": "" if a.get("update") is String else "Version", "label": "Remove", "danger": true,
 		"detail": "Takes it off the box",
 		"run": func() -> void: _menu.push("Remove %s?" % a.name, [
@@ -140,8 +119,6 @@ func _one_rows(id: String) -> Array:
 				_menu.back()
 				_menu.back()
 				_changed(a)
-				if _menu.showing() == "Add-ons":
-					_menu.refresh(rows())
 				_menu.notify("%s removed" % a.name) },
 		]) })
 	return out
@@ -169,25 +146,29 @@ func catalogue_rows(only: String) -> Array:
 			continue
 		var mine: Array = got.addons.filter(func(e: Dictionary) -> bool: return e.category == c[0])
 		for i in mine.size():
-			var entry: Dictionary = mine[i]
-			var state: String
-			if not entry.runsHere:
-				state = "Needs another Forma"
-			elif not entry.installed is String:
-				state = "A to install"
-			elif entry.update:
-				state = "A to update from %s" % entry.installed
-			else:
-				state = "Installed"
-			var bits := [entry.version, entry.author if entry.get("author") is String else "", state]
-			out.append({ "heading": c[1] if i == 0 and only == "" else "", "label": entry.name,
-				"detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
-				"run": func() -> void:
-					if state == "A to install" or state.begins_with("A to update"):
-						_menu.push(entry.name, _offer_rows(entry, only)) })
+			out.append(entry_row(mine[i], c[1] if i == 0 and only == "" else "", only))
 	if out.is_empty() or (out.size() == 1 and got.get("stale", false)):
 		out.append({ "label": "Nothing in the catalogue yet" if only == "" else "No %s in the catalogue yet" % category_label(only).to_lower() })
 	return out
+
+
+## A catalogue entry's row: version, author and what A does (install, update, nothing).
+func entry_row(entry: Dictionary, heading: String, only: String) -> Dictionary:
+	var state: String
+	if not entry.runsHere:
+		state = "Needs another Forma"
+	elif not entry.installed is String:
+		state = "A to install"
+	elif entry.update:
+		state = "A to update from %s" % entry.installed
+	else:
+		state = "Installed"
+	var bits := [entry.version, entry.author if entry.get("author") is String else "", state]
+	return { "heading": heading, "label": entry.name,
+		"detail": " · ".join(bits.filter(func(b: String) -> bool: return b != "")),
+		"run": func() -> void:
+			if state == "A to install" or state.begins_with("A to update"):
+				_menu.push(entry.name, _offer_rows(entry, only)) }
 
 
 ## Before installing: what it is and what it may do; Cancel is where A lands.
@@ -200,7 +181,7 @@ func _offer_rows(entry: Dictionary, only: String) -> Array:
 		"detail": entry.description if entry.get("description") is String else "",
 		"run": func() -> void:
 			_menu.back()
-			await _install(entry.name, entry.id, false, entry.installed is String)
+			await install(entry.name, entry.id, false, entry.installed is String)
 			if _menu.showing() in ["Get add-ons", "Get themes"]:
 				_menu.refresh(await catalogue_rows(only)) })
 	for i in may.size():
@@ -219,11 +200,11 @@ func link_rows(what: String) -> Array:
 				if not url is String or url.strip_edges() in ["", "https://"]:
 					return
 				_menu.back()
-				await _install("The %s" % what, url.strip_edges(), true, false) },
+				await install("The %s" % what, url.strip_edges(), true, false) },
 	]
 
 
-func _install(name: String, source: String, link: bool, update: bool) -> void:
+func install(name: String, source: String, link: bool, update: bool) -> void:
 	_menu.notify("Downloading %s…" % name)
 	var done = await Core.task(Core.addon_install(source, link))
 	if not done is Dictionary or done.has("error"):
