@@ -43,6 +43,7 @@ wait_for() {
 back_to_emulationstation() {
     log "handing the screen back to EmulationStation: $1"
     drop_backdrop
+    [ -n "$screen_watch" ] && stop_watching_screen
     stop_music
     # As labwc's autostart starts it.
     # Two lines: backgrounding `cd && nohup …` would leave a copy of this script as its parent.
@@ -149,21 +150,55 @@ default_mode() {
         }
         END { if (best != "") { split(best, f, ":"); print f[1] } }'
 }
-output="$(batocera-resolution currentOutput)"
-if [ -n "$output" ]; then
+# The mode for the screen now: the chosen one, or the default. `$1` says why, for the log.
+set_screen_mode() {
+    local output mode
+    output="$(batocera-resolution currentOutput)"
+    [ -n "$output" ] || return 0
     mode="$(batocera-settings-get-master -f "$BOOTCONF" es.resolution)"
-    if [ -n "$mode" ]; then
-        log "screen: $output at $mode (chosen)"
-    else
-        mode="$(default_mode)"
-        log "screen: $output at ${mode:-the best up to 1920x1080} (default)"
-    fi
+    [ -n "$mode" ] || mode="$(default_mode)"
+    # Already in it: nothing to do (a reconnect that kept the mode).
+    [ -n "$mode" ] && [ "$(batocera-resolution --screen "$output" currentMode)" = "$mode" ] && return 0
+    log "screen ($1): $output at ${mode:-the best up to 1920x1080}"
     if [ -n "$mode" ]; then
         batocera-resolution --screen "$output" setMode "$mode" > /dev/null 2>&1
     else
         batocera-resolution --screen "$output" minTomaxResolution-secure > /dev/null 2>&1
     fi
-fi
+}
+set_screen_mode start
+
+# A TV that reconnects (turned off and on, its input switched, its HDMI settings changed, the
+# cable plugged again) comes back in its own preferred mode: a 4K TV at 3840x2160 at 30 Hz
+# again. Forma's mode is set again then, as at the start; not during a game, whose mode is
+# Batocera's (it puts the screen back when the game ends). udev's events, not a poll: nothing
+# runs in between.
+screen_watch=
+watch_screen() {
+    command -v udevadm > /dev/null || return 0
+    (
+        udevadm monitor --udev --subsystem-match=drm 2> /dev/null | while read -r line; do
+            case "$line" in *" change "*) ;; *) continue ;; esac
+            # One reconnect sends several events: the last one, then a moment for labwc.
+            while read -r -t 2 _; do :; done
+            # A game: Batocera's launcher by its process name (not its command line, which a
+            # shell that only mentions it would match too).
+            pgrep -x 'emulatorlaunch|emulatorlauncher' > /dev/null && continue
+            set_screen_mode reconnected
+        done
+    ) &
+    screen_watch=$!
+}
+stop_watching_screen() {
+    [ -n "$screen_watch" ] || return 0
+    pkill -P "$screen_watch" 2> /dev/null
+    kill "$screen_watch" 2> /dev/null
+    pkill -f "udevadm monitor --udev --subsystem-match=drm" 2> /dev/null
+    screen_watch=
+}
+watch_screen
+# Stopped (the service's stop), the watcher goes too: its `udevadm monitor` would wait on.
+trap 'stop_watching_screen; exit 0' TERM INT
 # Forma's boot screen (#321), drawn by Forma at the console's size (main.gd), under everything
 # from the moment the compositor is up until Forma is ready: where EmulationStation showed its
 # loading screen. No black screen while Forma loads, and Forma's window opens on the same picture
