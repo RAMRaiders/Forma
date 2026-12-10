@@ -9,6 +9,7 @@
 mod device;
 pub mod es_input;
 mod gamepad;
+mod remote;
 
 use std::time::{Duration, Instant};
 

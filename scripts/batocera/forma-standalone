@@ -168,6 +168,24 @@ set_screen_mode() {
 }
 set_screen_mode start
 
+# The TV's remote (HDMI-CEC; SIMPLINK, Anynet+, Bravia Sync…): the TV sends its buttons only to
+# a device that has told it what it is. Forma does, as a player named Forma, on each adapter
+# connected to a screen (one with a physical address). Its arrows then reach Forma as a
+# keyboard's; OK and Back the core reads from the adapter's device itself. Not made the TV's
+# input: a box that restarts while the TV shows something else does not take it over.
+announce_to_tv() {
+    command -v cec-ctl > /dev/null || return 0
+    local cec address
+    for cec in /dev/cec*; do
+        [ -e "$cec" ] || continue
+        address="$(cec-ctl -d "$cec" 2> /dev/null | sed -n 's/.*Physical Address *: *//p' | head -1)"
+        case "$address" in "" | f.f.f.f) continue ;; esac
+        cec-ctl -d "$cec" --playback --osd-name Forma > /dev/null 2>&1 &&
+            log "TV remote: $cec ($address) as the player Forma"
+    done
+}
+announce_to_tv
+
 # A TV that reconnects (turned off and on, its input switched, its HDMI settings changed, the
 # cable plugged again) comes back in its own preferred mode: a 4K TV at 3840x2160 at 30 Hz
 # again. Forma's mode is set again then, as at the start; not during a game, whose mode is
@@ -185,6 +203,7 @@ watch_screen() {
             # shell that only mentions it would match too).
             pgrep -x 'emulatorlaunch|emulatorlauncher' > /dev/null && continue
             set_screen_mode reconnected
+            announce_to_tv
         done
     ) &
     screen_watch=$!

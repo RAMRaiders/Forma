@@ -51,8 +51,10 @@ impl Drop for InputHandle {
 pub fn spawn(
     options: InputOptions,
     mappings: String,
-    mut on_event: impl FnMut(InputEvent) + Send + 'static,
+    on_event: impl FnMut(InputEvent) + Send + 'static,
 ) -> Result<InputHandle, String> {
+    // Shared with the TV remotes' threads (super::remote).
+    let on_event: Arc<Mutex<dyn FnMut(InputEvent) + Send>> = Arc::new(Mutex::new(on_event));
     let paused = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let controllers = Arc::new(Mutex::new(Vec::new()));
@@ -60,6 +62,7 @@ pub fn spawn(
 
     let thread = {
         let (paused, stop, controllers) = (paused.clone(), stop.clone(), controllers.clone());
+        let on_event = on_event.clone();
         std::thread::Builder::new()
             .name("forma-input".into())
             .spawn(move || {
@@ -123,9 +126,14 @@ pub fn spawn(
                             }
                             _ => None,
                         };
-                        produced.into_iter().flatten().for_each(&mut on_event);
+                        let mut send = on_event.lock().unwrap_or_else(PoisonError::into_inner);
+                        produced.into_iter().flatten().for_each(&mut *send);
                     }
-                    mapper.tick(now).into_iter().for_each(&mut on_event);
+                    let ticks = mapper.tick(now);
+                    if !ticks.is_empty() {
+                        let mut send = on_event.lock().unwrap_or_else(PoisonError::into_inner);
+                        ticks.into_iter().for_each(&mut *send);
+                    }
                 }
             })
             .map_err(|e| e.to_string())?
@@ -134,6 +142,7 @@ pub fn spawn(
     ready_rx
         .recv()
         .map_err(|_| "input thread exited before starting".to_owned())??;
+    super::remote::spawn(paused.clone(), on_event);
     Ok(InputHandle {
         paused,
         stop,
