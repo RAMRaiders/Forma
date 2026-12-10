@@ -148,7 +148,7 @@ func _draw_boot_picture() -> void:
 		if size.x > 0 and size.y > 0 and size.x <= MAX_SCREEN and size.y <= MAX_SCREEN:
 			screen_size = size
 	var logo_path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
-	var colour: Color = ProjectSettings.get_setting("application/boot_splash/bg_color", Color.BLACK)
+	var colour := BOOT_COLOUR
 	var key := "%dx%d %s %s" % [screen_size.x, screen_size.y, logo_path, colour.to_html(false)]
 	var picture := dir.path_join("forma.png")
 	# What it was drawn for, to draw it again only when that changes (fbv shows only pictures).
@@ -1326,7 +1326,7 @@ func _fit_stage() -> void:
 ## start underneath it, out of sight.
 func _boot_layer() -> ColorRect:
 	var layer := ColorRect.new()
-	layer.color = ProjectSettings.get_setting("application/boot_splash/bg_color", Color.BLACK)
+	layer.color = BOOT_COLOUR
 	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var path: String = ProjectSettings.get_setting("application/boot_splash/image", "")
 	if not path.is_empty():
@@ -1337,6 +1337,11 @@ func _boot_layer() -> ColorRect:
 		logo.stretch_mode = TextureRect.STRETCH_SCALE
 		layer.add_child(logo)
 	return layer
+
+
+## The boot picture's colour, RAMRaiders' dark blue. Not the project's boot splash colour: that
+## one is see-through and black, so that Godot's own start screen shows nothing (project.godot).
+const BOOT_COLOUR := Color(0, 0.0157, 0.0784)
 
 
 ## The boot layer over the whole window, its logo at one screen pixel per pixel, whatever the
