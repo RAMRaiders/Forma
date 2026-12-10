@@ -439,9 +439,11 @@ func _build() -> void:
 	_screensaver.hooks = {
 		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open() or _viewer.is_open(),
 		"active": func(on: bool) -> void:
-			# Nothing of Forma's own over it (who plays, pads, connection, the hints); the
-			# theme's video goes while it shows, and all comes back after.
+			# Nothing of Forma's own over it (who plays, pads, connection, the hints, the
+			# background jobs' cards); the theme's video goes while it shows, and all comes
+			# back after.
 			_status.visible = not on and screen != Screen.PLAYING
+			_jobs.visible = not on
 			if on:
 				_hints_shown = _hints.visible
 				_hints.visible = false

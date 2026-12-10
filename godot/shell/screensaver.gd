@@ -379,7 +379,7 @@ func _show_info(game: Dictionary) -> void:
 	_name.text = game.name
 	_name.add_theme_font_size_override("font_size", 52)
 	_name.visible = true
-	var year := str(game.get("release_date", "")).left(4)
+	var year := str(game.get("releaseDate", "")).left(4)
 	var line := PackedStringArray([year] if year.is_valid_int() else [])
 	line.append(hooks.system_name.call(game.system) if hooks.has("system_name") else game.system)
 	_system.text = "  ·  ".join(line)
@@ -394,7 +394,8 @@ func _show_info(game: Dictionary) -> void:
 	tween.tween_property(_info, "position:y", 0.0, 0.6)
 	var run := _run
 	var at := _at
-	_art(game, ["boxart"], int(BOX_ROOM.x), func(texture: Texture2D) -> void:
+	# The front of the box: Batocera's scrapes keep it as the thumbnail (as Plain shows it).
+	_art(game, ["boxart", "thumbnail"], int(BOX_ROOM.x), func(texture: Texture2D) -> void:
 		if run != _run or at != _at:
 			return
 		_box.texture = texture
