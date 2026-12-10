@@ -120,21 +120,32 @@ func _ready() -> void:
 		_bench()
 
 
-## Batocera shows the user's own boot picture from here in place of its video (its S28splash, with
-## fbv, at the console's size and never enlarged); the folder survives Batocera's updates.
-## forma-standalone then keeps it under Forma's window, which opens on the same look, until ready.
-const SPLASH_DIR := "/userdata/splash"
+## Forma's boot picture: under Forma's window from the compositor's start (forma-standalone,
+## swaybg) and Forma's first frame until its first screen, where EmulationStation showed its
+## loading screen. Forma's own folder, not Batocera's /userdata/splash: Batocera's boot (its logo,
+## its video) stays Batocera's.
+const SPLASH_DIR := "/userdata/system/forma/boot"
+## Where Forma drew it before: there it took the place of Batocera's boot video. Taken away.
+const OLD_SPLASH := "/userdata/splash"
 
 
 ## Draws the boot picture (#321): Forma's boot screen (BootScreen) at the console's real size,
-## so from Batocera's logo to Forma's first screen one picture shows. Drawn again when what it
-## shows changes (the screen's size, a version, the theme). Only on Batocera.
+## so from the compositor's start to Forma's first screen one picture shows. Drawn again when
+## what it shows changes (the screen's size, a version, the theme). Only on Batocera.
 ## No screen is bigger than this (8K is 7680 wide): a size past it is a misread.
 const MAX_SCREEN := 8192
 
 
 func _draw_boot_picture() -> void:
 	var dir := _splash_dir()
+	if dir == SPLASH_DIR:
+		# Only on Batocera (its folder there), made the first time.
+		if not DirAccess.dir_exists_absolute(OLD_SPLASH):
+			return
+		for old in ["forma.png", "forma.key"]:
+			if FileAccess.file_exists(OLD_SPLASH.path_join(old)):
+				DirAccess.remove_absolute(OLD_SPLASH.path_join(old))
+		DirAccess.make_dir_recursive_absolute(dir)
 	if not DirAccess.dir_exists_absolute(dir):
 		return
 	var screen_size := DisplayServer.screen_get_size()
