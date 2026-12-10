@@ -127,6 +127,8 @@ impl Cache {
         // Newer than this romdex (an update rolled back): used as it is, and kept for the
         // newer one to come back to.
         conn.execute_batch(RA_SCHEMA)?;
+        // Finds a moved file's hashes by its size and time (see `follow`).
+        conn.execute_batch("CREATE INDEX IF NOT EXISTS hash_stamp ON hash (size, mtime_ns);")?;
         Ok(Self { conn })
     }
 
@@ -167,8 +169,56 @@ impl Cache {
         Ok(())
     }
 
-    /// What is cached for the file, if it has not changed since.
+    /// What is cached for the file, if it has not changed since. A file new to the store takes
+    /// what is kept of one with its name, size and time (moved to another folder, or copied):
+    /// it is not read again.
     pub fn get(&self, path: &Path, stamp: Stamp) -> Result<Option<Entry>> {
+        if let Some(entry) = self.lookup(path, stamp)? {
+            return Ok(Some(entry));
+        }
+        if self.follow(path, stamp)? {
+            return self.lookup(path, stamp);
+        }
+        Ok(None)
+    }
+
+    /// The one kept file with `path`'s name, size and time, if there is only one: its row moves
+    /// to `path` when its own file is gone, else it is copied there.
+    fn follow(&self, path: &Path, stamp: Stamp) -> Result<bool> {
+        let Some(name) = path.file_name() else {
+            return Ok(false);
+        };
+        let mut found = Vec::new();
+        {
+            let mut stmt = self
+                .conn
+                .prepare_cached("SELECT path FROM hash WHERE size = ?1 AND mtime_ns = ?2")?;
+            let mut rows = stmt.query(params![size(stamp.size), stamp.mtime_ns])?;
+            while let Some(r) = rows.next()? {
+                let other: String = r.get(0)?;
+                if Path::new(&other).file_name() == Some(name) && other != key(path) {
+                    found.push(other);
+                }
+            }
+        }
+        let [from] = found.as_slice() else {
+            return Ok(false);
+        };
+        let sql = if Path::new(from).exists() {
+            "INSERT OR REPLACE INTO hash (path, size, mtime_ns, crc32, md5, sha1, inner, rom_size,
+                    ra, ra_console, bare_header, bare_crc32, bare_md5, bare_sha1)
+             SELECT ?2, size, mtime_ns, crc32, md5, sha1, inner, rom_size, ra, ra_console,
+                    bare_header, bare_crc32, bare_md5, bare_sha1 FROM hash WHERE path = ?1"
+        } else {
+            "UPDATE OR REPLACE hash SET path = ?2 WHERE path = ?1"
+        };
+        self.conn
+            .prepare_cached(sql)?
+            .execute(params![from, key(path)])?;
+        Ok(true)
+    }
+
+    fn lookup(&self, path: &Path, stamp: Stamp) -> Result<Option<Entry>> {
         Ok(self
             .conn
             .prepare_cached(
@@ -272,6 +322,39 @@ mod tests {
             ra: Some(format!("{tag}-ra")),
             ra_console: Some(7),
         }
+    }
+
+    #[test]
+    fn a_moved_file_keeps_its_hashes_and_a_copy_gets_them_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = Cache::in_memory().unwrap();
+        let stamp = Stamp {
+            size: 9,
+            mtime_ns: 42,
+        };
+        let old = dir.path().join("sub/Game.gba");
+        let new = dir.path().join("Game.gba");
+        cache.put(&old, stamp, &hashes("game")).unwrap();
+        // Another name, or another time: not the same file.
+        assert_eq!(
+            cache.get(&dir.path().join("Other.gba"), stamp).unwrap(),
+            None
+        );
+        let later = Stamp {
+            mtime_ns: 43,
+            ..stamp
+        };
+        assert_eq!(cache.get(&new, later).unwrap(), None);
+
+        // Moved (the old file is gone): the row follows it.
+        assert_eq!(cache.get(&new, stamp).unwrap(), Some(hashes("game")));
+        assert_eq!(cache.lookup(&old, stamp).unwrap(), None);
+
+        // Copied (the first is still there): both keep them.
+        std::fs::write(&new, b"x").unwrap();
+        let copy = dir.path().join("copy/Game.gba");
+        assert_eq!(cache.get(&copy, stamp).unwrap(), Some(hashes("game")));
+        assert_eq!(cache.lookup(&new, stamp).unwrap(), Some(hashes("game")));
     }
 
     #[test]

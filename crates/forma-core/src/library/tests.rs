@@ -222,6 +222,49 @@ fn a_missing_file_keeps_its_row_and_comes_back_with_its_data() {
 }
 
 #[test]
+fn a_game_moved_to_another_folder_keeps_its_row_and_data() {
+    let (_dir, paths) = fixture_copy();
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.refresh(&paths).unwrap();
+    let zelda = by_name(&lib.games("nes").unwrap(), "The Legend of Zelda").id;
+    lib.set_favorite(zelda, true).unwrap();
+
+    let nes = paths.roms().join("nes");
+    std::fs::create_dir(nes.join("sub")).unwrap();
+    let file = "The Legend of Zelda (USA).nes";
+    std::fs::rename(nes.join(file), nes.join("sub").join(file)).unwrap();
+    let report = lib.refresh(&paths).unwrap();
+    assert_eq!((report.moved, report.added, report.missing), (1, 0, 0));
+    let moved = lib.game(zelda).unwrap().unwrap();
+    assert_eq!(moved.path, format!("sub/{file}"));
+    assert!(moved.favorite);
+    // The gamelist still describes it by its old path.
+    assert_eq!(moved.name, "The Legend of Zelda");
+
+    // And back to the root.
+    std::fs::rename(nes.join("sub").join(file), nes.join(file)).unwrap();
+    let report = lib.refresh(&paths).unwrap();
+    assert_eq!((report.moved, report.added), (1, 0));
+    assert_eq!(lib.game(zelda).unwrap().unwrap().path, file);
+}
+
+#[test]
+fn two_copies_of_a_gone_game_are_both_new() {
+    let (_dir, paths) = fixture_copy();
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.refresh(&paths).unwrap();
+    let nes = paths.roms().join("nes");
+    let file = "The Legend of Zelda (USA).nes";
+    for dir in ["a", "b"] {
+        std::fs::create_dir(nes.join(dir)).unwrap();
+        std::fs::copy(nes.join(file), nes.join(dir).join(file)).unwrap();
+    }
+    std::fs::remove_file(nes.join(file)).unwrap();
+    let report = lib.refresh(&paths).unwrap();
+    assert_eq!((report.moved, report.added, report.missing), (0, 2, 1));
+}
+
+#[test]
 fn a_new_rom_picks_up_an_existing_gamelist_entry() {
     let (_dir, paths) = fixture_copy();
     let mut lib = Library::open_in_memory().unwrap();
