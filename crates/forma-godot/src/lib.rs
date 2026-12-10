@@ -28,8 +28,10 @@ use godot::classes::{
 };
 use godot::prelude::*;
 
-/// The extension's entry point, in a module of its own: registering needs one `unsafe impl`,
-/// and this is the only place the crate allows unsafe code.
+mod keymaps;
+
+/// The extension's entry point, in a module of its own: registering needs one `unsafe impl`.
+/// The crate allows unsafe code here and in `keymaps::close` alone.
 mod entry {
     #![allow(unsafe_code)]
     use godot::prelude::*;
@@ -272,6 +274,8 @@ pub struct FormaCore {
     identifier: Arc<std::sync::OnceLock<forma_core::identify::Identifier>>,
     /// When the user last pressed something: background work waits a moment after.
     touched: Arc<Touched>,
+    /// Closes the keyboard maps Godot's Wayland backend leaves open (#462).
+    keymaps: keymaps::Sweep,
 }
 
 /// How long background work waits after a press: moving through the library has the disk and
@@ -544,6 +548,7 @@ const FORMA_ACTIONS: [&str; 9] = [
 impl INode for FormaCore {
     /// A game that ended on its thread is announced here, on Godot's.
     fn process(&mut self, _delta: f64) {
+        self.keymaps.tick();
         let presses =
             std::mem::take(&mut *self.presses.lock().unwrap_or_else(PoisonError::into_inner));
         for press in presses {
