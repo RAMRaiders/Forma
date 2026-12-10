@@ -8,7 +8,7 @@ extends Control
 
 const SETTING := "screensaver"
 const DEFAULTS := {
-	"after": 5, "type": "black", "swap": 10, "info": "always", "stretch": false,
+	"after": 5, "type": "dim", "swap": 10, "info": "always", "stretch": false,
 	"picture": "image", "sound": false, "games": "all", "controls": true, "clock": false,
 }
 const AFTER_MINUTES := [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60]
