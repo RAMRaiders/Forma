@@ -33,20 +33,16 @@ const MAX_MISSES := 8
 const INFO_SECONDS := 5.0
 const FADE := 0.9
 const WAKE_SWALLOW_MS := 400
-## The game's logo in place of its name, the first of these it has (as Plain's rows).
-const LOGO_ART: Array[String] = ["wheel", "marquee"]
-## The most room the logo takes, beside the box.
-const LOGO_BOX := Vector2(620, 220)
 ## The most room the box takes, at the bottom left.
 const BOX_ROOM := Vector2(300, 360)
-## The info's bottom left corner, and the gap between the box and the logo.
+## The info's bottom left corner, and the gap between the box and the words.
 const INFO_AT := Vector2(72, 1008)
 const INFO_GAP := 44.0
 
 ## What it asks of Forma: `blocked() -> bool` (a game runs, the keyboard is up), `active(on)`
 ## (it came or went), `see_through(on)` (a video shows under the window: nothing of Forma's may
 ## cover it), `system() -> String` (the one shown, for "Selected system"), `launch(game)`,
-## `art(game_id, kind, width, done)` (FormaTheme.request_art).
+## `art(game_id, kind, width, done)` (FormaTheme.request_art), `system_name(name) -> String`.
 var hooks := {}
 var active := false
 
@@ -57,9 +53,8 @@ var _shade: ColorRect
 var _pictures: Array[TextureRect] = []
 var _front := 0
 var _name: Label
-var _logo: TextureRect
-## The game's info: a dark fade from the bottom, its box (with a shadow) and its logo (else
-## its name), coming in together for each game.
+## The game's info: a dark fade from the bottom, its box (with a shadow), its name, and its
+## year and system under it, coming in together for each game.
 var _info: Control
 var _box: TextureRect
 var _box_shadow: Panel
@@ -130,17 +125,12 @@ func _ready() -> void:
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_box.visible = false
 	_info.add_child(_box)
-	_logo = TextureRect.new()
-	_logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_logo.stretch_mode = TextureRect.STRETCH_SCALE
-	_logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_logo.visible = false
-	_info.add_child(_logo)
 	_name = _label(52, Color.WHITE)
 	_name.position = Vector2(64, 930)
 	_name.reparent(_info)
 	_system = _label(28, Color(1, 1, 1, 0.75))
 	_system.position = Vector2(64, 990)
+	_system.reparent(_info)
 	_clock = _label(40, Color.WHITE)
 	_clock.position = Vector2(1600, 40)
 	_clock.size = Vector2(256, 56)
@@ -385,10 +375,15 @@ func _show_info(game: Dictionary) -> void:
 	_hide_info()
 	if game.is_empty() or _settings.info == "off":
 		return
-	# The name until the logo comes (and for good when there is none), where the logo goes.
+	# Its name, and under it its year and system; its box beside them once it comes.
 	_name.text = game.name
 	_name.add_theme_font_size_override("font_size", 52)
 	_name.visible = true
+	var year := str(game.get("release_date", "")).left(4)
+	var line := PackedStringArray([year] if year.is_valid_int() else [])
+	line.append(hooks.system_name.call(game.system) if hooks.has("system_name") else game.system)
+	_system.text = "  ·  ".join(line)
+	_system.visible = true
 	_info.visible = true
 	_place()
 	# Coming up and in, together.
@@ -407,14 +402,6 @@ func _show_info(game: Dictionary) -> void:
 		_box.visible = true
 		_box_shadow.visible = true
 		_place())
-	_art(game, LOGO_ART, int(LOGO_BOX.x), func(texture: Texture2D) -> void:
-		if run != _run or at != _at:
-			return
-		_logo.texture = texture
-		_logo.size = _fit(texture.get_size(), LOGO_BOX)
-		_logo.visible = true
-		_name.visible = false
-		_place())
 	if _settings.info == "start":
 		await get_tree().create_timer(INFO_SECONDS).timeout
 		if run == _run and at == _at:
@@ -426,8 +413,6 @@ func _hide_info() -> void:
 	_box.texture = null
 	_box.visible = false
 	_box_shadow.visible = false
-	_logo.texture = null
-	_logo.visible = false
 	_name.visible = false
 	_system.visible = false
 
@@ -446,7 +431,8 @@ static func _fit(have: Vector2, room: Vector2) -> Vector2:
 	return have * minf(room.x / have.x, room.y / have.y)
 
 
-## The box at the bottom left; the logo (or the name) beside it, their bottoms on one line.
+## The box at the bottom left; the name beside it, the year and system under the name, the
+## box's bottom and theirs on one line.
 func _place() -> void:
 	var left := INFO_AT.x
 	if _box.visible:
@@ -454,8 +440,9 @@ func _place() -> void:
 		_box_shadow.position = _box.position
 		_box_shadow.size = _box.size
 		left += _box.size.x + INFO_GAP
-	_logo.position = Vector2(left, INFO_AT.y - _logo.size.y)
-	_name.position = Vector2(left, INFO_AT.y - 64)
+	_system.position = Vector2(left, INFO_AT.y - 40)
+	_system.size = Vector2(1920 - left - 72, 40)
+	_name.position = Vector2(left, INFO_AT.y - 40 - 72)
 	_name.size = Vector2(1920 - left - 72, 64)
 
 
@@ -498,7 +485,7 @@ func rows(menu: Menu) -> Array:
 			"run": func() -> void: save.call("swap", next_of.call(SWAP_SECONDS, swap)) })
 		out.append({ "label": "Games: %s" % games[1], "detail": games[2],
 			"run": func() -> void: save.call("games", next_of.call(GAMES, s.games)) })
-		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's box and logo (else its name) over it",
+		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's box, name, year and system over it",
 			"run": func() -> void: save.call("info", next_of.call(INFO, s.info)) })
 		if s.type == "slideshow":
 			var picture: Array = entry.call(PICTURES, s.picture)
