@@ -4,8 +4,9 @@
 //! Values live in `batocera.conf` and are written through `batocera-settings-set`, as ES does.
 //! Some also need Batocera's own tool to take effect now (the audio output, the time zone, the
 //! keyboard layout). Display and name settings apply at the next boot: Batocera copies them into
-//! its boot configuration on a clean shutdown, and its start script applies them before Forma
-//! takes over the screen. Each setting says whether it waits for a reboot.
+//! its boot configuration on a clean shutdown; Forma's start script (forma-standalone) sets the
+//! video mode from there, as EmulationStation's did. Each setting says whether it waits for a
+//! reboot.
 
 use std::path::{Path, PathBuf};
 
@@ -111,7 +112,7 @@ const DEFS: &[Def] = &[
         key: "es.resolution",
         label: "Video mode",
         section: "Display",
-        description: "The display's resolution and refresh rate. Unset: the highest it supports.",
+        description: "The display's resolution and refresh rate. Unset: the best up to 1920x1080.",
         kind: Kind::VideoModes,
         applies: "reboot",
     },
