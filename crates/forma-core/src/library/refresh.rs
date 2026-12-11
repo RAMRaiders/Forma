@@ -33,6 +33,9 @@ pub struct RefreshReport {
     pub added: usize,
     /// Known games whose file is gone, kept (with the user's data) in case it comes back.
     pub missing: usize,
+    /// Known games found at another path (moved to another folder of their system): their row,
+    /// and all the data on it, follows the file.
+    pub moved: usize,
     pub gamelists_imported: usize,
     pub gamelists_unchanged: usize,
     /// Import files read this refresh (0 when none changed).
@@ -163,6 +166,74 @@ struct Known {
     stamp: (Option<i64>, Option<i64>),
 }
 
+/// Known games whose file is gone, that a file new to the library can be: the same file name
+/// and size, with no other gone game and no other new file alike (two copies stay apart).
+struct Moves {
+    gone: HashMap<(String, i64), Vec<i64>>,
+    new: HashMap<(String, i64), usize>,
+    followed: HashSet<i64>,
+}
+
+impl Moves {
+    fn new(known: &HashMap<String, Known>, roms: &[ScannedRom]) -> Self {
+        let on_disk: HashSet<String> = roms
+            .iter()
+            .map(|r| r.path.to_string_lossy().into_owned())
+            .collect();
+        let mut gone: HashMap<(String, i64), Vec<i64>> = HashMap::new();
+        for (path, game) in known {
+            if let (false, Some(size)) = (on_disk.contains(path), game.stamp.0) {
+                gone.entry((file_name(Path::new(path)), size))
+                    .or_default()
+                    .push(game.id);
+            }
+        }
+        let mut new: HashMap<(String, i64), usize> = HashMap::new();
+        if !gone.is_empty() {
+            for rom in roms {
+                if !known.contains_key(rom.path.to_string_lossy().as_ref()) {
+                    *new.entry(Self::key(rom)).or_default() += 1;
+                }
+            }
+        }
+        Self {
+            gone,
+            new,
+            followed: HashSet::new(),
+        }
+    }
+
+    fn key(rom: &ScannedRom) -> (String, i64) {
+        (
+            file_name(&rom.path),
+            i64::try_from(rom.size).unwrap_or(i64::MAX),
+        )
+    }
+
+    /// The gone game `rom` is, when only one can be and `rom` is the only new file like it.
+    fn take(&mut self, rom: &ScannedRom) -> Option<i64> {
+        let key = Self::key(rom);
+        match (self.gone.get(&key).map(Vec::as_slice), self.new.get(&key)) {
+            (Some(&[id]), Some(1)) => {
+                self.gone.remove(&key);
+                self.followed.insert(id);
+                Some(id)
+            }
+            _ => None,
+        }
+    }
+
+    fn followed(&self, id: i64) -> bool {
+        self.followed.contains(&id)
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Returns whether what a UI shows of the system changed, and whether its files did.
 /// `gamelist`: its gamelist, read already when it changed since the last import.
 fn refresh_system(
@@ -174,6 +245,7 @@ fn refresh_system(
     report: &mut RefreshReport,
 ) -> Result<(bool, bool)> {
     let mut known: HashMap<String, Known> = HashMap::new();
+    let mut moved = Vec::new();
     {
         let mut stmt = tx.prepare_cached(
             "SELECT path, id, present, size, mtime_ns FROM game WHERE system = ?1",
@@ -194,12 +266,16 @@ fn refresh_system(
     // Files on disk.
     let mut added = Vec::new();
     let mut seen = HashMap::with_capacity(roms.len());
+    let mut moves = Moves::new(&known, roms);
     {
         let mut insert = tx.prepare_cached(
             "INSERT INTO game (system, path, size, mtime_ns, name) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         let mut update = tx.prepare_cached(
             "UPDATE game SET present = 1, size = ?2, mtime_ns = ?3 WHERE id = ?1",
+        )?;
+        let mut follow = tx.prepare_cached(
+            "UPDATE game SET path = ?2, present = 1, size = ?3, mtime_ns = ?4, name = ?5 WHERE id = ?1",
         )?;
         for rom in roms {
             let path = rom.path.to_string_lossy().into_owned();
@@ -214,25 +290,41 @@ fn refresh_system(
                     }
                     game.id
                 }
-                None => {
-                    insert.execute(params![
-                        system.name,
-                        path,
-                        size,
-                        rom.mtime_ns,
-                        default_name(&path)
-                    ])?;
-                    let id = tx.last_insert_rowid();
-                    added.push((path.clone(), id));
-                    id
-                }
+                None => match moves.take(rom) {
+                    // The same file in another folder: its row follows it.
+                    Some(id) => {
+                        follow.execute(params![
+                            id,
+                            path,
+                            size,
+                            rom.mtime_ns,
+                            default_name(&path)
+                        ])?;
+                        report.moved += 1;
+                        files = true;
+                        moved.push((path.clone(), id));
+                        id
+                    }
+                    None => {
+                        insert.execute(params![
+                            system.name,
+                            path,
+                            size,
+                            rom.mtime_ns,
+                            default_name(&path)
+                        ])?;
+                        let id = tx.last_insert_rowid();
+                        added.push((path.clone(), id));
+                        id
+                    }
+                },
             };
             seen.insert(path, id);
         }
     }
     let mut mark_missing = tx.prepare_cached("UPDATE game SET present = 0 WHERE id = ?1")?;
     for (path, game) in &known {
-        if !seen.contains_key(path) {
+        if !seen.contains_key(path) && !moves.followed(game.id) {
             report.missing += 1;
             if game.present {
                 mark_missing.execute([game.id])?;
@@ -245,6 +337,7 @@ fn refresh_system(
         .iter()
         .map(|(path, game)| (path.clone(), game.id))
         .chain(added.iter().cloned())
+        .chain(moved.iter().cloned())
         .collect();
     let added: Vec<i64> = added.into_iter().map(|(_, id)| id).collect();
     report.games += roms.len();
@@ -264,7 +357,11 @@ fn refresh_system(
         None => None,
     };
     // Games to build again: those added, those the gamelist describes anew, new regions.
-    let mut affected: BTreeSet<i64> = added.iter().copied().collect();
+    let mut affected: BTreeSet<i64> = added
+        .iter()
+        .copied()
+        .chain(moved.iter().map(|(_, id)| *id))
+        .collect();
     if let Some(read) = gamelist {
         let described = import_gamelist(tx, system, &file, read, &ids, report)?;
         report.gamelists_imported += usize::from(file.exists());
