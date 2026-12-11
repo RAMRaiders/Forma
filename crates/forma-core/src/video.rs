@@ -85,11 +85,15 @@ impl VideoPlayer {
         let generation = state.generation;
         self.backend.send(json!(["set_property", "mute", !sound]))?;
         // In an area (a theme's), the picture fills it, cut to its shape; on the whole screen
-        // it shows whole (the screensaver), with bars where its shape is not the screen's.
+        // (the screensaver) it fills the screen whole, stretched to its shape: nothing is cut
+        // and there are no bars.
+        let in_area = area.is_some();
+        self.backend
+            .send(json!(["set_property", "keepaspect", in_area]))?;
         self.backend.send(json!([
             "set_property",
             "panscan",
-            if area.is_some() { 1.0 } else { 0.0 }
+            if in_area { 1.0 } else { 0.0 }
         ]))?;
         let [left, right, top, bottom] = area.map_or([0.0; 4], Area::margins);
         for (side, value) in [

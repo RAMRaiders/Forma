@@ -2312,7 +2312,7 @@ impl FormaCore {
     }
 
     /// Plays game `game_id`'s video under Forma's window, in `area` (fractions of the screen;
-    /// an empty one is the whole screen, the video shown whole), as a task: answers
+    /// an empty one is the whole screen, the video stretched to it whole), as a task: answers
     /// `{ playing, sound, duration }` (seconds, one time through; null when not known) once
     /// its first picture is up (`playing` false: the game has none, it could not play, or another play or
     /// a stop came first). Heard unless `muted` or Forma's `video.sound` is off; the music goes
