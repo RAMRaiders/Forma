@@ -469,6 +469,7 @@ func _build() -> void:
 	_unlocks = Unlocks.new()
 	add_child(_unlocks)
 	_status = StatusCorner.new()
+	UsersPage.changed = _show_user
 	_status.visible = false
 	add_child(_status)
 	_pick = ScrapePick.new(_menu, _keyboard, _viewer, func(id: int) -> void:
@@ -650,7 +651,7 @@ func _start_items() -> Array:
 	else:
 		own.append({ "group": "Users", "label": "Add games", "detail": "Put back on your list the games you took off it",
 			"run": func() -> void: _menu.push("Add games", users.my_games_rows(systems)) })
-		var mine := users.picture_row(me, _show_user)
+		var mine := users.picture_row(me)
 		mine.label = "Your picture"
 		own.append(mine.merged({ "group": "Users" }))
 	var items := _all_start_items()
@@ -1854,6 +1855,8 @@ func _use_theme(theme: Dictionary) -> bool:
 	_theme.quality = ThemeStore.quality()
 	_theme.systems = systems
 	_status.corner = _theme.status_corner()
+	_status.user_corner = _theme.user_corner()
+	_status.user_shown = _theme.user_shown
 	_status.theme_draws = _theme.show_status
 	_status.ink_of = _theme.status_ink
 	add_child(_theme)
@@ -2683,7 +2686,7 @@ func _bench() -> void:
 	_status.set_user("Bench")
 	await get_tree().process_frame
 	await get_tree().process_frame
-	print("forma bench: status %s, %d drawn, ends at %s" % [JSON.stringify(Core.status()), _status.get_child_count() - 1, _status.position + _status.size])
+	print("forma bench: status %s, %d drawn, ends at %s" % [JSON.stringify(Core.status()), _status.drawn(), _status.right_end()])
 	# A game put in a folder: the watcher finds it, and the list shown has it.
 	var rom := OS.get_environment("FORMA_USERDATA").path_join("roms/nes/Bench Newcomer.nes")
 	var items_before: int = levels[-1].listing.items.size()

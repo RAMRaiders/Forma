@@ -109,6 +109,8 @@ class Row extends Control:
 	var tween: Tween
 
 
+## Where the trail starts, top left (after who is playing, when one is shown).
+const TRAIL_X := 96.0
 ## The background picture (half the screen's size, stretched: it is soft anyway).
 const BACKGROUND_SIZE := Vector2i(960, 540)
 var _background: TextureRect
@@ -249,7 +251,7 @@ func _ready() -> void:
 	_clock.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	add_child(_clock)
 	_trail = _label(24, DIM)
-	_trail.position = Vector2(96, 26)
+	_trail.position = Vector2(TRAIL_X, 26)
 	_trail.size = Vector2(1100, 36)
 	add_child(_trail)
 	_spot = TextureRect.new()
@@ -618,6 +620,20 @@ func suggested_view() -> String:
 ## Forma's status left of the clock, level with it.
 func status_corner() -> Vector2:
 	return Vector2(1680, 26)
+
+
+## Who is playing top left, where the trail starts, level with the clock.
+func user_corner() -> Vector2:
+	return Vector2(TRAIL_X, 26)
+
+
+## The trail starts after who is playing.
+func user_shown(x: float) -> void:
+	if _trail == null:
+		return
+	var start := TRAIL_X if x <= TRAIL_X else x + 32.0
+	_trail.position.x = start
+	_trail.size.x = 1196.0 - start
 
 
 func _tick() -> void:
