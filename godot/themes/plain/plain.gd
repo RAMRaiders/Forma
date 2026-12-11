@@ -617,9 +617,9 @@ func suggested_view() -> String:
 	return "kind-system"
 
 
-## Forma's status left of the clock, level with it.
+## Forma's status left of the clock (the time alone), level with it.
 func status_corner() -> Vector2:
-	return Vector2(1680, 26)
+	return Vector2(1750, 26)
 
 
 ## Who is playing top left, where the trail starts, level with the clock.
@@ -638,7 +638,7 @@ func user_shown(x: float) -> void:
 
 func _tick() -> void:
 	var now := Time.get_datetime_dict_from_system()
-	_clock.text = "%d/%d  %02d:%02d" % [now.day, now.month, now.hour, now.minute]
+	_clock.text = "%02d:%02d" % [now.hour, now.minute]
 	var idle := (Time.get_ticks_msec() - _last_press) / 1000.0
 	if idle > STILL_AFTER and Time.get_ticks_msec() - _last_shift > SHIFT_EVERY * 1000.0 \
 			and _painted_month != 0 and _clock.visible and not _video_on and not _resting:
