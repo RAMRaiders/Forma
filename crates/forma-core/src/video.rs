@@ -84,6 +84,13 @@ impl VideoPlayer {
         state.sound = sound;
         let generation = state.generation;
         self.backend.send(json!(["set_property", "mute", !sound]))?;
+        // In an area (a theme's), the picture fills it, cut to its shape; on the whole screen
+        // it shows whole (the screensaver), with bars where its shape is not the screen's.
+        self.backend.send(json!([
+            "set_property",
+            "panscan",
+            if area.is_some() { 1.0 } else { 0.0 }
+        ]))?;
         let [left, right, top, bottom] = area.map_or([0.0; 4], Area::margins);
         for (side, value) in [
             ("left", left),
@@ -146,6 +153,13 @@ impl VideoPlayer {
         if playing && self.backend.running() {
             let _ = self.backend.send(json!(["set_property", "mute", !sound]));
         }
+    }
+
+    /// How long what plays lasts, in seconds, once it shows (it loops: one time through).
+    pub fn duration(&self) -> Option<f64> {
+        self.property("duration")
+            .and_then(|d| d.as_f64())
+            .filter(|d| d.is_finite() && *d > 0.0)
     }
 
     /// A video plays, or is about to.
