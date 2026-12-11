@@ -45,6 +45,8 @@ var _song: Label
 ## A scraper run's progress, bottom right; the page that sets it up.
 var _jobs: JobCards
 var _hints: FormaHints
+## Whether Forma's hints show when the screensaver goes (hidden while it shows).
+var _hints_shown := false
 var _scraper: ScraperPage
 var _pick: ScrapePick
 var _addons: AddonsPage
@@ -437,11 +439,20 @@ func _build() -> void:
 	_screensaver.hooks = {
 		"blocked": func() -> bool: return screen == Screen.PLAYING or _keyboard.is_open() or _viewer.is_open(),
 		"active": func(on: bool) -> void:
-			# The theme's video goes while it shows, and comes back after.
+			# Nothing of Forma's own over it (who plays, pads, connection, the hints, the
+			# background jobs' cards); the theme's video goes while it shows, and all comes
+			# back after.
+			_status.visible = not on and screen != Screen.PLAYING
+			_jobs.visible = not on
 			if on:
+				_hints_shown = _hints.visible
+				_hints.visible = false
 				_stop_video()
-			elif screen == Screen.GAMES:
-				_rest_on_game(),
+			else:
+				_hints.visible = _hints_shown
+				if screen == Screen.GAMES:
+					_rest_on_game(),
+		"system_name": _system_name,
 		"see_through": _see_through,
 		"system": _shown_system,
 		"launch": _launch,
@@ -1967,7 +1978,8 @@ func _show_hints() -> void:
 	if _same_hints(list):
 		return
 	var drawn: bool = _theme.show_hints(list)
-	_hints.visible = not drawn
+	_hints.visible = not drawn and not _screensaver.active
+	_hints_shown = not drawn
 	if not drawn:
 		_hints.show_hints(list)
 
