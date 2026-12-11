@@ -10,6 +10,7 @@ const SETTING := "screensaver"
 const DEFAULTS := {
 	"after": 5, "type": "dim", "swap": 10, "info": "always", "stretch": false,
 	"picture": "image", "sound": false, "games": "all", "controls": true, "clock": false,
+	"effect": true,
 }
 const AFTER_MINUTES := [0, 1, 2, 3, 5, 10, 15, 20, 30, 45, 60]
 const SWAP_SECONDS := [5, 8, 10, 15, 20, 30, 45, 60, 90, 120]
@@ -32,6 +33,13 @@ const MAX_MISSES := 8
 ## How long "At the start" shows the game's name.
 const INFO_SECONDS := 5.0
 const FADE := 0.9
+## A video shows at least this long (looping when shorter only if the setting asks longer), and
+## goes on to the next when it ends, whichever comes first past it.
+const VIDEO_MIN_SECONDS := 15.0
+## The screen effect: one dark line in this many (of 1080), this dark; the corners this dark.
+const SCANLINE_EVERY := 3
+const SCANLINE_DARK := 0.28
+const VIGNETTE_DARK := 0.45
 const WAKE_SWALLOW_MS := 400
 ## The game's logo in place of its name, the first of these it has (as Plain's rows).
 const LOGO_ART: Array[String] = ["wheel", "marquee"]
@@ -55,6 +63,8 @@ var _idle: Timer
 var _swap: Timer
 var _shade: ColorRect
 var _pictures: Array[TextureRect] = []
+## The screen effect over the pictures and videos: still, drawn once (see `_effect_layer`).
+var _effect: Control
 var _front := 0
 var _name: Label
 var _logo: TextureRect
@@ -91,6 +101,8 @@ func _ready() -> void:
 		picture.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		add_child(picture)
 		_pictures.append(picture)
+	_effect = _effect_layer()
+	add_child(_effect)
 	_info = Control.new()
 	_info.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info.size = Vector2(1920, 1080)
@@ -160,6 +172,46 @@ func _ready() -> void:
 	clock_timer.start()
 
 
+## Fine dark lines across the screen and darker corners, as an old TV's: still, so it costs
+## nothing past its first frame. Over a video too (it shows under the window).
+func _effect_layer() -> Control:
+	var layer := Control.new()
+	layer.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.visible = false
+	var lines := Image.create(1, SCANLINE_EVERY, false, Image.FORMAT_RGBA8)
+	lines.fill(Color(0, 0, 0, 0))
+	lines.set_pixel(0, SCANLINE_EVERY - 1, Color(0, 0, 0, SCANLINE_DARK))
+	var scan := TextureRect.new()
+	scan.texture = ImageTexture.create_from_image(lines)
+	scan.stretch_mode = TextureRect.STRETCH_TILE
+	scan.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scan.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	scan.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	scan.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scan.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(scan)
+	var ramp := Gradient.new()
+	ramp.set_offset(0, 0.55)
+	ramp.set_color(0, Color(0, 0, 0, 0))
+	ramp.set_color(1, Color(0, 0, 0, VIGNETTE_DARK))
+	var round := GradientTexture2D.new()
+	round.gradient = ramp
+	round.fill = GradientTexture2D.FILL_RADIAL
+	round.fill_from = Vector2(0.5, 0.5)
+	round.fill_to = Vector2(1.0, 1.0)
+	round.width = 256
+	round.height = 144
+	var corners := TextureRect.new()
+	corners.texture = round
+	corners.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	corners.stretch_mode = TextureRect.STRETCH_SCALE
+	corners.set_anchors_preset(Control.PRESET_FULL_RECT)
+	corners.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(corners)
+	return layer
+
+
 func _label(size: int, color: Color) -> Label:
 	var label := Label.new()
 	label.add_theme_font_size_override("font_size", size)
@@ -185,7 +237,7 @@ static func read() -> Dictionary:
 	one_of.call("picture", PICTURES)
 	one_of.call("info", INFO)
 	one_of.call("games", GAMES)
-	for key in ["stretch", "sound", "controls", "clock"]:
+	for key in ["stretch", "sound", "controls", "clock", "effect"]:
 		if stored.get(key) is bool:
 			s[key] = stored[key]
 	if stored.get("after") is float or stored.get("after") is int:
@@ -274,6 +326,7 @@ func start() -> void:
 		picture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED if s.stretch \
 			else TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_show_info({})
+	_effect.visible = false
 	_clock.visible = s.clock
 	_tick()
 	hooks.active.call(true)
@@ -318,6 +371,7 @@ func stop() -> void:
 		Core.video_stop()
 		hooks.see_through.call(false)
 	_games = []
+	_effect.visible = false
 	hooks.active.call(false)
 	poke()
 
@@ -336,9 +390,15 @@ func _next(direction: int) -> void:
 	_at = (_at + direction + count) % count
 	var game: Dictionary = _games[_at]
 	var shown := false
+	var wait := float(_settings.swap)
 	if _settings.type == "video":
 		var got = await Core.task(Core.video_play(game.id, Rect2(), not _settings.sound))
 		shown = got is Dictionary and got.get("playing", false)
+		# At least 15 s (or longer when asked), and on when it ends, whichever comes first.
+		wait = maxf(wait, VIDEO_MIN_SECONDS)
+		var length = got.get("duration") if got is Dictionary else null
+		if length is float and length > 1.0:
+			wait = minf(wait, length)
 	else:
 		shown = await _picture(game)
 	if run != _run:
@@ -352,8 +412,9 @@ func _next(direction: int) -> void:
 		_next(direction)
 		return
 	_misses = 0
+	_effect.visible = _settings.effect
 	_show_info(game)
-	_swap.start(_settings.swap)
+	_swap.start(wait)
 
 
 ## The game's picture over the last one, faded in once decoded. Answers whether there was one.
@@ -492,9 +553,11 @@ func rows(menu: Menu) -> Array:
 		var games: Array = entry.call(GAMES, s.games)
 		var info: Array = entry.call(INFO, s.info)
 		var swap := _nearest(SWAP_SECONDS, s.swap)
+		# A video shows 15 s at least, whatever is stored.
+		var shown := maxi(swap, int(VIDEO_MIN_SECONDS)) if s.type == "video" else swap
 		out.append({ "heading": "Videos" if s.type == "video" else "Slideshow",
-			"label": "Next game after: %s" % ("%d min" % (swap / 60) if swap >= 60 and swap % 60 == 0 else "%d s" % swap),
-			"detail": "A short video loops until then" if s.type == "video" else "How long each picture shows",
+			"label": "Next game after: %s" % ("%d min" % (shown / 60) if shown >= 60 and shown % 60 == 0 else "%d s" % shown),
+			"detail": "Or sooner, when the video ends" if s.type == "video" else "How long each picture shows",
 			"run": func() -> void: save.call("swap", next_of.call(SWAP_SECONDS, swap)) })
 		out.append({ "label": "Games: %s" % games[1], "detail": games[2],
 			"run": func() -> void: save.call("games", next_of.call(GAMES, s.games)) })
@@ -509,6 +572,8 @@ func rows(menu: Menu) -> Array:
 		else:
 			out.append(toggle.call("sound", "Sound", "Heard, the music lowered, as Audio → Video sound allows",
 				"Videos play muted; the music goes on"))
+		out.append(toggle.call("effect", "Screen effect", "Fine lines and soft corners, as an old TV: kind to old games",
+			"Pictures and videos as they are"))
 		out.append(toggle.call("controls", "Controls", "Left and right change game, A plays it; other buttons wake",
 			"Any button wakes"))
 	out.append(toggle.call("clock", "Clock", "The time in a corner while it shows", "The time in a corner while it shows"))

@@ -2312,8 +2312,9 @@ impl FormaCore {
     }
 
     /// Plays game `game_id`'s video under Forma's window, in `area` (fractions of the screen;
-    /// an empty one is the whole screen), as a task: answers `{ playing, sound }` once its first
-    /// picture is up (`playing` false: the game has none, it could not play, or another play or
+    /// an empty one is the whole screen, the video shown whole), as a task: answers
+    /// `{ playing, sound, duration }` (seconds, one time through; null when not known) once
+    /// its first picture is up (`playing` false: the game has none, it could not play, or another play or
     /// a stop came first). Heard unless `muted` or Forma's `video.sound` is off; the music goes
     /// down while it is heard. The window must let it through where it shows.
     #[func]
@@ -2353,7 +2354,8 @@ impl FormaCore {
             if !playing && !video.playing() {
                 music.duck(false);
             }
-            serde_json::json!({ "playing": playing, "sound": sound })
+            let duration = playing.then(|| video.duration()).flatten();
+            serde_json::json!({ "playing": playing, "sound": sound, "duration": duration })
         })
     }
 
