@@ -64,7 +64,7 @@ var _effect: Control
 var _front := 0
 var _name: Label
 ## The game's info: a dark fade from the bottom, its box (with a shadow), its name, and its
-## year and system under it, coming in together for each game.
+## system under it, coming in together for each game.
 var _info: Control
 var _box: TextureRect
 var _box_shadow: Panel
@@ -436,14 +436,11 @@ func _show_info(game: Dictionary) -> void:
 	_hide_info()
 	if game.is_empty() or _settings.info == "off":
 		return
-	# Its name, and under it its year and system; its box beside them once it comes.
+	# Its name, and under it its system; its box beside them once it comes.
 	_name.text = game.name
 	_name.add_theme_font_size_override("font_size", 52)
 	_name.visible = true
-	var year := str(game.get("releaseDate", "")).left(4)
-	var line := PackedStringArray([year] if year.is_valid_int() else [])
-	line.append(hooks.system_name.call(game.system) if hooks.has("system_name") else game.system)
-	_system.text = "  ·  ".join(line)
+	_system.text = hooks.system_name.call(game.system) if hooks.has("system_name") else game.system
 	_system.visible = true
 	_info.visible = true
 	_place()
@@ -493,7 +490,7 @@ static func _fit(have: Vector2, room: Vector2) -> Vector2:
 	return have * minf(room.x / have.x, room.y / have.y)
 
 
-## The box at the bottom left; the name beside it, the year and system under the name, the
+## The box at the bottom left; the name beside it, the system under the name, the
 ## box's bottom and theirs on one line.
 func _place() -> void:
 	var left := INFO_AT.x
@@ -549,7 +546,7 @@ func rows(menu: Menu) -> Array:
 			"run": func() -> void: save.call("swap", next_of.call(SWAP_SECONDS, swap)) })
 		out.append({ "label": "Games: %s" % games[1], "detail": games[2],
 			"run": func() -> void: save.call("games", next_of.call(GAMES, s.games)) })
-		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's box, name, year and system over it",
+		out.append({ "label": "Game info: %s" % info[1], "detail": "The game's box, name and system over it",
 			"run": func() -> void: save.call("info", next_of.call(INFO, s.info)) })
 		if s.type == "slideshow":
 			var picture: Array = entry.call(PICTURES, s.picture)
