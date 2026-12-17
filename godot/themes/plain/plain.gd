@@ -899,8 +899,16 @@ func select_group(index: int, animate: bool) -> void:
 ## games).
 func _name_band() -> void:
 	var item: Dictionary = _items[_group_index] if _group_index >= 0 and _group_index < _items.size() else {}
-	_caption.text = item_name(item) if not item.is_empty() else ""
-	_caption_more.text = " · ".join(_group_words(item, _group_by)) if not item.is_empty() else ""
+	var words := " · ".join(_group_words(item, _group_by)) if not item.is_empty() else ""
+	# A system's logo says its name: under it only its maker, year and games, where the name was.
+	if _group_by == "system":
+		_caption.text = ""
+		_caption_more.text = words
+		_caption_more.position.y = 58 + (40 - 30) / 2
+	else:
+		_caption.text = item_name(item) if not item.is_empty() else ""
+		_caption_more.text = words
+		_caption_more.position.y = 93
 
 
 func select_game(index: int, animate: bool) -> void:
