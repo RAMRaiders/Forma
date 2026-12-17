@@ -289,7 +289,8 @@ func _ready() -> void:
 	add_child(_games_view)
 	_backdrop = TextureRect.new()
 	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_backdrop.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	# Stretched to the screen, as its video is: nothing cut.
+	_backdrop.stretch_mode = TextureRect.STRETCH_SCALE
 	_backdrop.position = BACKDROP.position
 	_backdrop.size = BACKDROP.size
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
