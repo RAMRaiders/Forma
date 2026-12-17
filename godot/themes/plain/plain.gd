@@ -226,7 +226,9 @@ var _marks: HFlowContainer
 var _mark_tags: Array[PanelContainer] = []
 var _mark_words: Array[Label] = []
 ## The tags' icons, drawn from SVG once: a star, a book, a trophy.
+## The marks' icons, in their order: its release (a cartridge), favourite, manual, achievements.
 const MARK_ICONS := [
+	["M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z M8.5 6v6h7V6z M8 16.5v2h8v-2z", "d9dee6", "8f99a8"],
 	["M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z", "ffe08a", "e0a526"],
 	["M2.5 5c3.2-1.3 6.4-1.1 8.8.9V20.3c-2.4-1.7-5.6-1.9-8.8-.9z M12.7 5.9C15.1 3.9 18.3 3.7 21.5 5v14.4c-3.2-1-6.4-.8-8.8.9z", "a9d8ff", "4a8fe0"],
 	["M6 2.5h12v2h3.5v3.2c0 3-2.3 5.4-5.2 5.6a5.6 5.6 0 0 1-3.1 2.4V18h3.3v2.2H7.5V18h3.3v-2.3a5.6 5.6 0 0 1-3.1-2.4C4.8 13.1 2.5 10.7 2.5 7.7V4.5H6z M4.6 6.6v1.1c0 1.7 1.1 3.1 2.6 3.5A8.4 8.4 0 0 1 6.2 6.6z M19.4 6.6h-1.6a8.4 8.4 0 0 1-1 4.6c1.5-.4 2.6-1.8 2.6-3.5z M6.5 21h11v1.8h-11z", "ffe08a", "e0a526"],
@@ -1666,21 +1668,33 @@ func _hide_details() -> void:
 ## What the game has, as tags beside its box, each with its icon: favourite, a manual,
 ## achievements (how many are earned of how many, as last stored).
 func _show_marks(game: Dictionary) -> void:
-	var words: Array = ["", "", ""]
+	var words: Array = ["", "", "", ""]
+	words[0] = _release_words(game)
 	if game.get("favorite", false):
-		words[0] = "Favourite"
+		words[1] = "Favourite"
 	var media = game.get("media")
 	if media is Dictionary and media.has("manual"):
-		words[1] = "Manual"
+		words[2] = "Manual"
 	if game.get("raGameId") != null:
 		var progress = Core.ra_progress(game.id)
 		if progress is Dictionary and int(progress.get("achievements", 0)) > 0:
-			words[2] = "%d / %d" % [progress.earned, progress.achievements]
+			words[3] = "%d / %d" % [progress.earned, progress.achievements]
 		else:
-			words[2] = "Achievements"
+			words[3] = "Achievements"
 	for i in _mark_tags.size():
 		_mark_tags[i].visible = words[i] != ""
 		_mark_words[i].text = words[i]
+
+
+## What kind of release its file is, and its version: `Release`, `Beta`, `Unlicensed · Demo`,
+## `Release · Rev 1`.
+static func _release_words(game: Dictionary) -> String:
+	var kinds = game.get("releaseKinds")
+	var words: Array = kinds.duplicate() if kinds is Array and not kinds.is_empty() else ["Release"]
+	var version = game.get("version")
+	if version is String and version != "":
+		words.append(version)
+	return " · ".join(words)
 
 
 ## A tag's icon: `[path, top colour, bottom colour]` on a 24-pixel square, lit from above.

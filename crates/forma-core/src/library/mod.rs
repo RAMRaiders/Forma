@@ -102,6 +102,11 @@ pub struct Game {
     pub kid_game: bool,
     /// On the list of the games its system is remembered for (see [`crate::iconic`]).
     pub iconic: bool,
+    /// What kind of release its file is (`Beta`, `Unlicensed`), none for one as sold; from its
+    /// file name (see [`crate::release`]).
+    pub release_kinds: Vec<String>,
+    /// Its version as its file name tags it (`Rev 1`, `v1.1`).
+    pub version: Option<String>,
     /// Media kind (`image`, `video`, `marquee`…) to absolute path.
     pub media: BTreeMap<String, String>,
     /// A playlist's discs, in its order, relative to the system's folder (as `path` is); empty
@@ -515,6 +520,8 @@ impl Library {
                     kid_game: r.get(20)?,
                     given_name: r.get(21)?,
                     iconic: false,
+                    release_kinds: Vec::new(),
+                    version: None,
                     media: BTreeMap::new(),
                     discs: Vec::new(),
                 })
@@ -522,6 +529,9 @@ impl Library {
             .collect::<rusqlite::Result<_>>()?;
         for game in &mut games {
             game.iconic = crate::iconic::is_iconic(&game.system, &game.given_name, &game.path);
+            let release = crate::release::of(&game.path);
+            game.release_kinds = release.kinds;
+            game.version = release.version;
         }
 
         // Their media and discs: two queries for the whole page, not two a game.
