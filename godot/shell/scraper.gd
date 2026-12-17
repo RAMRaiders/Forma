@@ -64,7 +64,10 @@ func rows() -> Array:
 		"run": func() -> void: _menu.push("Profile", _profile_rows()) })
 	var running: bool = status is Dictionary and status.get("running", false)
 	out.append({ "label": "Scrape", "detail": "Scraping now: see the bottom of the screen" if running else "Choose the systems, then start",
-		"run": (func() -> void: _menu.notify("A run is going on")) if running else (func() -> void: _menu.push("Scrape", _scrape_rows())) })
+		"run": (func() -> void: _menu.notify("A run is going on")) if running else (func() -> void:
+			_menu.push("Scrape", _scrape_rows())
+			# Its systems, chosen on the page over it, show once back, and Start takes them.
+			_menu.rebuild_on_return(_scrape_rows)) })
 	return out
 
 
