@@ -106,10 +106,12 @@ const FACTS := 7
 const ABOUT := Rect2(PANEL_X, 660, 560, 326)
 ## A region's flag beside its name, a little taller than the words are.
 const FLAG := Vector2(30, 20)
+const BADGE := Vector2(34, 30)
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
-const ABOUT_FIRST := 5.0
-const ABOUT_EVERY := 4.0
+## The words rest this long for each line newly in their window, and at least ABOUT_REST.
+const ABOUT_LINE_TIME := 1.6
+const ABOUT_REST := 6.0
 const ABOUT_STEP_TIME := 0.6
 const BACKDROP := Rect2(0, 0, 1920, 1080)
 
@@ -1602,6 +1604,15 @@ func _make_details() -> void:
 		flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		flag.visible = false
 		line.add_child(flag)
+		# Its badge where it is an age rating.
+		var badge := _label(19, Color.WHITE)
+		badge.custom_minimum_size = BADGE
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		badge.add_theme_stylebox_override("normal", StyleBoxFlat.new())
+		badge.visible = false
+		line.add_child(badge)
 		var said := _label(22, TEXT)
 		said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		said.custom_minimum_size.x = 40
@@ -1675,20 +1686,27 @@ func _show_about(text: String) -> void:
 		return
 	var turn := _about_turn
 	var at := 0
-	await get_tree().create_timer(ABOUT_FIRST).timeout
+	await get_tree().create_timer(_about_rest(shown)).timeout
 	while turn == _about_turn:
 		var tween := _about.create_tween().set_trans(Tween.TRANS_SINE)
+		var fresh := shown
 		if at + shown >= lines:
 			at = 0
 			tween.tween_property(_about, "modulate:a", 0.0, ABOUT_STEP_TIME)
 			tween.tween_property(_about, "position:y", 0.0, 0.0)
 			tween.tween_property(_about, "modulate:a", 1.0, ABOUT_STEP_TIME)
 		else:
-			at = mini(at + shown - 1, lines - shown)
+			var next := mini(at + shown - 1, lines - shown)
+			fresh = next - at
+			at = next
 			tween.tween_property(_about, "position:y", -at * line, ABOUT_STEP_TIME)
-		await get_tree().create_timer(ABOUT_EVERY + ABOUT_STEP_TIME).timeout
+		await get_tree().create_timer(_about_rest(fresh) + ABOUT_STEP_TIME).timeout
 		if turn != _about_turn:
 			tween.kill()
+
+
+static func _about_rest(fresh_lines: int) -> float:
+	return maxf(ABOUT_REST, fresh_lines * ABOUT_LINE_TIME)
 
 
 ## The box at most BOX's size, its shape kept, on BOX's top-left corner.
@@ -1716,7 +1734,11 @@ func _show_details(game: Dictionary) -> void:
 		_add_fact("Languages", PlainRegions.languages(_codes(lang)))
 	var age = game.get("ageRating")
 	if age is String and age != "":
-		_add_fact("Age rating", PlainRegions.age_words(age))
+		var pegi := PlainRegions.pegi(age)
+		if pegi.is_empty():
+			_add_fact("Age rating", age)
+		else:
+			_add_fact("Age rating", "PEGI" if pegi.from == "" else "From %s" % pegi.from, null, pegi.age)
 	var rating = game.get("rating")
 	if rating is float or rating is int:
 		var stars := clampi(roundi(float(rating) * 5.0), 0, 5)
@@ -1741,8 +1763,9 @@ func _show_details(game: Dictionary) -> void:
 
 
 ## One of the details' facts, in the next cell: its name, small and faint, over it; a flag
-## before it where it has one. Past the last cell, left out.
-func _add_fact(name: String, value: String, flag: Texture2D = null) -> void:
+## before it where it has one, or the badge of a European age (`badge`) where it is one. Past the last
+## cell, left out.
+func _add_fact(name: String, value: String, flag: Texture2D = null, badge := 0) -> void:
 	if _facts_shown >= _fact_cells.size():
 		return
 	var fact := _fact_cells[_facts_shown]
@@ -1752,7 +1775,14 @@ func _add_fact(name: String, value: String, flag: Texture2D = null) -> void:
 	var picture := line.get_child(0) as TextureRect
 	picture.texture = flag
 	picture.visible = flag != null
-	(line.get_child(1) as Label).text = value
+	var age := line.get_child(1) as Label
+	age.visible = badge > 0
+	if badge > 0:
+		age.text = str(badge)
+		var plate := age.get_theme_stylebox("normal") as StyleBoxFlat
+		plate.bg_color = PlainRegions.pegi_colour(badge)
+		plate.set_corner_radius_all(5)
+	(line.get_child(2) as Label).text = value
 	fact.visible = true
 
 

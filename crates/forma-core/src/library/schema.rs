@@ -5,15 +5,19 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 18;
+pub(crate) const SCHEMA_VERSION: i64 = 19;
 
 const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19,
 ];
 
 /// Nothing to change: a library upgraded to v16 or v17 before its games were worked out again
 /// (see [`WORK_OUT_AGAIN_BEFORE`]) has them worked out now.
 const V18: &str = "";
+
+/// Nothing to change: CERO's `FREE` counts for children now, so games are worked out again
+/// (see [`WORK_OUT_AGAIN_BEFORE`]).
+const V19: &str = "";
 
 /// A user who is a child: they see only games for children (`game.kid_game`).
 const V17: &str = r"
@@ -276,10 +280,11 @@ pub(crate) fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// The first version whose new column is worked out from fields the library kept already
-/// (`kid_game`, from a game's age ratings): a library from before it has every game worked out
-/// again once, as reading its gamelists again changes no field and so works none out.
-pub(crate) const WORK_OUT_AGAIN_BEFORE: i64 = 18;
+/// The first version since which every column is worked out the way it is now from fields the
+/// library kept already (`kid_game`, from a game's age ratings): a library from before it has
+/// every game worked out again once, as reading its gamelists again changes no field and so works
+/// none out.
+pub(crate) const WORK_OUT_AGAIN_BEFORE: i64 = 19;
 
 /// Brings the library up to [`SCHEMA_VERSION`]; the version it was at.
 pub(crate) fn migrate(conn: &mut Connection, path: &std::path::Path) -> Result<i64> {

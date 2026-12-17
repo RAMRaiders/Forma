@@ -6,7 +6,7 @@
 const UP_TO_TEN: &[(&str, &[&str])] = &[
     ("ESRB", &["EC", "E", "E10+", "KA", "K-A"]),
     ("PEGI", &["3", "4", "6", "7"]),
-    ("CERO", &["A"]),
+    ("CERO", &["A", "FREE"]),
     ("USK", &["0", "6"]),
     ("ACB", &["G", "PG"]),
     ("GRAC", &["ALL"]),
@@ -46,6 +46,7 @@ mod tests {
         assert!(for_children("ESRB:E"));
         assert!(for_children("ESRB:E10+,PEGI:7"));
         assert!(for_children("PEGI:3,USK:0,CERO:A"));
+        assert!(for_children("ESRB:KA,CERO:FREE"));
         assert!(!for_children("ESRB:E,PEGI:12"));
         assert!(!for_children("ESRB:T"));
         assert!(!for_children("ESRB:M,PEGI:18"));
