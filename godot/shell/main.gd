@@ -1477,8 +1477,11 @@ func _rest_on_game() -> void:
 	if not area.has_area():
 		return
 	_video_asked = true
+	# The whole screen plays as the screensaver does: stretched to it, nothing cut (an area's
+	# picture fills it cut to its shape, losing a 4:3 video's top and bottom on a 16:9 screen).
+	var whole := area.position.is_zero_approx() and (area.size / size).is_equal_approx(Vector2.ONE)
 	var got = await Core.task(Core.video_play(games[game_index].id,
-		Rect2(area.position / size, area.size / size), false))
+		Rect2() if whole else Rect2(area.position / size, area.size / size), false))
 	if rest != _video_rest or not got is Dictionary or not got.get("playing", false):
 		return
 	_video_on = true
