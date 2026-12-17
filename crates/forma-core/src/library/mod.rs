@@ -181,7 +181,16 @@ impl Library {
         // locked" when another connection had written meanwhile, whatever the timeout, and a
         // press on Select or a game removed did nothing.
         conn.set_transaction_behavior(rusqlite::TransactionBehavior::Immediate);
-        schema::migrate(&mut conn, path)?;
+        let was = schema::migrate(&mut conn, path)?;
+        if (1..schema::WORK_OUT_AGAIN_BEFORE).contains(&was) {
+            let tx = conn.transaction()?;
+            let ids: Vec<i64> = tx
+                .prepare("SELECT id FROM game")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            materialise(&tx, &ids, &[])?;
+            tx.commit()?;
+        }
         Ok(Self {
             conn,
             recommended: std::sync::Mutex::default(),
