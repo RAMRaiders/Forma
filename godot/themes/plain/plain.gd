@@ -8,8 +8,8 @@
 # go on to the next system's games, the band following; up comes back out, a row at a time.
 #
 # A system's row has its logo; a game's its own logo (its wheel, or marquee) where it has one.
-# Resting on a game, its picture shows on the right and its details come in under it, its fan
-# art faint behind; its video, once it comes, full screen under a veil.
+# Resting on a game, its picture fills the screen behind, and its details come in on the right;
+# its video, once it comes, takes the picture's place, full screen under a veil.
 #
 # Under it all a background in the month's colour (or blue), with soft bands of light, drawn once
 # at start into a small picture: the box draws nothing while nothing moves. Only position, scale
@@ -71,11 +71,9 @@ const SPOT_BAND := Vector2(520, 210)
 ## The light across the selected row of a list, under it all.
 const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
 
-## The picture and the details keep within the screen's safe area (96 px from its sides): from
-## PANEL_X on. The list's names stop short of it.
+## The details keep within the screen's safe area (96 px from its sides): from PANEL_X on. The
+## list's names stop short of them.
 const PANEL_X := 1264.0
-const ART := Rect2(PANEL_X, 240, 560, 315)
-const ART_WIDTH := 600
 const MOVE := 0.18
 ## How long the selection rests before a game's details come in.
 const DETAILS_AFTER := 0.6
@@ -83,13 +81,10 @@ const DETAILS_AFTER := 0.6
 ## it what the game has (favourite, manual, achievements) and its facts, two a line, each in its
 ## own width (a long name is cut short, never pushed off). Under them, across: its words, going
 ## up a few lines at a time when they are more.
-const BOX := Rect2(PANEL_X, 575, 180, 252)
-const SIDE := Rect2(1468, 575, 356, 252)
+const BOX := Rect2(PANEL_X, 240, 180, 252)
+const SIDE := Rect2(1468, 240, 356, 252)
 const FACT_WIDTH := 172.0
-const ABOUT := Rect2(PANEL_X, 846, 560, 140)
-## While a video plays the picture is gone: the box and all under it go up into its place, and the
-## words have that much more room.
-const LIFT := BOX.position.y - ART.position.y
+const ABOUT := Rect2(PANEL_X, 511, 560, 475)
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 const ABOUT_FIRST := 5.0
@@ -183,7 +178,7 @@ var _message: Label
 var _turn := 0
 
 var _games_view: Control
-var _art: TextureRect
+## The selected game: its picture and details, asked for, come in only while it still is.
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
@@ -196,8 +191,6 @@ var _facts_shown := 0
 var _about: Label
 var _about_clip: Control
 var _about_turn := 0
-var _about_height := ABOUT.size.y
-var _lifted := false
 var _box: TextureRect
 ## What the game has, as small tags: favourite, manual, achievements.
 var _marks: HFlowContainer
@@ -293,19 +286,13 @@ func _ready() -> void:
 	_backdrop.position = BACKDROP.position
 	_backdrop.size = BACKDROP.size
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Tinted, faint: the background still shows through it.
-	_backdrop.self_modulate = Color(0.7, 0.76, 0.9, 0.22)
+	# Tinted, half seen: the background still shows through it, and the list reads over it.
+	_backdrop.self_modulate = Color(0.7, 0.76, 0.9, 0.5)
 	var fade := ShaderMaterial.new()
 	fade.shader = load("res://themes/plain/backdrop.gdshader")
 	fade.set_shader_parameter("origin", BACKDROP.position)
 	_backdrop.material = fade
 	_games_view.add_child(_backdrop)
-	_art = TextureRect.new()
-	_art.position = ART.position
-	_art.size = ART.size
-	_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	_games_view.add_child(_art)
 	_make_details()
 
 	_band = Control.new()
@@ -698,6 +685,7 @@ func warm_up(groups: Array, games: Array) -> void:
 	for label in letters:
 		label.queue_free()
 	_games_view.visible = false
+	_clear_backdrop()
 	_entries = []
 	_lay_rows(false)
 
@@ -809,6 +797,7 @@ func show_screen(which: String) -> void:
 	if not games:
 		_turn += 1
 		_hide_details()
+		_clear_backdrop()
 	_place_groups(true)
 
 
@@ -897,8 +886,8 @@ func select_game(index: int, animate: bool) -> void:
 	_logos_ahead(index, step)
 	var g: Dictionary = _entries[index]
 	_facts.text = " · ".join(game_facts(g))
-	_show_art(g.id)
 	_hide_details()
+	_show_backdrop(g.id)
 	var turn := _turn
 	get_tree().create_timer(DETAILS_AFTER).timeout.connect(func() -> void:
 		if turn == _turn and _games_view.visible and _entries_kind == "games":
@@ -1379,21 +1368,15 @@ func _logo_made(system: String, image: Image) -> void:
 
 # --- A game's picture and details --------------------------------------------------------------
 
-## The picture on the right: the game in play.
-func _show_art(game_id: int) -> void:
-	_art.texture = null
+## The selected game's picture behind everything, full screen: the game in play, else its fan
+## art. Until its video comes.
+func _show_backdrop(game_id: int) -> void:
+	_backdrop.texture = null
 	_art_wanted = game_id
-	request_art(game_id, "image", ART_WIDTH, _art_ready)
-
-
-func _art_ready(game_id: int, texture: Texture2D) -> void:
-	if game_id != _art_wanted:
-		return
-	_art.texture = texture
-	if _video_on:
-		return
-	_art.modulate.a = 0.0
-	_art.create_tween().tween_property(_art, "modulate:a", 1.0, MOVE)
+	request_art(game_id, "image", 960, _backdrop_ready)
+	get_tree().create_timer(0.3).timeout.connect(func() -> void:
+		if _backdrop.texture == null and game_id == _art_wanted:
+			request_art(game_id, "fanart", 960, _backdrop_ready))
 
 
 ## A game's video plays full screen, behind everything.
@@ -1401,20 +1384,17 @@ func video_area() -> Rect2:
 	return Rect2(0, 0, 1920, 1080)
 
 
-## The video came in: the background, the game's art behind and its picture on the right fade
-## away to it, under the veil. It went (the selection moved): all at once back as it was. The
+## The video came in: the background and the game's picture behind fade away to it, under the
+## veil. It went (the selection moved): all at once back as it was. The
 ## bands stand still meanwhile.
 func video_shown(on: bool) -> void:
 	_video_on = on
-	if _details.visible:
-		_lift_details(on, on)
 	if _video_fade:
 		_video_fade.kill()
 	if not on:
 		_background.modulate.a = 1.0
 		_backdrop.modulate.a = 1.0
 		_veil.visible = false
-		_art.modulate.a = 1.0
 		return
 	_veil.visible = true
 	_veil.modulate.a = 0.0
@@ -1422,7 +1402,6 @@ func video_shown(on: bool) -> void:
 	_video_fade.tween_property(_background, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_backdrop, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_veil, "modulate:a", 1.0, VIDEO_FADE)
-	_video_fade.tween_property(_art, "modulate:a", 0.0, VIDEO_FADE)
 
 
 func show_message(text: String) -> void:
@@ -1519,24 +1498,7 @@ func _make_details() -> void:
 
 func _hide_details() -> void:
 	_details.visible = false
-	_backdrop.texture = null
 	_about_turn += 1
-	_lift_details(false, false)
-
-
-## The details up in the picture's place (a video plays), or back under it.
-func _lift_details(up: bool, animate: bool) -> void:
-	if up == _lifted:
-		return
-	_lifted = up
-	_about_height = ABOUT.size.y + (LIFT if up else 0.0)
-	var y := -LIFT if up else 0.0
-	if animate:
-		_details.create_tween().set_trans(Tween.TRANS_SINE).tween_property(_details, "position:y", y, VIDEO_FADE)
-	else:
-		_details.position.y = y
-	if _details.visible and _about.text != "":
-		_show_about(_about.text)
 
 
 ## What the game has, as tags beside its box, each with its icon: favourite, a manual,
@@ -1576,7 +1538,7 @@ func _show_about(text: String) -> void:
 	_about.size.y = 0
 	_about.modulate.a = 1.0
 	var line := float(_about.get_line_height() + _about.get_theme_constant("line_spacing"))
-	var shown := floori(_about_height / line)
+	var shown := floori(ABOUT.size.y / line)
 	var lines := _about.get_line_count()
 	_about.size.y = lines * line
 	# Whole lines only in the window.
@@ -1625,7 +1587,6 @@ func _show_details(game: Dictionary) -> void:
 	for i in range(_facts_shown, _fact_cells.size()):
 		_fact_cells[i].visible = false
 	_show_marks(game)
-	_lift_details(_video_on, false)
 	var about = game.get("description")
 	_show_about(_one_paragraph(about) if about is String else "")
 	_details.modulate.a = 0.0
@@ -1639,13 +1600,6 @@ func _show_details(game: Dictionary) -> void:
 			_box.texture = texture
 			_box.modulate.a = 0.0
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
-	# The game's art behind, faint: its fan art, else its picture in play. Until its video comes.
-	var asked: int = game.id
-	request_art(game.id, "fanart", 960, _backdrop_ready)
-	if _backdrop.texture == null:
-		get_tree().create_timer(0.3).timeout.connect(func() -> void:
-			if _backdrop.texture == null and asked == _art_wanted and _details.visible:
-				request_art(asked, "image", 960, _backdrop_ready))
 
 
 ## One of the details' facts, in the next cell: its name, small and faint, over it.
@@ -1657,9 +1611,16 @@ func _add_fact(name: String, value: String) -> void:
 	fact.visible = true
 
 
-## The game's fan art arrived: faded in behind, if its game is still the one wanted.
+## No game's picture behind: out of the games (at `light` it is drawn into the background, which
+## stays).
+func _clear_backdrop() -> void:
+	_art_wanted = -1
+	_backdrop.texture = null
+
+
+## The game's picture arrived: faded in behind, if its game is still the one wanted.
 func _backdrop_ready(game_id: int, texture: Texture2D) -> void:
-	if game_id != _art_wanted or not _details.visible or _video_on:
+	if game_id != _art_wanted or _video_on:
 		return
 	_backdrop.texture = texture
 	_backdrop.modulate.a = 0.0
