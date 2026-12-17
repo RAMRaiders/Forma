@@ -1165,6 +1165,9 @@ func _lay_rows(animate: bool) -> void:
 		var target := Vector2(ROW_X, place[0])
 		var row: Row = _rows.get(key)
 		var fresh := row == null
+		if not fresh:
+			# Kept from before the list was read again: its name may be new (a scrape).
+			row.words.text = _row_name(entry)
 		if fresh:
 			row = _row_for(entry, key)
 			_rows[key] = row
@@ -1191,9 +1194,13 @@ func _row_for(entry: Dictionary, key: String) -> Row:
 	var row: Row = _spare.pop_back() if not _spare.is_empty() else _make_row()
 	row.key = key
 	row.visible = true
-	row.words.text = entry.name if _entries_kind == "games" else item_name(entry)
+	row.words.text = _row_name(entry)
 	_put_icon(row, entry)
 	return row
+
+
+func _row_name(entry: Dictionary) -> String:
+	return entry.name if _entries_kind == "games" else item_name(entry)
 
 
 func _make_row() -> Row:
