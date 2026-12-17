@@ -1935,6 +1935,8 @@ impl FormaCore {
                 "add" => library.add_user(&name).map(drop),
                 "rename" => library.rename_user(id, &name).map(drop),
                 "remove" => library.remove_user(id),
+                "child" => library.set_child(id, true),
+                "adult" => library.set_child(id, false),
                 "pin" => library.set_pin(Some(name.as_str()).filter(|p| !p.is_empty())),
                 other => Err(forma_core::Error::Invalid(format!(
                     "no user action `{other}`"

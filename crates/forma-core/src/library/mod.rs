@@ -555,6 +555,7 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
         "SELECT field, value FROM game_field WHERE game_id = ?1 ORDER BY source DESC",
     )?;
     let (user, admin) = users::current(tx)?;
+    let child = users::is_child(tx, user)?;
     let mut own = tx.prepare_cached(
         "SELECT field, value FROM user_field WHERE user_id = ?1 AND game_id = ?2",
     )?;
@@ -640,6 +641,11 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
             index.execute(params![id, text.0, text.1, text.2, text.3])?;
         }
 
+        // Its own tag says; else its age ratings.
+        let kid = won.get(field::KID_GAME).map_or_else(
+            || get(field::AGE_RATING).is_some_and(|a| crate::age::for_children(&a)),
+            |v| v == "1",
+        );
         update.execute(params![
             id,
             text.0,
@@ -654,8 +660,9 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
             get(field::RATING).and_then(|r| r.parse::<f64>().ok()),
             get(field::REGION),
             get(field::LANG),
-            // Hidden from everyone (the pool's), or taken off this user's list.
-            flag(field::HIDDEN) || flag(field::REMOVED),
+            // Hidden from everyone (the pool's), or taken off this user's list; for a child,
+            // every game not for children.
+            flag(field::HIDDEN) || flag(field::REMOVED) || (child && !kid),
             flag(field::FAVORITE),
             get(field::PLAY_COUNT)
                 .and_then(|n| n.parse::<i64>().ok())
@@ -667,11 +674,7 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
                 .and_then(|n| n.parse::<i64>().ok())
                 .unwrap_or(0),
             get(field::AGE_RATING),
-            // Its own tag says; else its age ratings.
-            won.get(field::KID_GAME).map_or_else(
-                || get(field::AGE_RATING).is_some_and(|a| crate::age::for_children(&a)),
-                |v| v == "1",
-            ),
+            kid,
         ])?;
 
         clear_media.execute([id])?;

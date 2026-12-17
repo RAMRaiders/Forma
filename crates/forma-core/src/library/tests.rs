@@ -909,6 +909,35 @@ fn a_user_takes_games_off_their_list_and_puts_them_back() {
 }
 
 #[test]
+fn a_child_sees_only_games_for_children() {
+    let (mut lib, mario, zelda) = with_users();
+    // Mario rated for everyone, Zelda for teens; another game rated by no one.
+    for (game, rating) in [(mario, "ESRB:E,PEGI:3"), (zelda, "ESRB:T")] {
+        lib.conn
+            .execute(
+                "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, ?2, 3, ?3)",
+                params![game, field::AGE_RATING, rating],
+            )
+            .unwrap();
+    }
+    lib.enter(ADMIN).unwrap();
+    assert!(lib.game(mario).unwrap().unwrap().kid_game);
+    assert!(!lib.game(zelda).unwrap().unwrap().kid_game);
+    let every = lib.games("nes").unwrap().len();
+
+    let kim = lib.add_user("Kim").unwrap();
+    lib.enter(kim.id).unwrap();
+    lib.set_child(kim.id, true).unwrap();
+    assert!(lib.current_user().unwrap().child);
+    let ids: Vec<i64> = lib.games("nes").unwrap().iter().map(|g| g.id).collect();
+    assert_eq!(ids, [mario], "a game not rated is not for children either");
+
+    lib.set_child(kim.id, false).unwrap();
+    assert_eq!(lib.games("nes").unwrap().len(), every);
+    assert!(lib.set_child(ADMIN, true).is_err());
+}
+
+#[test]
 fn the_admins_pin_is_asked_only_once_set() {
     let (mut lib, _, _) = with_users();
     let ann = lib.add_user("Ann").unwrap();
