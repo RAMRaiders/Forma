@@ -40,7 +40,7 @@ const ROW_WIDTH := 860.0
 const SELECTED_Y := 340.0
 const SELECTED_SCALE := 1.2
 ## A gap under the selected row, for its larger size.
-const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 6.0
+const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 30.0
 ## A game's logo in its row: alone there, so wider than a system's icon. Fitted in it from its
 ## left edge, where names start, and centred up and down.
 const GAME_LOGO := Vector2(400, 84)
@@ -76,8 +76,12 @@ const FOCUS_SCALE := 1.3
 const SPOT_CATS := Vector2(400, 220)
 const SPOT_BAND := Vector2(520, 210)
 ## The light across the selected row of a list, under it all.
-const BAR_HEIGHT := ROW_HEIGHT * SELECTED_SCALE + 24.0
-const BAR := Rect2(ROW_X - 40, SELECTED_Y + ROW_HEIGHT / 2.0 - BAR_HEIGHT / 2.0, 900, BAR_HEIGHT)
+## A soft rounded plate, hugging what the selected row shows (its logo or its name), a little
+## past it all round.
+const BAR_PAD := Vector2(22, 12)
+const BAR_HEIGHT := ROW_HEIGHT * SELECTED_SCALE + 2 * BAR_PAD.y
+const BAR_Y := SELECTED_Y + ROW_HEIGHT / 2.0 - BAR_HEIGHT / 2.0
+const BAR_MIN_WIDTH := 220.0
 
 ## The details keep within the screen's safe area (96 px from its sides): from PANEL_X on. The
 ## list's names stop short of them.
@@ -155,7 +159,8 @@ var _cat_name: Label
 var _cat_more: Label
 var _cat_items: Array = []
 var _spot: TextureRect
-var _bar: TextureRect
+var _bar: Panel
+var _bar_tween: Tween
 var _light_tween: Tween
 var _band_tween: Tween
 var _cats_tween: Tween
@@ -331,12 +336,16 @@ func _ready() -> void:
 	_caption_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption_more)
 
-	_bar = TextureRect.new()
-	_bar.texture = _bar_texture()
-	_bar.material = _dithered()
-	_bar.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_bar.position = BAR.position
-	_bar.size = BAR.size
+	_bar = Panel.new()
+	var plate := StyleBoxFlat.new()
+	plate.bg_color = Color(1, 1, 1, 0.09)
+	plate.border_color = Color(1, 1, 1, 0.22)
+	plate.set_border_width_all(1)
+	plate.set_corner_radius_all(16)
+	plate.anti_aliasing = true
+	_bar.add_theme_stylebox_override("panel", plate)
+	_bar.position = Vector2(ROW_X - BAR_PAD.x, BAR_Y)
+	_bar.size = Vector2(BAR_MIN_WIDTH, BAR_HEIGHT)
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_bar.modulate.a = 0.0
 	add_child(_bar)
@@ -1105,16 +1114,6 @@ static func _glow_texture() -> Texture2D:
 
 ## A band of light across the selected row: strongest by its picture and name, fading right,
 ## its top and bottom soft.
-static func _bar_texture() -> Texture2D:
-	var image := Image.create(256, 32, false, Image.FORMAT_RGBA8)
-	for x in 256:
-		var across := float(x) / 255.0
-		var a := smoothstep(0.0, 0.08, across) * (1.0 - smoothstep(0.35, 1.0, across))
-		for y in 32:
-			var down := float(y) / 31.0
-			var edge := smoothstep(0.0, 0.3, down) * (1.0 - smoothstep(0.7, 1.0, down))
-			image.set_pixel(x, y, Color(1, 1, 1, 0.2 * a * edge))
-	return ImageTexture.create_from_image(image)
 
 
 
@@ -1136,6 +1135,7 @@ func _select_row(index: int, animate: bool) -> void:
 	_row_index = index
 	_turn += 1
 	_lay_rows(animate)
+	_fit_bar(animate)
 	if was < 0:
 		_place_groups(animate)
 	for label in [_title, _facts]:
@@ -1296,7 +1296,34 @@ func forget_art(game_id: int) -> void:
 	for entry: Dictionary in _entries:
 		if int(entry.id) == game_id:
 			_put_icon(row, entry)
+			_fit_bar(true)
 			return
+
+
+## The plate behind the selected row, as wide as what it shows: its logo, or its name (with a
+## system's icon before it).
+func _fit_bar(animate: bool) -> void:
+	if _row_index < 0 or _row_index >= _entries.size():
+		return
+	var row: Row = _rows.get(_key(_entries[_row_index]))
+	if row == null:
+		return
+	var width := 0.0
+	if row.icon.texture != null:
+		width = row.icon.position.x + row.icon.size.x
+	if row.words.visible:
+		var font := row.words.get_theme_font("font")
+		var size := row.words.get_theme_font_size("font_size")
+		var text := font.get_string_size(row.words.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+		width = row.words.position.x + minf(text, row.words.size.x)
+	var to := Vector2(maxf(BAR_MIN_WIDTH, width * SELECTED_SCALE + 2 * BAR_PAD.x), BAR_HEIGHT)
+	if _bar_tween:
+		_bar_tween.kill()
+	if not animate:
+		_bar.size = to
+		return
+	_bar_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_bar_tween.tween_property(_bar, "size", to, MOVE)
 
 
 ## A game's logo in its row, as big as GAME_LOGO lets it, its shape kept: from the row's left
@@ -1321,6 +1348,8 @@ func _ask_logo(row: Row, game_id: int) -> void:
 			row.set_meta("logo_rank", rank)
 			_logo_in_row(row, texture)
 			row.words.visible = false
+			if _row_index >= 0 and _key(_entries[_row_index]) == key:
+				_fit_bar(true)
 			if first:
 				row.icon.self_modulate.a = 0.0
 				row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
