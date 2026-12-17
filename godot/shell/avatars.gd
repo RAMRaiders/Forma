@@ -13,10 +13,12 @@ static var _textures := {}
 ## Every picture's name, in order.
 static func names() -> Array[String]:
 	if _names.is_empty():
-		# Kept as they are (importer "keep"), so each is drawn sharp at any size.
+		# Kept as they are (importer "keep"), so each is drawn sharp at any size. An exported
+		# pack lists them by their `.import` files only (`cat.svg.import`): both are read.
 		for file in DirAccess.get_files_at(DIR):
-			if file.ends_with(".svg"):
-				_names.append(file.get_basename())
+			var svg := file.trim_suffix(".import")
+			if svg.ends_with(".svg") and not svg.get_basename() in _names:
+				_names.append(svg.get_basename())
 		_names.sort()
 	return _names
 
