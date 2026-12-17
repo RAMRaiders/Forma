@@ -106,7 +106,9 @@ const FACTS := 7
 const ABOUT := Rect2(PANEL_X, 660, 560, 326)
 ## A region's flag beside its name, a little taller than the words are.
 const FLAG := Vector2(30, 20)
-const BADGE := Vector2(34, 30)
+## The age label on the box's corner, as on a box in the shops, and its gap to the corner.
+const AGE_LABEL := Vector2(64, 78)
+const AGE_INSET := 10.0
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 ## The words rest this long for each line newly in their window, and at least ABOUT_REST.
@@ -217,6 +219,7 @@ var _about: Label
 var _about_clip: Control
 var _about_turn := 0
 var _box: TextureRect
+var _age_label: PanelContainer
 ## What the game has, as small tags: favourite, manual, achievements.
 var _marks: HFlowContainer
 ## Its tags, made once: favourite, manual, achievements, each its icon and words.
@@ -1538,6 +1541,35 @@ func _make_details() -> void:
 	_box.stretch_mode = TextureRect.STRETCH_SCALE
 	_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.add_child(_box)
+	# The age label: its age large, PEGI under it, on a plate of the age's colour.
+	_age_label = PanelContainer.new()
+	_age_label.custom_minimum_size = AGE_LABEL
+	_age_label.size = AGE_LABEL
+	_age_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var plate := StyleBoxFlat.new()
+	plate.set_corner_radius_all(6)
+	plate.set_border_width_all(2)
+	plate.border_color = Color.WHITE
+	plate.shadow_color = Color(0, 0, 0, 0.4)
+	plate.shadow_size = 6
+	_age_label.add_theme_stylebox_override("panel", plate)
+	var age_words := VBoxContainer.new()
+	age_words.add_theme_constant_override("separation", -8)
+	age_words.alignment = BoxContainer.ALIGNMENT_CENTER
+	age_words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_age_label.add_child(age_words)
+	var bold := FontVariation.new()
+	bold.base_font = ThemeDB.fallback_font
+	bold.variation_embolden = 0.9
+	for size in [42, 15]:
+		var said := _label(size, Color.WHITE)
+		said.add_theme_font_override("font", bold)
+		said.add_theme_constant_override("shadow_offset_y", 0)
+		said.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		age_words.add_child(said)
+	(age_words.get_child(1) as Label).text = "PEGI"
+	_age_label.visible = false
+	_details.add_child(_age_label)
 	var side := VBoxContainer.new()
 	side.position = SIDE.position
 	side.size = SIDE.size
@@ -1604,15 +1636,6 @@ func _make_details() -> void:
 		flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		flag.visible = false
 		line.add_child(flag)
-		# Its badge where it is an age rating.
-		var badge := _label(19, Color.WHITE)
-		badge.custom_minimum_size = BADGE
-		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		badge.add_theme_stylebox_override("normal", StyleBoxFlat.new())
-		badge.visible = false
-		line.add_child(badge)
 		var said := _label(22, TEXT)
 		said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		said.custom_minimum_size.x = 40
@@ -1709,6 +1732,19 @@ static func _about_rest(fresh_lines: int) -> float:
 	return maxf(ABOUT_REST, fresh_lines * ABOUT_LINE_TIME)
 
 
+## The age label for a European age, its colour and its number.
+func _show_age_label(age: int) -> void:
+	var words := _age_label.get_child(0)
+	(words.get_child(0) as Label).text = str(age)
+	(_age_label.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = PlainRegions.pegi_colour(age)
+	_age_label.visible = true
+
+
+## The age label on the box's bottom-left corner, a little in.
+func _place_age_label() -> void:
+	_age_label.position = _box.position + Vector2(AGE_INSET, _box.size.y - AGE_LABEL.y - AGE_INSET)
+
+
 ## The box at most BOX's size, its shape kept, on BOX's top-left corner.
 func _place_box(texture: Texture2D) -> void:
 	var fit := minf(BOX.size.x / texture.get_width(), BOX.size.y / texture.get_height())
@@ -1719,6 +1755,10 @@ func _place_box(texture: Texture2D) -> void:
 ## The selected game's details: its facts and words at once, its fan art when it is ready.
 func _show_details(game: Dictionary) -> void:
 	_facts_shown = 0
+	_age_label.visible = false
+	_box.position = BOX.position
+	_box.size = BOX.size
+	_place_age_label()
 	var developer = game.get("developer")
 	var publisher = game.get("publisher")
 	if developer is String and developer != "":
@@ -1738,7 +1778,8 @@ func _show_details(game: Dictionary) -> void:
 		if pegi.is_empty():
 			_add_fact("Age rating", age)
 		else:
-			_add_fact("Age rating", "PEGI" if pegi.from == "" else "From %s" % pegi.from, null, pegi.age)
+			_add_fact("Age rating", "PEGI %d" % pegi.age + ("" if pegi.from == "" else " (from %s)" % pegi.from))
+			_show_age_label(pegi.age)
 	var rating = game.get("rating")
 	if rating is float or rating is int:
 		var stars := clampi(roundi(float(rating) * 5.0), 0, 5)
@@ -1757,15 +1798,15 @@ func _show_details(game: Dictionary) -> void:
 	request_art(game.id, "thumbnail", int(BOX.size.x * 1.5), func(id: int, texture: Texture2D) -> void:
 		if id == _art_wanted and _details.visible:
 			_place_box(texture)
+			_place_age_label()
 			_box.texture = texture
 			_box.modulate.a = 0.0
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
 
 
 ## One of the details' facts, in the next cell: its name, small and faint, over it; a flag
-## before it where it has one, or the badge of a European age (`badge`) where it is one. Past the last
-## cell, left out.
-func _add_fact(name: String, value: String, flag: Texture2D = null, badge := 0) -> void:
+## before it where it has one. Past the last cell, left out.
+func _add_fact(name: String, value: String, flag: Texture2D = null) -> void:
 	if _facts_shown >= _fact_cells.size():
 		return
 	var fact := _fact_cells[_facts_shown]
@@ -1775,14 +1816,7 @@ func _add_fact(name: String, value: String, flag: Texture2D = null, badge := 0) 
 	var picture := line.get_child(0) as TextureRect
 	picture.texture = flag
 	picture.visible = flag != null
-	var age := line.get_child(1) as Label
-	age.visible = badge > 0
-	if badge > 0:
-		age.text = str(badge)
-		var plate := age.get_theme_stylebox("normal") as StyleBoxFlat
-		plate.bg_color = PlainRegions.pegi_colour(badge)
-		plate.set_corner_radius_all(5)
-	(line.get_child(2) as Label).text = value
+	(line.get_child(1) as Label).text = value
 	fact.visible = true
 
 
