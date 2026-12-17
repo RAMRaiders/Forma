@@ -87,6 +87,10 @@ const BAR_PAD := Vector2(22, 12)
 const BAR_HEIGHT := ROW_HEIGHT * SELECTED_SCALE + 2 * BAR_PAD.y
 const BAR_Y := SELECTED_Y + ROW_HEIGHT / 2.0 - BAR_HEIGHT / 2.0
 const BAR_MIN_WIDTH := 220.0
+## How far the selection's light spreads past what is selected, fading to nothing.
+const GLOW_PAD := Vector2(80, 14)
+## The list's moves: a little longer than MOVE, slowing smoothly to a stop.
+const LIST_MOVE := 0.28
 
 ## The details keep within the screen's safe area (96 px from its sides): from PANEL_X on. The
 ## list's names stop short of them.
@@ -172,7 +176,7 @@ var _cat_name: Label
 var _cat_more: Label
 var _cat_items: Array = []
 var _spot: TextureRect
-var _bar: Panel
+var _bar: Control
 var _bar_tween: Tween
 var _light_tween: Tween
 var _band_tween: Tween
@@ -226,8 +230,9 @@ var _marks: HFlowContainer
 var _mark_tags: Array[PanelContainer] = []
 var _mark_words: Array[Label] = []
 ## The tags' icons, drawn from SVG once: a star, a book, a trophy.
-## The marks' icons, in their order: favourite, manual, achievements.
+## The marks' icons, in their order: its release (a cartridge), favourite, manual, achievements.
 const MARK_ICONS := [
+	["M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z M8.5 6v6h7V6z M8 16.5v2h8v-2z", "d9dee6", "8f99a8"],
 	["M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z", "ffe08a", "e0a526"],
 	["M2.5 5c3.2-1.3 6.4-1.1 8.8.9V20.3c-2.4-1.7-5.6-1.9-8.8-.9z M12.7 5.9C15.1 3.9 18.3 3.7 21.5 5v14.4c-3.2-1-6.4-.8-8.8.9z", "a9d8ff", "4a8fe0"],
 	["M6 2.5h12v2h3.5v3.2c0 3-2.3 5.4-5.2 5.6a5.6 5.6 0 0 1-3.1 2.4V18h3.3v2.2H7.5V18h3.3v-2.3a5.6 5.6 0 0 1-3.1-2.4C4.8 13.1 2.5 10.7 2.5 7.7V4.5H6z M4.6 6.6v1.1c0 1.7 1.1 3.1 2.6 3.5A8.4 8.4 0 0 1 6.2 6.6z M19.4 6.6h-1.6a8.4 8.4 0 0 1-1 4.6c1.5-.4 2.6-1.8 2.6-3.5z M6.5 21h11v1.8h-11z", "ffe08a", "e0a526"],
@@ -351,17 +356,47 @@ func _ready() -> void:
 	_caption_more.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_band.add_child(_caption_more)
 
-	_bar = Panel.new()
-	var plate := StyleBoxFlat.new()
-	plate.bg_color = Color(1, 1, 1, 0.09)
-	plate.border_color = Color(1, 1, 1, 0.22)
-	plate.set_border_width_all(1)
-	plate.set_corner_radius_all(16)
-	plate.anti_aliasing = true
-	_bar.add_theme_stylebox_override("panel", plate)
-	_bar.position = Vector2(ROW_X - BAR_PAD.x, BAR_Y)
-	_bar.size = Vector2(BAR_MIN_WIDTH, BAR_HEIGHT)
+	# The selection: a soft light behind it, no edge, and a thin line of light under it.
+	_bar = Control.new()
+	_bar.position = Vector2(ROW_X - GLOW_PAD.x, BAR_Y - GLOW_PAD.y)
+	_bar.size = Vector2(BAR_MIN_WIDTH, BAR_HEIGHT + 2 * GLOW_PAD.y)
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var light := Gradient.new()
+	light.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	light.colors = PackedColorArray([Color(1, 1, 1, 0.2), Color(1, 1, 1, 0.08), Color(1, 1, 1, 0)])
+	var glow := GradientTexture2D.new()
+	glow.gradient = light
+	glow.width = 256
+	glow.height = 64
+	glow.fill = GradientTexture2D.FILL_RADIAL
+	glow.fill_from = Vector2(0.5, 0.5)
+	glow.fill_to = Vector2(1.0, 0.5)
+	var behind := TextureRect.new()
+	behind.texture = glow
+	behind.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	behind.stretch_mode = TextureRect.STRETCH_SCALE
+	behind.set_anchors_preset(Control.PRESET_FULL_RECT)
+	behind.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.add_child(behind)
+	var line := Gradient.new()
+	line.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	line.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0.6), Color(1, 1, 1, 0)])
+	var line_texture := GradientTexture2D.new()
+	line_texture.gradient = line
+	line_texture.width = 256
+	line_texture.height = 1
+	var under := TextureRect.new()
+	under.texture = line_texture
+	under.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	under.stretch_mode = TextureRect.STRETCH_SCALE
+	under.anchor_left = 0.18
+	under.anchor_right = 0.82
+	under.anchor_top = 1.0
+	under.anchor_bottom = 1.0
+	under.offset_top = -GLOW_PAD.y - 4
+	under.offset_bottom = -GLOW_PAD.y - 2
+	under.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bar.add_child(under)
 	_bar.modulate.a = 0.0
 	add_child(_bar)
 
@@ -395,6 +430,11 @@ const BLUE := [0.615, 0.82]
 ## Gradient and moving bands, drawn small for each frame; null at light.
 var _sky: SubViewport
 var _bands_material: ShaderMaterial
+## The bands' strip in `_sky`: faded out while a game's picture shows.
+var _bands_strip: ColorRect
+## At light, the background painted without its bands: shown while a game's picture shows.
+var _plain_sky: Texture2D
+var _banded_sky: Texture2D
 var _time := randf_range(0.0, 1000.0)
 ## At light, where the bands are painted still: where along their waves they are.
 var _phase := randf_range(0.0, TAU)
@@ -448,7 +488,12 @@ func _paint_background() -> void:
 		_sky.queue_free()
 		_sky = null
 	if not moving:
-		_background.texture = ImageTexture.create_from_image(gradient)
+		_banded_sky = ImageTexture.create_from_image(gradient)
+		var plain := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
+			"band_strength": 0.0, "phase": _phase, "top_color": colours[0],
+			"bottom_color": colours[1], "band_color": colours[2] })
+		_plain_sky = ImageTexture.create_from_image(plain) if plain != null else _banded_sky
+		_background.texture = _plain_sky if _backdrop.texture != null else _banded_sky
 		return
 	var picture := await _paint(BANDS_PICTURE, "res://themes/plain/bands_bake.gdshader", {})
 	if picture == null:
@@ -471,6 +516,7 @@ func _paint_background() -> void:
 	strip.size = Vector2(BACKGROUND_SIZE.x, BANDS_HEIGHT * BACKGROUND_SIZE.y)
 	strip.material = _bands_material
 	_sky.add_child(strip)
+	_bands_strip = strip
 	add_child(_sky)
 	_place_backdrop(_sky)
 	_background.texture = _sky.get_texture()
@@ -510,6 +556,8 @@ func _draw_art_into_sky() -> void:
 	if now == _art_drawn:
 		return
 	_art_drawn = now
+	# The bands give way to the game's picture as it comes in.
+	_bands_strip.modulate.a = 1.0 - (_backdrop.modulate.a if _backdrop.texture != null else 0.0)
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
 
@@ -1178,7 +1226,9 @@ func _layout() -> Dictionary:
 		if offset == 0:
 			out[i] = [SELECTED_Y, SELECTED_SCALE, 1.0]
 		elif offset > 0:
-			out[i] = [SELECTED_Y + SELECTED_GAP + offset * ROW_HEIGHT, 1.0, maxf(0.25, 0.75 - 0.08 * offset)]
+			# A little smaller and fainter the further down: the list goes back from the selection.
+			out[i] = [SELECTED_Y + SELECTED_GAP + offset * ROW_HEIGHT, maxf(0.82, 1.0 - 0.035 * offset),
+				maxf(0.25, 0.75 - 0.08 * offset)]
 		else:
 			# Above the band; the one past the last fades out on its way up.
 			var up := -offset - 1
@@ -1218,10 +1268,10 @@ func _lay_rows(animate: bool) -> void:
 		if row.tween:
 			row.tween.kill()
 		if animate or fresh and _row_index < 0:
-			row.tween = row.create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-			row.tween.tween_property(row, "position", target, MOVE)
-			row.tween.tween_property(row, "scale", Vector2.ONE * place[1], MOVE)
-			row.tween.tween_property(row, "modulate:a", place[2], MOVE)
+			row.tween = row.create_tween().set_parallel().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+			row.tween.tween_property(row, "position", target, LIST_MOVE)
+			row.tween.tween_property(row, "scale", Vector2.ONE * place[1], LIST_MOVE)
+			row.tween.tween_property(row, "modulate:a", place[2], LIST_MOVE)
 		else:
 			row.position = target
 			row.scale = Vector2.ONE * place[1]
@@ -1347,18 +1397,18 @@ func _fit_bar(animate: bool) -> void:
 		var size := row.words.get_theme_font_size("font_size")
 		var text := minf(font.get_string_size(row.words.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x, row.words.size.x)
 		width = text if games else row.words.position.x + text
-	var to := Vector2(maxf(BAR_MIN_WIDTH, width * SELECTED_SCALE + 2 * BAR_PAD.x), BAR_HEIGHT)
-	# A game's plate is centred on the axis its logo or name is; a system's starts at its icon.
-	var at := Vector2(ROW_X + GAME_AXIS - to.x / 2 if games else ROW_X - BAR_PAD.x, BAR_Y)
+	var to := Vector2(maxf(BAR_MIN_WIDTH, width * SELECTED_SCALE + 2 * GLOW_PAD.x), BAR_HEIGHT + 2 * GLOW_PAD.y)
+	# A game's light is centred on the axis its logo or name is; a system's starts at its icon.
+	var at := Vector2(ROW_X + GAME_AXIS - to.x / 2 if games else ROW_X - GLOW_PAD.x, BAR_Y - GLOW_PAD.y)
 	if _bar_tween:
 		_bar_tween.kill()
 	if not animate:
 		_bar.size = to
 		_bar.position = at
 		return
-	_bar_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	_bar_tween.tween_property(_bar, "size", to, MOVE)
-	_bar_tween.tween_property(_bar, "position", at, MOVE)
+	_bar_tween = create_tween().set_parallel().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	_bar_tween.tween_property(_bar, "size", to, LIST_MOVE)
+	_bar_tween.tween_property(_bar, "position", at, LIST_MOVE)
 
 
 ## A game's logo in its row, as big as GAME_LOGO lets it, its shape kept: centred on GAME_AXIS,
@@ -1491,6 +1541,7 @@ func _logo_made(system: String, image: Image) -> void:
 ## art. Until its video comes.
 func _show_backdrop(game_id: int) -> void:
 	_backdrop.texture = null
+	_still_bands(true)
 	_art_wanted = game_id
 	request_art(game_id, "image", 960, _backdrop_ready)
 	get_tree().create_timer(0.3).timeout.connect(func() -> void:
@@ -1670,18 +1721,19 @@ func _hide_details() -> void:
 ## What the game has, as tags beside its box, each with its icon: favourite, a manual,
 ## achievements (how many are earned of how many, as last stored).
 func _show_marks(game: Dictionary) -> void:
-	var words: Array = ["", "", ""]
+	var words: Array = ["", "", "", ""]
+	words[0] = _release_words(game)
 	if game.get("favorite", false):
-		words[0] = "Favourite"
+		words[1] = "Favourite"
 	var media = game.get("media")
 	if media is Dictionary and media.has("manual"):
-		words[1] = "Manual"
+		words[2] = "Manual"
 	if game.get("raGameId") != null:
 		var progress = Core.ra_progress(game.id)
 		if progress is Dictionary and int(progress.get("achievements", 0)) > 0:
-			words[2] = "%d / %d" % [progress.earned, progress.achievements]
+			words[3] = "%d / %d" % [progress.earned, progress.achievements]
 		else:
-			words[2] = "Achievements"
+			words[3] = "Achievements"
 	for i in _mark_tags.size():
 		_mark_tags[i].visible = words[i] != ""
 		_mark_words[i].text = words[i]
@@ -1774,7 +1826,6 @@ func _show_details(game: Dictionary) -> void:
 		_add_fact("Developer", developer)
 	if publisher is String and publisher != "" and publisher != developer:
 		_add_fact("Publisher", publisher)
-	_add_fact("Release", _release_words(game))
 	var region = game.get("region")
 	if region is String and region != "":
 		var codes := _codes(region)
@@ -1842,6 +1893,13 @@ static func _codes(text: String) -> Array:
 func _clear_backdrop() -> void:
 	_art_wanted = -1
 	_backdrop.texture = null
+	_still_bands(true)
+
+
+## At light, the bands painted in the background, or not while a game's picture shows.
+func _still_bands(on: bool) -> void:
+	if _sky == null and _banded_sky != null:
+		_background.texture = _banded_sky if on else _plain_sky
 
 
 ## The game's picture arrived: faded in behind, if its game is still the one wanted.
@@ -1849,6 +1907,7 @@ func _backdrop_ready(game_id: int, texture: Texture2D) -> void:
 	if game_id != _art_wanted or _video_on:
 		return
 	_backdrop.texture = texture
+	_still_bands(false)
 	_backdrop.modulate.a = 0.0
 	_backdrop.create_tween().tween_property(_backdrop, "modulate:a", 1.0, MOVE * 2)
 
