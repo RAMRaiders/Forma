@@ -5,11 +5,16 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 16;
+pub(crate) const SCHEMA_VERSION: i64 = 17;
 
 const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17,
 ];
+
+/// A user who is a child: they see only games for children (`game.kid_game`).
+const V17: &str = r"
+ALTER TABLE user ADD COLUMN child INTEGER NOT NULL DEFAULT 0;
+";
 
 /// Whether each game is for children (`kidgame`, else its age ratings): a column for the lists
 /// a child sees, and every gamelist read again, once, for the tag.

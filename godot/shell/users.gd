@@ -105,7 +105,8 @@ func manage_rows() -> Array:
 		if u.admin:
 			continue
 		out.append({ "heading": "Users" if listed == 0 else "", "label": u.name,
-			"detail": "Their own list, favourites, saves and accounts",
+			"detail": "A child: games for children only" if u.get("child", false) \
+				else "Their own list, favourites, saves and accounts",
 			"run": func() -> void: _menu.push(u.name, _user_rows(u)) })
 		listed += 1
 	out.append({ "heading": "Users" if listed == 0 else "", "label": "Add a user…",
@@ -134,6 +135,15 @@ func _user_rows(u: Dictionary) -> Array:
 		picture_row(u, func() -> void:
 			if _menu.showing() == u.name:
 				_menu.back()),
+		{ "label": "A child",
+			"detail": "On: only games for children (rated for ages up to 10). A to turn off" \
+				if u.get("child", false) else "Off: every game. A for games for children only",
+			"run": func() -> void:
+				var child: bool = not u.get("child", false)
+				var error: String = Core.manage_user("child" if child else "adult", u.id, "")
+				_menu.back()
+				_done(error, "%s sees only games for children" % u.name if child \
+					else "%s sees every game" % u.name) },
 		# Keep first, so a stray A does no harm.
 		{ "label": "Keep them", "detail": "Nothing is removed", "run": _menu.back },
 		{ "label": "Remove %s" % u.name, "danger": true,

@@ -43,6 +43,16 @@ pub struct User {
     pub pin: bool,
     /// Their picture: the name of one of Forma's own; None until one is chosen.
     pub avatar: Option<String>,
+    /// A child: their list holds only games for children. Never the admin.
+    pub child: bool,
+}
+
+/// Whether user `id` is a child: their list holds only games for children.
+pub(crate) fn is_child(conn: &rusqlite::Connection, id: i64) -> Result<bool> {
+    Ok(conn
+        .query_row("SELECT child FROM user WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .unwrap_or(false))
 }
 
 /// The user whose games are worked out now, and whether they are the admin.
@@ -83,7 +93,7 @@ impl Library {
     /// Every user, the admin first, then by name.
     pub fn users(&self) -> Result<Vec<User>> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT id, name, admin, pin IS NOT NULL, avatar FROM user
+            "SELECT id, name, admin, pin IS NOT NULL, avatar, child FROM user
              ORDER BY admin DESC, name COLLATE NOCASE",
         )?;
         let users = stmt
@@ -94,6 +104,7 @@ impl Library {
                     admin: r.get(2)?,
                     pin: r.get(3)?,
                     avatar: r.get(4)?,
+                    child: r.get(5)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -138,7 +149,27 @@ impl Library {
             admin: false,
             pin: false,
             avatar: None,
+            child: false,
         })
+    }
+
+    /// Makes a user a child, or not: their list then holds only games for children. Not the
+    /// admin. Worked out again at once if they are the one in.
+    pub fn set_child(&mut self, id: i64, child: bool) -> Result<()> {
+        if id == ADMIN {
+            return Err(invalid("the admin cannot be a child"));
+        }
+        if self.conn.execute(
+            "UPDATE user SET child = ?2 WHERE id = ?1",
+            params![id, child],
+        )? == 0
+        {
+            return Err(invalid(format!("no user {id}")));
+        }
+        if current(&self.conn)?.0 == id {
+            self.enter(id)?;
+        }
+        Ok(())
     }
 
     /// Sets a user's picture (the admin too): the name of one of Forma's own, lower-case
