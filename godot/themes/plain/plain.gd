@@ -46,7 +46,9 @@ const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 30.0
 ## A game's logo in its row: alone there, so wider than a system's icon. Logos and names are
 ## centred on GAME_AXIS (from the row's left), the selected row growing about it too.
 const GAME_LOGO := Vector2(400, 84)
-const GAME_AXIS := 290.0
+const GAME_AXIS := 170.0
+## A game's name where it has no logo: as wide as this, centred on GAME_AXIS too.
+const GAME_WORDS := 560.0
 ## The selected game's name and facts, in the info zone on the right, over its box.
 const TITLE := Rect2(PANEL_X, 140, 560, 48)
 const TITLE_FACTS := Rect2(PANEL_X, 192, 560, 32)
@@ -92,14 +94,18 @@ const PANEL_X := 1264.0
 const MOVE := 0.18
 ## How long the selection rests before a game's details come in.
 const DETAILS_AFTER := 0.6
-## Under the picture, a row: the game's box, set on its top-left corner whatever its shape; beside
-## it what the game has (favourite, manual, achievements) and its facts, two a line, each in its
-## own width (a long name is cut short, never pushed off). Under them, across: its words, going
-## up a few lines at a time when they are more.
-const BOX := Rect2(PANEL_X, 240, 180, 252)
-const SIDE := Rect2(1468, 240, 356, 252)
-const FACT_WIDTH := 172.0
-const ABOUT := Rect2(PANEL_X, 511, 560, 475)
+## Under the game's name and facts: what it has (favourite, manual, achievements), a line of
+## tags; then a row: its box, big, set on its top-left corner whatever its shape, and beside it
+## its facts, one a line (a long one is cut short, never pushed off). Under them, across: its
+## words, going up a few lines at a time when they are more.
+const MARKS := Rect2(PANEL_X, 236, 560, 30)
+const BOX := Rect2(PANEL_X, 284, 250, 350)
+const SIDE := Rect2(PANEL_X + 280, 284, 280, 350)
+const FACT_WIDTH := 280.0
+const FACTS := 7
+const ABOUT := Rect2(PANEL_X, 660, 560, 326)
+## A region's flag beside its name, a little taller than the words are.
+const FLAG := Vector2(30, 20)
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 const ABOUT_FIRST := 5.0
@@ -1274,8 +1280,8 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 		# Its logo (ROW_ART) alone where it has one; its name only where it has none. Both
 		# centred on GAME_AXIS.
 		row.pivot_offset.x = GAME_AXIS
-		row.words.position.x = 0
-		row.words.size.x = 2 * GAME_AXIS
+		row.words.position.x = GAME_AXIS - GAME_WORDS / 2
+		row.words.size.x = GAME_WORDS
 		row.words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		row.icon.texture = null
 		for rank in ROW_ART.size():
@@ -1537,10 +1543,12 @@ func _make_details() -> void:
 	side.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_details.add_child(side)
 	_marks = HFlowContainer.new()
+	_marks.position = MARKS.position
+	_marks.size = MARKS.size
 	_marks.add_theme_constant_override("h_separation", 8)
 	_marks.add_theme_constant_override("v_separation", 6)
 	_marks.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	side.add_child(_marks)
+	_details.add_child(_marks)
 	var tag_style := StyleBoxFlat.new()
 	tag_style.bg_color = Color(1, 1, 1, 0.12)
 	tag_style.set_corner_radius_all(13)
@@ -1570,21 +1578,34 @@ func _make_details() -> void:
 		_mark_tags.append(tag)
 		_mark_words.append(words)
 	_details_facts = GridContainer.new()
-	_details_facts.columns = 2
-	_details_facts.add_theme_constant_override("h_separation", int(SIDE.size.x - 2 * FACT_WIDTH))
-	_details_facts.add_theme_constant_override("v_separation", 6)
+	_details_facts.columns = 1
+	_details_facts.add_theme_constant_override("v_separation", 8)
 	_details_facts.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	side.add_child(_details_facts)
-	for i in 4:
+	for i in FACTS:
 		var fact := VBoxContainer.new()
 		fact.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		fact.add_theme_constant_override("separation", 0)
 		var named := _label(16, DIM)
 		named.custom_minimum_size.x = FACT_WIDTH
 		fact.add_child(named)
+		# Its value, after a flag where it is a region.
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 8)
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fact.add_child(line)
+		var flag := TextureRect.new()
+		flag.custom_minimum_size = FLAG
+		flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		flag.visible = false
+		line.add_child(flag)
 		var said := _label(22, TEXT)
-		said.custom_minimum_size.x = FACT_WIDTH
-		fact.add_child(said)
+		said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		said.custom_minimum_size.x = 40
+		line.add_child(said)
 		fact.visible = false
 		_details_facts.add_child(fact)
 		_fact_cells.append(fact)
@@ -1686,6 +1707,16 @@ func _show_details(game: Dictionary) -> void:
 		_add_fact("Developer", developer)
 	if publisher is String and publisher != "" and publisher != developer:
 		_add_fact("Publisher", publisher)
+	var region = game.get("region")
+	if region is String and region != "":
+		var codes := _codes(region)
+		_add_fact("Region", ", ".join(codes.map(PlainRegions.name_of)), PlainRegions.flag(codes[0]))
+	var lang = game.get("lang")
+	if lang is String and lang != "":
+		_add_fact("Languages", PlainRegions.languages(_codes(lang)))
+	var age = game.get("ageRating")
+	if age is String and age != "":
+		_add_fact("Age rating", PlainRegions.age_words(age))
 	var rating = game.get("rating")
 	if rating is float or rating is int:
 		var stars := clampi(roundi(float(rating) * 5.0), 0, 5)
@@ -1709,13 +1740,29 @@ func _show_details(game: Dictionary) -> void:
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
 
 
-## One of the details' facts, in the next cell: its name, small and faint, over it.
-func _add_fact(name: String, value: String) -> void:
+## One of the details' facts, in the next cell: its name, small and faint, over it; a flag
+## before it where it has one. Past the last cell, left out.
+func _add_fact(name: String, value: String, flag: Texture2D = null) -> void:
+	if _facts_shown >= _fact_cells.size():
+		return
 	var fact := _fact_cells[_facts_shown]
 	_facts_shown += 1
 	(fact.get_child(0) as Label).text = name.to_upper()
-	(fact.get_child(1) as Label).text = value
+	var line := fact.get_child(1)
+	var picture := line.get_child(0) as TextureRect
+	picture.texture = flag
+	picture.visible = flag != null
+	(line.get_child(1) as Label).text = value
 	fact.visible = true
+
+
+## A gamelist's list (`us, eu` or `en,fr`) as its codes, lower case.
+static func _codes(text: String) -> Array:
+	var out := []
+	for code in text.to_lower().replace(";", ",").replace("/", ",").split(",", false):
+		if code.strip_edges() != "":
+			out.append(code.strip_edges())
+	return out if not out.is_empty() else [text.to_lower()]
 
 
 ## No game's picture behind: out of the games (at `light` it is drawn into the background, which
