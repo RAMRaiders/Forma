@@ -938,6 +938,34 @@ fn a_child_sees_only_games_for_children() {
 }
 
 #[test]
+fn a_library_from_before_games_for_children_works_them_out_once_upgraded() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mario;
+    {
+        let mut lib = Library::open(&path).unwrap();
+        lib.refresh(&fixture_paths()).unwrap();
+        mario = by_name(&lib.games("nes").unwrap(), "Super Mario Bros.").id;
+    }
+    // As a library from before: its age ratings kept, no column for children.
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE user DROP COLUMN child; ALTER TABLE game DROP COLUMN kid_game;",
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO game_field (game_id, field, source, value) VALUES (?1, ?2, 1, 'ESRB:E')",
+        params![mario, field::AGE_RATING],
+    )
+    .unwrap();
+    conn.pragma_update(None, "user_version", 15).unwrap();
+    drop(conn);
+
+    let lib = Library::open(&path).unwrap();
+    assert!(lib.game(mario).unwrap().unwrap().kid_game);
+}
+
+#[test]
 fn the_admins_pin_is_asked_only_once_set() {
     let (mut lib, _, _) = with_users();
     let ann = lib.add_user("Ann").unwrap();
