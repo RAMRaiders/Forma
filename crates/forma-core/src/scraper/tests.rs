@@ -127,6 +127,8 @@ pub(super) fn game(path: &str, name: &str) -> Game {
         age_rating: None,
         kid_game: false,
         iconic: false,
+        release_kinds: Vec::new(),
+        version: None,
         media: BTreeMap::new(),
         discs: Vec::new(),
     }
