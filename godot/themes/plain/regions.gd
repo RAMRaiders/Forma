@@ -1,4 +1,4 @@
-# Plain's words and flags for a game's region, languages and age rating, as gamelists give them
+# Plain's words and flags for a game's region and languages, and its European age rating
 # (`us`, `en,fr`, `ESRB:E,PEGI:7`). Flags are simple shapes, drawn from SVG once.
 class_name PlainRegions
 extends RefCounted
@@ -81,12 +81,44 @@ static func languages(codes: Array) -> String:
 	return ", ".join(words)
 
 
-## Age ratings as words: `ESRB:E,PEGI:7` as `PEGI 7 · ESRB E`, two at most, PEGI first.
-static func age_words(ratings: String) -> String:
-	var all := []
+## Each board's ratings as the European (PEGI) age they are most like; boards in the order they are
+## looked at where a game has no PEGI rating, Europe's first.
+const PEGI_LIKE := {
+	"USK": {"0": 3, "6": 7, "12": 12, "16": 16, "18": 18},
+	"BBFC": {"U": 3, "PG": 7, "12": 12, "15": 16, "18": 18},
+	"ESRB": {"EC": 3, "KA": 3, "K-A": 3, "E": 3, "E10+": 7, "T": 12, "M": 16, "AO": 18},
+	"ACB": {"G": 3, "PG": 7, "M": 12, "MA15+": 16, "R18+": 18},
+	"CERO": {"A": 3, "FREE": 3, "ALL": 3, "B": 12, "C": 16, "D": 18, "Z": 18},
+	"CLASSIND": {"L": 3, "10": 7, "12": 12, "14": 16, "16": 16, "18": 18},
+	"GRAC": {"ALL": 3, "12": 12, "15": 16, "18": 18},
+}
+const PEGI_AGES := [3, 7, 12, 16, 18]
+
+## A game's European age rating from its ratings (`ESRB:E,PEGI:7`): `{age, from}`, `from` empty
+## where it is PEGI's own and the board and rating it is worked out from (`ESRB E`) where not;
+## empty where none is understood.
+static func pegi(ratings: String) -> Dictionary:
+	var by_board := {}
 	for pair in ratings.split(",", false):
 		var bits := pair.split(":", false)
 		if bits.size() == 2:
-			all.append("%s %s" % [bits[0].strip_edges(), bits[1].strip_edges()])
-	all.sort_custom(func(a: String, b: String) -> bool: return a.begins_with("PEGI") and not b.begins_with("PEGI"))
-	return " · ".join(all.slice(0, 2)) if not all.is_empty() else ratings
+			by_board[bits[0].strip_edges().to_upper()] = bits[1].strip_edges().to_upper()
+	var own_rating: String = by_board.get("PEGI", "").trim_suffix("+")
+	if own_rating.is_valid_int():
+		var own := int(own_rating)
+		for age in PEGI_AGES:
+			if own <= age:
+				return {"age": age, "from": ""}
+	for board in PEGI_LIKE:
+		if by_board.has(board) and PEGI_LIKE[board].has(by_board[board]):
+			return {"age": PEGI_LIKE[board][by_board[board]], "from": "%s %s" % [board, by_board[board]]}
+	return {}
+
+
+## The colour of a European age's badge: green to 7, amber to 16, red at 18.
+static func pegi_colour(age: int) -> Color:
+	if age <= 7:
+		return Color("#5aa832")
+	if age <= 16:
+		return Color("#ef9200")
+	return Color("#d71920")
