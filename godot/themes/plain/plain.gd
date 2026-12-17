@@ -35,14 +35,15 @@ const LOGO_SIZE := Vector2(240, 80)
 const ROW_X := COLUMN_X - 70.0
 const ICON := Vector2(140, 72)
 const WORDS_X := 164.0
-const ROW_HEIGHT := 76.0
+const ROW_HEIGHT := 92.0
 const ROW_WIDTH := 860.0
 const SELECTED_Y := 340.0
 const SELECTED_SCALE := 1.2
 ## A gap under the selected row, for its larger size.
-const SELECTED_GAP := 12.0
-## A game's logo in its row: alone there, so wider than a system's icon.
-const GAME_LOGO := Vector2(320, 72)
+const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 6.0
+## A game's logo in its row: alone there, so wider than a system's icon. Fitted in it from its
+## left edge, where names start, and centred up and down.
+const GAME_LOGO := Vector2(400, 84)
 ## The selected game's name and facts, in the info zone on the right, over its box.
 const TITLE := Rect2(PANEL_X, 140, 560, 48)
 const TITLE_FACTS := Rect2(PANEL_X, 192, 560, 32)
@@ -75,7 +76,8 @@ const FOCUS_SCALE := 1.3
 const SPOT_CATS := Vector2(400, 220)
 const SPOT_BAND := Vector2(520, 210)
 ## The light across the selected row of a list, under it all.
-const BAR := Rect2(ROW_X - 40, SELECTED_Y - 10, 900, 140)
+const BAR_HEIGHT := ROW_HEIGHT * SELECTED_SCALE + 24.0
+const BAR := Rect2(ROW_X - 40, SELECTED_Y + ROW_HEIGHT / 2.0 - BAR_HEIGHT / 2.0, 900, BAR_HEIGHT)
 
 ## The details keep within the screen's safe area (96 px from its sides): from PANEL_X on. The
 ## list's names stop short of them.
@@ -1259,14 +1261,12 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 	row.set_meta("logo_rank", 99)
 	if _entries_kind == "games":
 		# Its logo (ROW_ART) alone where it has one; its name only where it has none.
-		row.icon.size = GAME_LOGO
-		row.icon.position = Vector2(0, (ROW_HEIGHT - GAME_LOGO.y) / 2)
 		row.words.position.x = 0
 		row.icon.texture = null
 		for rank in ROW_ART.size():
 			var logo = cached_art(entry.id, ROW_ART[rank], int(GAME_LOGO.x))
 			if logo != null:
-				row.icon.texture = logo
+				_logo_in_row(row, logo)
 				row.set_meta("logo_rank", rank)
 				break
 		row.words.visible = row.icon.texture == null
@@ -1299,6 +1299,15 @@ func forget_art(game_id: int) -> void:
 			return
 
 
+## A game's logo in its row, as big as GAME_LOGO lets it, its shape kept: from the row's left
+## edge (where a name starts), centred up and down.
+func _logo_in_row(row: Row, texture: Texture2D) -> void:
+	var fit := minf(GAME_LOGO.x / texture.get_width(), GAME_LOGO.y / texture.get_height())
+	row.icon.size = Vector2(texture.get_width(), texture.get_height()) * fit
+	row.icon.position = Vector2(0, (ROW_HEIGHT - row.icon.size.y) / 2)
+	row.icon.texture = texture
+
+
 ## A row's logo asked for now, as the row comes in: found and decoded off the main thread, it
 ## shows when it arrives, if the row still shows that game. Each kind asked for: the one first
 ## in ROW_ART wins, whichever arrives first.
@@ -1310,7 +1319,7 @@ func _ask_logo(row: Row, game_id: int) -> void:
 				return
 			var first := row.icon.texture == null
 			row.set_meta("logo_rank", rank)
-			row.icon.texture = texture
+			_logo_in_row(row, texture)
 			row.words.visible = false
 			if first:
 				row.icon.self_modulate.a = 0.0
