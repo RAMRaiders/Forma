@@ -102,13 +102,13 @@ const MARKS := Rect2(PANEL_X, 236, 560, 30)
 const BOX := Rect2(PANEL_X, 284, 250, 350)
 const SIDE := Rect2(PANEL_X + 280, 284, 280, 350)
 const FACT_WIDTH := 280.0
-const FACTS := 7
+const FACTS := 6
 const ABOUT := Rect2(PANEL_X, 660, 560, 326)
 ## A region's flag beside its name, a little taller than the words are.
 const FLAG := Vector2(30, 20)
-## The age label on the box's corner, as on a box in the shops, and its gap to the corner.
-const AGE_LABEL := Vector2(64, 78)
-const AGE_INSET := 10.0
+## The age label, at the title's right end: the title is narrower while it shows.
+const AGE_LABEL := Rect2(PANEL_X + 560 - 64, 142, 64, 78)
+const AGE_GAP := 16.0
 ## The words rest this long before going up, and again after each step; at their end, back to
 ## their start.
 ## The words rest this long for each line newly in their window, and at least ABOUT_REST.
@@ -226,9 +226,8 @@ var _marks: HFlowContainer
 var _mark_tags: Array[PanelContainer] = []
 var _mark_words: Array[Label] = []
 ## The tags' icons, drawn from SVG once: a star, a book, a trophy.
-## The marks' icons, in their order: its release (a cartridge), favourite, manual, achievements.
+## The marks' icons, in their order: favourite, manual, achievements.
 const MARK_ICONS := [
-	["M7 2.5h10a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z M8.5 6v6h7V6z M8 16.5v2h8v-2z", "d9dee6", "8f99a8"],
 	["M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4l-5.9 3.1 1.2-6.5L2.5 9.4l6.6-.9z", "ffe08a", "e0a526"],
 	["M2.5 5c3.2-1.3 6.4-1.1 8.8.9V20.3c-2.4-1.7-5.6-1.9-8.8-.9z M12.7 5.9C15.1 3.9 18.3 3.7 21.5 5v14.4c-3.2-1-6.4-.8-8.8.9z", "a9d8ff", "4a8fe0"],
 	["M6 2.5h12v2h3.5v3.2c0 3-2.3 5.4-5.2 5.6a5.6 5.6 0 0 1-3.1 2.4V18h3.3v2.2H7.5V18h3.3v-2.3a5.6 5.6 0 0 1-3.1-2.4C4.8 13.1 2.5 10.7 2.5 7.7V4.5H6z M4.6 6.6v1.1c0 1.7 1.1 3.1 2.6 3.5A8.4 8.4 0 0 1 6.2 6.6z M19.4 6.6h-1.6a8.4 8.4 0 0 1-1 4.6c1.5-.4 2.6-1.8 2.6-3.5z M6.5 21h11v1.8h-11z", "ffe08a", "e0a526"],
@@ -1545,8 +1544,9 @@ func _make_details() -> void:
 	_details.add_child(_box)
 	# The age label: its age large, PEGI under it, on a plate of the age's colour.
 	_age_label = PanelContainer.new()
-	_age_label.custom_minimum_size = AGE_LABEL
-	_age_label.size = AGE_LABEL
+	_age_label.custom_minimum_size = AGE_LABEL.size
+	_age_label.position = AGE_LABEL.position
+	_age_label.size = AGE_LABEL.size
 	_age_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var plate := StyleBoxFlat.new()
 	plate.set_corner_radius_all(6)
@@ -1662,25 +1662,26 @@ func _make_details() -> void:
 
 func _hide_details() -> void:
 	_details.visible = false
+	_title.size.x = TITLE.size.x
+	_facts.size.x = TITLE_FACTS.size.x
 	_about_turn += 1
 
 
 ## What the game has, as tags beside its box, each with its icon: favourite, a manual,
 ## achievements (how many are earned of how many, as last stored).
 func _show_marks(game: Dictionary) -> void:
-	var words: Array = ["", "", "", ""]
-	words[0] = _release_words(game)
+	var words: Array = ["", "", ""]
 	if game.get("favorite", false):
-		words[1] = "Favourite"
+		words[0] = "Favourite"
 	var media = game.get("media")
 	if media is Dictionary and media.has("manual"):
-		words[2] = "Manual"
+		words[1] = "Manual"
 	if game.get("raGameId") != null:
 		var progress = Core.ra_progress(game.id)
 		if progress is Dictionary and int(progress.get("achievements", 0)) > 0:
-			words[3] = "%d / %d" % [progress.earned, progress.achievements]
+			words[2] = "%d / %d" % [progress.earned, progress.achievements]
 		else:
-			words[3] = "Achievements"
+			words[2] = "Achievements"
 	for i in _mark_tags.size():
 		_mark_tags[i].visible = words[i] != ""
 		_mark_words[i].text = words[i]
@@ -1752,11 +1753,8 @@ func _show_age_label(age: int) -> void:
 	(words.get_child(0) as Label).text = str(age)
 	(_age_label.get_theme_stylebox("panel") as StyleBoxFlat).bg_color = PlainRegions.pegi_colour(age)
 	_age_label.visible = true
-
-
-## The age label on the box's bottom-left corner, a little in.
-func _place_age_label() -> void:
-	_age_label.position = _box.position + Vector2(AGE_INSET, _box.size.y - AGE_LABEL.y - AGE_INSET)
+	_title.size.x = TITLE.size.x - AGE_LABEL.size.x - AGE_GAP
+	_facts.size.x = TITLE_FACTS.size.x - AGE_LABEL.size.x - AGE_GAP
 
 
 ## The box at most BOX's size, its shape kept, on BOX's top-left corner.
@@ -1770,15 +1768,13 @@ func _place_box(texture: Texture2D) -> void:
 func _show_details(game: Dictionary) -> void:
 	_facts_shown = 0
 	_age_label.visible = false
-	_box.position = BOX.position
-	_box.size = BOX.size
-	_place_age_label()
 	var developer = game.get("developer")
 	var publisher = game.get("publisher")
 	if developer is String and developer != "":
 		_add_fact("Developer", developer)
 	if publisher is String and publisher != "" and publisher != developer:
 		_add_fact("Publisher", publisher)
+	_add_fact("Release", _release_words(game))
 	var region = game.get("region")
 	if region is String and region != "":
 		var codes := _codes(region)
@@ -1792,7 +1788,6 @@ func _show_details(game: Dictionary) -> void:
 		if pegi.is_empty():
 			_add_fact("Age rating", age)
 		else:
-			_add_fact("Age rating", "PEGI %d" % pegi.age + ("" if pegi.from == "" else " (from %s)" % pegi.from))
 			_show_age_label(pegi.age)
 	var rating = game.get("rating")
 	if rating is float or rating is int:
@@ -1812,7 +1807,6 @@ func _show_details(game: Dictionary) -> void:
 	request_art(game.id, "thumbnail", int(BOX.size.x * 1.5), func(id: int, texture: Texture2D) -> void:
 		if id == _art_wanted and _details.visible:
 			_place_box(texture)
-			_place_age_label()
 			_box.texture = texture
 			_box.modulate.a = 0.0
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))

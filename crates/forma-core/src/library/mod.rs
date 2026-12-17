@@ -532,6 +532,13 @@ impl Library {
             let release = crate::release::of(&game.path);
             game.release_kinds = release.kinds;
             game.version = release.version;
+            // The file name's regions and languages where the gamelist gives none.
+            if game.region.as_deref().is_none_or(str::is_empty) {
+                game.region = release.regions;
+            }
+            if game.lang.as_deref().is_none_or(str::is_empty) {
+                game.lang = release.languages;
+            }
         }
 
         // Their media and discs: two queries for the whole page, not two a game.
