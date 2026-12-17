@@ -127,8 +127,18 @@ func back() -> void:
 	_pages.pop_back()
 	if _pages.is_empty():
 		close()
-	else:
-		_draw_page()
+		return
+	# A page drawn from what the one over it changed is drawn again (see `rebuild_on_return`).
+	if _pages[-1].has("rebuild"):
+		_pages[-1].rows = _pages[-1].rebuild.call()
+	_draw_page()
+
+
+## The current page's rows are made again by `rows` each time B comes back to it: for a page
+## that sums up what a page over it chooses (a scrape's systems).
+func rebuild_on_return(rows: Callable) -> void:
+	if is_open():
+		_pages[-1].rebuild = rows
 
 
 func close() -> void:
