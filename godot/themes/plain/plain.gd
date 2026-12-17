@@ -1254,6 +1254,22 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 		row.icon.texture = null
 
 
+## A game's art changed (scraped, turned, removed): its row on screen, kept as the list is read
+## again, asks for its logo anew; else it showed the old one (or none) until it went and came
+## back.
+func forget_art(game_id: int) -> void:
+	super(game_id)
+	if _entries_kind != "games":
+		return
+	var row: Row = _rows.get(str(game_id))
+	if row == null:
+		return
+	for entry: Dictionary in _entries:
+		if int(entry.id) == game_id:
+			_put_icon(row, entry)
+			return
+
+
 ## A row's logo asked for now, as the row comes in: found and decoded off the main thread, it
 ## shows when it arrives, if the row still shows that game. Each kind asked for: the one first
 ## in ROW_ART wins, whichever arrives first.
