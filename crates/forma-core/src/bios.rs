@@ -207,6 +207,10 @@ fn state_of(path: &Path, zipped: Option<&str>, md5: &str) -> BiosState {
     }
     let digest = match zipped {
         None if md5.is_empty() || meta.len() > HASHED_UP_TO => return BiosState::Ok,
+        // An arcade BIOS set listed whole: its MD5 is of one packing of it, and the same files
+        // zipped by another tool (or with a set's other files, as MAME's) differ. Any zip
+        // that opens with files in it is taken; the emulator reads the files it needs.
+        None if is_zip(path) => return zip_has_files(path),
         None => std::fs::File::open(path).ok().and_then(|f| md5_of(f).ok()),
         Some(inner) => match inside_zip(path, inner) {
             Inside::Missing => return BiosState::Missing,
@@ -234,6 +238,24 @@ fn inside_zip(path: &Path, inner: &str) -> Inside {
         Inside::There
     } else {
         Inside::Missing
+    }
+}
+
+fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+}
+
+/// [`BiosState::Ok`] for a zip that opens with files in it, else [`BiosState::Wrong`].
+fn zip_has_files(path: &Path) -> BiosState {
+    let has_files = std::fs::File::open(path)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .is_some_and(|z| z.file_names().next().is_some());
+    if has_files {
+        BiosState::Ok
+    } else {
+        BiosState::Wrong
     }
 }
 
@@ -286,6 +308,8 @@ mod tests {
         "intellivision": {"name": "Intellivision", "biosFiles": [
             {"md5": "900150983cd24fb0d6963f7d28e17f72", "file": "bios/exec.bin"},
             {"md5": "900150983cd24fb0d6963f7d28e17f72", "file": "bios/grom.bin"}]},
+        "atomiswave": {"name": "Atomiswave", "biosFiles": [
+            {"md5": "85254fbe320ca82a768ec2c26bb08def", "file": "bios/dc/awbios.zip"}]},
         "cdi": {"name": "CD-i", "biosFiles": [
             {"md5": "", "file": "bios/cdimono1.zip"},
             {"md5": "900150983cd24fb0d6963f7d28e17f72", "file": "bios/cdimono1.zip", "zippedFile": "cdi200.rom"},
@@ -334,6 +358,32 @@ mod tests {
         assert!(table.check("intellivision", dir.path()).unwrap().missing);
         std::fs::write(dir.path().join("bios/grom.bin"), "abc").unwrap();
         assert!(!table.check("intellivision", dir.path()).unwrap().missing);
+    }
+
+    #[test]
+    fn an_arcade_bios_set_zipped_otherwise_is_taken() {
+        let table = Table::parse(TABLE).unwrap();
+        let dir = userdata();
+        std::fs::create_dir_all(dir.path().join("bios/dc")).unwrap();
+        let path = dir.path().join("bios/dc/awbios.zip");
+        // Not a zip at all: wrong.
+        std::fs::write(&path, "not a zip").unwrap();
+        assert_eq!(
+            table.check("atomiswave", dir.path()).unwrap().files[0].state,
+            BiosState::Wrong
+        );
+        // MAME's set, both BIOS files, packed here: not the list's MD5, but there.
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        for name in ["bios0.ic23", "bios1.ic23"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, b"rom").unwrap();
+        }
+        zip.finish().unwrap();
+        assert_eq!(
+            table.check("atomiswave", dir.path()).unwrap().files[0].state,
+            BiosState::Ok
+        );
     }
 
     #[test]
