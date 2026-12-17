@@ -98,6 +98,8 @@ pub struct Game {
     pub lang: Option<String>,
     /// Age ratings, `BOARD:RATING` comma-separated, e.g. `ESRB:M,PEGI:18`.
     pub age_rating: Option<String>,
+    /// For children: its `kidgame` tag, else its age ratings (see [`crate::age::for_children`]).
+    pub kid_game: bool,
     /// On the list of the games its system is remembered for (see [`crate::iconic`]).
     pub iconic: bool,
     /// Media kind (`image`, `video`, `marquee`…) to absolute path.
@@ -110,6 +112,7 @@ pub struct Game {
 pub(crate) const GAME_COLUMNS: &str = "g.id, g.system, g.path, g.name, g.description, g.developer, \
      g.publisher, g.genre, g.players, g.release_date, g.rating, g.favorite, g.hidden, \
      g.play_count, g.last_played, g.ra_game_id, g.game_time, g.region, g.lang, g.age_rating, \
+     g.kid_game, \
      COALESCE((SELECT f.value FROM game_field f WHERE f.game_id = g.id AND f.field = 'name' \
                ORDER BY f.source DESC LIMIT 1), g.name)";
 
@@ -500,7 +503,8 @@ impl Library {
                     region: r.get(17)?,
                     lang: r.get(18)?,
                     age_rating: r.get(19)?,
-                    given_name: r.get(20)?,
+                    kid_game: r.get(20)?,
+                    given_name: r.get(21)?,
                     iconic: false,
                     media: BTreeMap::new(),
                     discs: Vec::new(),
@@ -576,7 +580,7 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
              players = ?7, players_max = ?8, release_date = ?9, release_year = ?10, rating = ?11,
              region = ?12, lang = ?13, hidden = ?14, favorite = ?15, play_count = ?16,
              last_played = ?17, ra_game_id = ?18, ra_hash = ?19, game_time = ?20,
-             age_rating = ?21
+             age_rating = ?21, kid_game = ?22
          WHERE id = ?1",
     )?;
     let mut clear_media = tx.prepare_cached("DELETE FROM media WHERE game_id = ?1")?;
@@ -663,6 +667,11 @@ fn materialise(tx: &Transaction<'_>, ids: &[i64], fresh: &[i64]) -> Result<()> {
                 .and_then(|n| n.parse::<i64>().ok())
                 .unwrap_or(0),
             get(field::AGE_RATING),
+            // Its own tag says; else its age ratings.
+            won.get(field::KID_GAME).map_or_else(
+                || get(field::AGE_RATING).is_some_and(|a| crate::age::for_children(&a)),
+                |v| v == "1",
+            ),
         ])?;
 
         clear_media.execute([id])?;

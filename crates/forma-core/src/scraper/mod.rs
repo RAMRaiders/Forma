@@ -278,7 +278,7 @@ impl Metadata {
         take(&mut self.age_rating, other.age_rating);
     }
 
-    pub(crate) fn is_complete(&self, age_rating: bool) -> bool {
+    pub(crate) fn is_complete(&self) -> bool {
         self.name.is_some()
             && self.description.is_some()
             && self.developer.is_some()
@@ -288,7 +288,7 @@ impl Metadata {
             // A year alone: another source may have the day.
             && date_precision(self.release_date.as_deref()) == 3
             && self.rating.is_some()
-            && (!age_rating || self.age_rating.is_some())
+            && self.age_rating.is_some()
     }
 }
 
@@ -495,8 +495,6 @@ pub struct Needs {
     pub shows: Vec<MediaKind>,
     /// Kinds it draws only when another is missing: the kind, and the one it stands in for.
     pub backups: Vec<(MediaKind, MediaKind)>,
-    /// The game's age ratings (`ageRating`): not otherwise wanted.
-    pub age_rating: bool,
 }
 
 impl Config {
@@ -530,11 +528,6 @@ impl Config {
             }
         }
         all
-    }
-
-    /// Whether the age rating is wanted: the theme asks for it.
-    pub fn wants_age_rating(&self) -> bool {
-        self.needs.age_rating
     }
 
     /// The regions to look for with the ROM `stem`, best first.

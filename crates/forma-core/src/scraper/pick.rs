@@ -106,8 +106,8 @@ impl Picking {
 }
 
 /// The text sections, each with how to read it from a [`Metadata`] and from a [`Game`].
-fn sections(age_rating: bool) -> Vec<(&'static str, &'static str)> {
-    let mut all = vec![
+fn sections() -> Vec<(&'static str, &'static str)> {
+    vec![
         ("name", "Name"),
         ("description", "Description"),
         ("developer", "Developer"),
@@ -116,11 +116,9 @@ fn sections(age_rating: bool) -> Vec<(&'static str, &'static str)> {
         ("players", "Players"),
         ("releaseDate", "Release date"),
         ("rating", "Rating"),
-    ];
-    if age_rating {
-        all.push(("ageRating", "Age ratings"));
-    }
-    all
+        // Forma's own use: games for children (see `crate::age`).
+        ("ageRating", "Age ratings"),
+    ]
 }
 
 fn found_text(found: &Metadata, field: &str) -> Option<String> {
@@ -232,7 +230,7 @@ pub fn gather(
         }
     }
 
-    let text = sections(config.wants_age_rating())
+    let text = sections()
         .into_iter()
         .map(|(field, label)| TextSection {
             field,

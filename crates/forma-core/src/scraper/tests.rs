@@ -125,6 +125,7 @@ pub(super) fn game(path: &str, name: &str) -> Game {
         region: None,
         lang: None,
         age_rating: None,
+        kid_game: false,
         iconic: false,
         media: BTreeMap::new(),
         discs: Vec::new(),
@@ -318,6 +319,7 @@ fn fills_only_what_is_missing_and_stops_asking_once_done() {
     g.players = Some("1".into());
     g.release_date = Some("1994".into());
     g.rating = Some(0.5);
+    g.age_rating = Some("PEGI:3".into());
     let out = scrape_game(
         &http,
         &paths(dir.path()),
@@ -512,7 +514,6 @@ fn age_ratings_are_kept_short_known_and_in_order() {
 fn a_theme_adds_what_it_needs_unless_turned_off() {
     let needs = super::Needs {
         media: vec![MediaKind::Boxside],
-        age_rating: true,
         ..Default::default()
     };
 
@@ -530,7 +531,6 @@ fn a_theme_adds_what_it_needs_unless_turned_off() {
             MediaKind::Boxside
         ]
     );
-    assert!(cfg.wants_age_rating());
     // One that does: what it draws, but not a backup.
     cfg.needs.shows = vec![MediaKind::Thumbnail, MediaKind::Wheel, MediaKind::Marquee];
     cfg.needs.backups = vec![(MediaKind::Marquee, MediaKind::Wheel)];
@@ -548,7 +548,7 @@ fn a_theme_adds_what_it_needs_unless_turned_off() {
 }
 
 #[test]
-fn a_missing_age_rating_is_scraped_only_for_a_theme_that_shows_it() {
+fn a_missing_age_rating_is_scraped_and_a_game_for_children_tagged() {
     let dir = tempfile::tempdir().unwrap();
     let http = Serve::new(&[]);
     let found = Found {
@@ -573,7 +573,7 @@ fn a_missing_age_rating_is_scraped_only_for_a_theme_that_shows_it() {
     std::fs::write(&thumb, b"png").unwrap();
     g.media
         .insert("thumbnail".into(), thumb.to_string_lossy().into_owned());
-    let mut cfg = config(&["a"], &[MediaKind::Thumbnail]);
+    let cfg = config(&["a"], &[MediaKind::Thumbnail]);
     let run = |cfg: &Config| {
         scrape_game(
             &http,
@@ -588,12 +588,11 @@ fn a_missing_age_rating_is_scraped_only_for_a_theme_that_shows_it() {
         .unwrap()
     };
 
-    assert!(run(&cfg).skipped, "no theme asks for it");
-    cfg.needs.age_rating = true;
     let out = run(&cfg);
     assert_eq!(out.sources, ["a"]);
     let list = std::fs::read_to_string(dir.path().join("gamelist.xml")).unwrap();
     assert!(list.contains("<agerating>PEGI:3</agerating>"), "{list}");
+    assert!(list.contains("<kidgame>true</kidgame>"), "{list}");
 }
 
 #[test]
@@ -899,7 +898,7 @@ fn a_date_with_its_month_and_day_wins_from_whichever_source_has_it() {
         ..Metadata::default()
     };
     // The year alone: not done yet, the next source is asked for the day.
-    assert!(!found.is_complete(false));
+    assert!(!found.is_complete());
     found.fill_from(Metadata {
         release_date: Some("1994-03-19".into()),
         ..Metadata::default()

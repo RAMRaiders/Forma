@@ -85,8 +85,7 @@ pub fn scrape_game(
         .copied()
         .filter(|(backup, _)| config.replace || !has_media(game, *backup))
         .collect();
-    let age = config.wants_age_rating();
-    let mut want_metadata = config.replace || lacks_metadata(game, &stem, age);
+    let mut want_metadata = config.replace || lacks_metadata(game, &stem);
     if want.is_empty() && !want_metadata {
         outcome.skipped = true;
         return Ok(outcome);
@@ -162,7 +161,7 @@ pub fn scrape_game(
         if want_metadata && found.metadata != Metadata::default() {
             metadata.fill_from(found.metadata);
             gave = true;
-            want_metadata = !metadata.is_complete(age);
+            want_metadata = !metadata.is_complete();
         }
         for kind in want.clone() {
             for (_, url) in found.media.iter().filter(|(k, _)| *k == kind) {
@@ -227,9 +226,8 @@ pub(super) fn has_media(game: &Game, kind: MediaKind) -> bool {
         .is_some_and(|p| Path::new(p).exists())
 }
 
-/// Whether any field is missing; a name that is only the file's counts as missing. The age
-/// rating counts only when it is wanted (`age`).
-fn lacks_metadata(game: &Game, stem: &str, age: bool) -> bool {
+/// Whether any field is missing; a name that is only the file's counts as missing.
+fn lacks_metadata(game: &Game, stem: &str) -> bool {
     game.given_name == stem
         || game.description.is_none()
         || game.developer.is_none()
@@ -238,7 +236,7 @@ fn lacks_metadata(game: &Game, stem: &str, age: bool) -> bool {
         || game.players.is_none()
         || game.release_date.is_none()
         || game.rating.is_none()
-        || (age && game.age_rating.is_none())
+        || game.age_rating.is_none()
 }
 
 /// The text tags to write: what was found, where the game has nothing (or everything, when
@@ -298,6 +296,18 @@ fn metadata_tags(
         "agerating",
         found.age_rating.clone(),
         game.age_rating.is_some(),
+    );
+    // Rated for ages up to 10 by every board that rated it: tagged for children, as Batocera's
+    // own Kid mode reads it (written each time, so a game Forma already counts as one by its
+    // ratings gets the tag too). Never untagged.
+    put(
+        "kidgame",
+        found
+            .age_rating
+            .as_deref()
+            .filter(|a| crate::age::for_children(a))
+            .map(|_| "true".to_owned()),
+        false,
     );
     tags
 }
