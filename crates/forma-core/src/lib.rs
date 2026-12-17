@@ -5,6 +5,7 @@
 //! `forma-godot`), so it can be tested on any machine.
 
 pub mod addons;
+pub mod age;
 pub mod batocera;
 pub mod bios;
 pub mod bluetooth;

@@ -5,11 +5,18 @@ use rusqlite::Connection;
 use crate::error::{Error, Result};
 
 /// Bump with every migration appended to [`MIGRATIONS`].
-pub(crate) const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 = 16;
 
 const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16,
 ];
+
+/// Whether each game is for children (`kidgame`, else its age ratings): a column for the lists
+/// a child sees, and every gamelist read again, once, for the tag.
+const V16: &str = r"
+ALTER TABLE game ADD COLUMN kid_game INTEGER NOT NULL DEFAULT 0;
+DELETE FROM import_file WHERE path LIKE '%gamelist.xml';
+";
 
 /// Each user's picture: one of Forma's own, by name; NULL: none chosen yet.
 const V15: &str = r"

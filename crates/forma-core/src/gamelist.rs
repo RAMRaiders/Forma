@@ -46,6 +46,7 @@ const TEXT_FIELDS: &[(&str, &str, Kind)] = &[
     ("gametime", field::GAME_TIME, Kind::Count),
     ("favorite", field::FAVORITE, Kind::Bool),
     ("hidden", field::HIDDEN, Kind::Bool),
+    ("kidgame", field::KID_GAME, Kind::Bool),
     ("cheevosId", field::RA_GAME_ID, Kind::Count),
     ("cheevosHash", field::RA_HASH, Kind::Text),
     ("image", field::MEDIA_IMAGE, Kind::Media),

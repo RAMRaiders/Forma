@@ -12,6 +12,9 @@ pub const REGION: &str = "region";
 pub const LANG: &str = "lang";
 /// Age ratings, `BOARD:RATING` comma-separated, e.g. `ESRB:M,PEGI:18` (Forma's own tag).
 pub const AGE_RATING: &str = "age_rating";
+/// For children (`1`), or not (`0`): Batocera's `kidgame` tag. Where a game has none, its age
+/// ratings say (see [`crate::age::for_children`]).
+pub const KID_GAME: &str = "kid_game";
 pub const RELEASE_DATE: &str = "release_date";
 pub const RATING: &str = "rating";
 pub const HIDDEN: &str = "hidden";
