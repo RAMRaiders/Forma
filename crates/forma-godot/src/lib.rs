@@ -270,7 +270,7 @@ pub struct FormaCore {
     jobs: Arc<forma_core::tasks::Tasks>,
     /// The jobs as they last changed, from their threads, emitted at the next frame.
     jobs_seen: Arc<Mutex<Option<Vec<forma_core::tasks::Task>>>>,
-    /// Identifies the games in the background (RetroAchievements, dumps); told what changed.
+    /// Identifies the games in the background (RetroAchievements, netplay); told what changed.
     identifier: Arc<std::sync::OnceLock<forma_core::identify::Identifier>>,
     /// When the user last pressed something: background work waits a moment after.
     touched: Arc<Touched>,
@@ -303,7 +303,6 @@ impl Touched {
 struct IdentifyEvents {
     playing: Arc<AtomicBool>,
     touched: Arc<Touched>,
-    synced: Arc<Mutex<Vec<SyncNote>>>,
     since: Instant,
 }
 
@@ -319,13 +318,6 @@ impl forma_core::identify::Events for IdentifyEvents {
     /// The first screens are drawn by then: they never wait for the disk.
     fn ui_started(&self) -> bool {
         self.since.elapsed() > std::time::Duration::from_secs(3)
-    }
-
-    fn library_changed(&self, systems: Vec<String>) {
-        self.synced
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(SyncNote::Refreshed(systems));
     }
 }
 
@@ -882,7 +874,6 @@ impl FormaCore {
                 events: Box::new(IdentifyEvents {
                     playing: self.playing.clone(),
                     touched: self.touched.clone(),
-                    synced: self.synced.clone(),
                     since: Instant::now(),
                 }),
             }));
@@ -1401,10 +1392,6 @@ impl FormaCore {
                 || key == forma_core::net::achievements::USERNAME_SETTING)
         {
             self.identify(|i| i.account_changed());
-        }
-        // Turned on: check what is hashed (off, the results stay until it is on again).
-        if saved && key == forma_core::dumps::SETTING && json.as_deref() != Some("false") {
-            self.identify(|i| i.dumps_changed());
         }
         saved
     }

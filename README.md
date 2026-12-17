@@ -45,16 +45,16 @@ multiple users with their own saves, collections, magazines, menu music and a sc
 
 ## Forma compared with EmulationStation
 
-|                       | EmulationStation                               | Forma                                                                                                     |
-| --------------------- | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| **Themes**            | XML layouts over a fixed set of elements       | Any layout and animation, in Godot: a theme gets the whole library through Forma's theme contract         |
-| **Look vs function**  | One program draws both                         | Forma owns menus and features, the theme owns the look: changing theme never loses a feature              |
-| **Browsing**          | System first, with collections beside it       | Any hierarchy: console, handheld, computer, maker, genre, year, or your own views in JSON                 |
-| **Identifying games** | The scraper looks each game up when it scrapes | Every file hashed once and kept, checked against No-Intro/Redump DATs; a game's regional versions grouped |
-| **Achievements**      | Account and progress in the menus              | Every game matched by hash, per-game progress and badges, and a card of what a session unlocked           |
-| **Internet**          | Features ask the network when used             | Offline first: stored answers serve at once, refreshed in the background when online                      |
-| **Users**             | One                                            | Several, each with their own favourites, history and saves                                                |
-| **Extending it**      | No add-ons                                     | Add-ons: scrapers, web radios, menu pages, sandboxed to what they declare                                 |
+|                       | EmulationStation                               | Forma                                                                                                                                              |
+| --------------------- | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Themes**            | XML layouts over a fixed set of elements       | Any layout and animation, in Godot: a theme gets the whole library through Forma's theme contract                                                  |
+| **Look vs function**  | One program draws both                         | Forma owns menus and features, the theme owns the look: changing theme never loses a feature                                                       |
+| **Browsing**          | System first, with collections beside it       | Any hierarchy: console, handheld, computer, maker, genre, year, or your own views in JSON                                                          |
+| **Identifying games** | The scraper looks each game up when it scrapes | Cartridges hashed once and kept (achievements, netplay); discs read only for their achievements, a few MB each; a game's regional versions grouped |
+| **Achievements**      | Account and progress in the menus              | Every game matched by hash, per-game progress and badges, and a card of what a session unlocked                                                    |
+| **Internet**          | Features ask the network when used             | Offline first: stored answers serve at once, refreshed in the background when online                                                               |
+| **Users**             | One                                            | Several, each with their own favourites, history and saves                                                                                         |
+| **Extending it**      | No add-ons                                     | Add-ons: scrapers, web radios, menu pages, sandboxed to what they declare                                                                          |
 
 Forma keeps what EmulationStation relies on: Batocera's systems, `gamelist.xml` and
 `emulatorlauncher`. Your scraped media and settings carry over, and EmulationStation stays

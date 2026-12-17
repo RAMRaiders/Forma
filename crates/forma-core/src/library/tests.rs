@@ -712,63 +712,6 @@ fn random_games_keep_to_media_favourites_and_system() {
 }
 
 #[test]
-fn dump_checks_are_kept_per_game_and_reported_per_system() {
-    let (mut lib, _) = refreshed();
-    let dump = |status: &str, catalogue: Option<&str>| crate::library::Dump {
-        status: status.into(),
-        catalogue: catalogue.map(Into::into),
-        name: catalogue.map(|_| "Super Mario Bros. (World)".into()),
-        region: None,
-    };
-    let mario = lib
-        .games("nes")
-        .unwrap()
-        .into_iter()
-        .find(|g| g.name == "Super Mario Bros.")
-        .unwrap();
-    let other = lib
-        .games("nes")
-        .unwrap()
-        .into_iter()
-        .find(|g| g.id != mario.id)
-        .unwrap();
-    let checks = vec![
-        (
-            mario.path.clone(),
-            "a".repeat(40),
-            dump("verified", Some("no-intro")),
-        ),
-        (
-            other.path.clone(),
-            "b".repeat(40),
-            dump("notCatalogued", None),
-        ),
-        (
-            "gone.nes".into(),
-            "c".repeat(40),
-            dump("verified", Some("no-intro")),
-        ),
-    ];
-    assert_eq!(lib.set_dumps("nes", &checks).unwrap(), 2);
-    assert_eq!(lib.set_dumps("nes", &checks).unwrap(), 0, "nothing new");
-    let game = lib.game(mario.id).unwrap().unwrap();
-    assert_eq!(game.dump.unwrap().catalogue.as_deref(), Some("no-intro"));
-    let report = lib.dump_report(&["nes".into(), "nothing".into()]).unwrap();
-    assert_eq!(report.len(), 1);
-    assert_eq!(
-        (
-            report[0].checked,
-            report[0].verified,
-            report[0].not_catalogued
-        ),
-        (2, 1, 1)
-    );
-    // Checked again without the other game: back to unknown.
-    assert_eq!(lib.set_dumps("nes", &checks[..1]).unwrap(), 1);
-    assert_eq!(lib.game(other.id).unwrap().unwrap().dump, None);
-}
-
-#[test]
 fn a_playlist_without_a_region_takes_its_discs_unless_something_else_gives_one() {
     let (_dir, paths) = fixture_copy();
     let psx = paths.roms().join("psx");

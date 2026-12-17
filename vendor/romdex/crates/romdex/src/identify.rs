@@ -216,11 +216,11 @@ pub struct RaFound {
     pub ra: Option<String>,
 }
 
-/// The RetroAchievements hashes of `targets`' discs (CHDs, CUE sheets, `.m3u` playlists) alone, reading of each
-/// only what rcheevos needs (its boot files, a few MB), not the whole disc: a collection's
-/// achievements known in minutes, hours before [`identify`] has read every disc whole. Discs
-/// [`identify`] already read are answered from its cache; the rest are kept apart, so they are
-/// not read for this again.
+/// The RetroAchievements hashes of `targets`' discs (CHDs, CUE sheets, `.m3u` playlists) and
+/// other files too big for a cartridge ([`ra_only`]) alone, reading of each only what rcheevos
+/// needs (its boot files, a few MB), not the whole file: a collection's achievements known in
+/// minutes. Files [`identify`] already read are answered from its cache; the rest are kept
+/// apart, so they are not read for this again.
 pub fn ra_first(
     targets: &[Target],
     cache: &mut Cache,
@@ -237,7 +237,7 @@ pub fn ra_first(
         // here is not read whole, which a playlist's dump check needs.
         for file in files
             .into_iter()
-            .filter(|f| f.playlist.is_none() && is_disc(&f.full))
+            .filter(|f| f.playlist.is_none() && ra_only(&f.full))
         {
             let Ok(stamp) = Stamp::of(&file.full) else {
                 continue;
@@ -273,6 +273,13 @@ pub fn ra_first(
         }
     }
     Ok(out)
+}
+
+/// Whether a file is identified by its RetroAchievements hash alone ([`ra_first`]), never read
+/// whole: a disc, or a file too big for a cartridge (an ISO, say). Reading one whole is hours
+/// for a collection on a Pi, and its achievements need only what rcheevos reads.
+pub fn ra_only(path: &Path) -> bool {
+    is_disc(path) || std::fs::metadata(path).is_ok_and(|m| m.len() > RA_IN_MEMORY)
 }
 
 /// A disc image, or a playlist of a game's discs (`.m3u`: rcheevos hashes its first, as
@@ -936,6 +943,23 @@ mod cue_tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn discs_and_files_too_big_for_a_cartridge_are_ra_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, len: u64| {
+            let path = dir.path().join(name);
+            std::fs::File::create(&path).unwrap().set_len(len).unwrap();
+            path
+        };
+        assert!(ra_only(&file("Game.chd", 10)));
+        assert!(ra_only(&file("Game.cue", 10)));
+        assert!(ra_only(&file("Game.m3u", 10)));
+        assert!(ra_only(&file("Game.iso", RA_IN_MEMORY + 1)));
+        assert!(!ra_only(&file("Small.iso", RA_IN_MEMORY)));
+        assert!(!ra_only(&file("Game.nes", 40 * 1024)));
+        assert!(!ra_only(&dir.path().join("Missing.nes")));
     }
 
     #[test]

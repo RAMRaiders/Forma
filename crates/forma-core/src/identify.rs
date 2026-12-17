@@ -1,11 +1,12 @@
 //! Identifying the library's games in the background (#41): romdex hashes one system at a
 //! time, never while a game runs; the hashes are matched through RetroAchievements' Web API
-//! once an account and key are set, and checked against the DATs (dumps). It runs at start,
+//! once an account and key are set, and cartridges' CRC32s are kept for netplay. Discs and
+//! other big files are never read whole: only what rcheevos needs of them. It runs at start,
 //! for systems whose files change, and again when the RetroAchievements key or login changes.
 //! One of Forma's jobs (`tasks`): its card shows while files are read. Each UI starts one
 //! ([`start`]) and tells it what changed.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -17,7 +18,7 @@ use crate::net::achievements;
 use crate::net::{Cache, Http};
 use crate::paths::Paths;
 use crate::tasks::{TaskKind, Tasks};
-use crate::{Library, dumps, ra_match};
+use crate::{Library, ra_match};
 
 /// What the worker asks of the UI that runs it, and tells it.
 pub trait Events: Send + Sync {
@@ -32,8 +33,6 @@ pub trait Events: Send + Sync {
     fn ui_started(&self) -> bool {
         true
     }
-    /// These systems' games changed (their dumps were checked): read them again.
-    fn library_changed(&self, _systems: Vec<String>) {}
     /// Files being identified, as they are.
     fn identifying(&self, _now: &Identifying<'_>) {}
 }
@@ -57,8 +56,6 @@ enum Work {
     Hash(Vec<String>),
     /// Only match: the account or key changed.
     Match,
-    /// Check every hashed system against the DATs again: the setting was turned on.
-    Dumps,
     /// Something was unlocked in a game of this system: its console's progress is asked again.
     Unlocked(String),
 }
@@ -84,11 +81,6 @@ impl Identifier {
     /// again.
     pub fn unlocked_in(&self, system: String) {
         self.send(Work::Unlocked(system));
-    }
-
-    /// The dump check was turned on: check every system (hashes come from the cache).
-    pub fn dumps_changed(&self) {
-        self.send(Work::Dumps);
     }
 
     /// Whether it is reading or matching now.
@@ -204,7 +196,6 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                     systems.extend(ready);
                 }
                 Work::Match => match_only = true,
-                Work::Dumps => (all, hash) = (true, true),
                 Work::Unlocked(system) => {
                     unlocked.extend(ra_match::console(&system));
                 }
@@ -231,11 +222,9 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
             .map(|all| all.into_iter().map(|s| (s.name, s.fullname)).collect())
             .unwrap_or_default();
         if hash {
-            // First the discs' achievements alone, a few MB of each: matched in minutes, before
-            // hours of reading every disc whole.
+            // First the discs' (and other big files') achievements alone, a few MB of each:
+            // never read whole, hours for a collection on a Pi.
             let mut quick = 0;
-            // Per system, the discs RetroAchievements identified: not read whole after.
-            let mut known: HashMap<String, HashSet<String>> = HashMap::new();
             for target in ra_match::targets(&ctx.paths) {
                 if (!all && !systems.contains(&target.system))
                     || !ra_match::has_console(&target.system)
@@ -257,28 +246,22 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                     }
                 };
                 match ra_match::ra_first(&target, &mut cache, &mut on_read) {
-                    Ok(found) if !found.is_empty() => {
+                    Ok(found) => {
                         if let Err(e) = lib.set_ra_hashes(&target.system, &found) {
                             eprintln!("forma: {}: {e}", target.system);
                         }
-                        let ids = ra_match::known_discs(
-                            &*ctx.http,
-                            &ctx.http_cache(),
-                            &target.system,
-                            &found,
-                        );
-                        known.insert(target.system.clone(), ids);
                     }
-                    Ok(_) => {}
                     Err(e) => {
                         eprintln!("forma: RetroAchievements hashes of {}: {e}", target.system)
                     }
                 }
             }
             if quick > 0 {
-                eprintln!("forma: RetroAchievements hashes of {quick} discs taken first");
+                eprintln!("forma: RetroAchievements hashes of {quick} discs taken");
                 match_now(ctx, &mut lib);
             }
+            // Then cartridges, read whole (small): their RA hashes, and the CRC32s netplay
+            // rooms name games by.
             for target in ra_match::targets(&ctx.paths) {
                 if !all && !systems.contains(&target.system) {
                     continue;
@@ -290,7 +273,7 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                 let mut told = Instant::now();
                 let mut turn = ctx.tasks.turn(task);
                 let mut on_read = |p: ra_match::Progress<'_>| {
-                    // Between files too: a system of discs is hours of reading.
+                    // Between files too.
                     while ctx.events.hold() {
                         std::thread::sleep(Duration::from_secs(2));
                     }
@@ -302,9 +285,8 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                         tell(ctx, task, &names, Pass::Whole, &p);
                     }
                 };
-                let skip = known.remove(&target.system).unwrap_or_default();
                 let settle = ra_match::STILL_WRITTEN;
-                match ra_match::hash_system(&target, &mut cache, &skip, settle, &mut on_read) {
+                match ra_match::hash_system(&target, &mut cache, settle, &mut on_read) {
                     Ok((found, report, unsettled)) => {
                         read += report.hashed;
                         // Files still coming in: read once they are done, not half-copied.
@@ -314,16 +296,14 @@ fn run(ctx: &Context, rx: &Receiver<Work>, running: &AtomicBool) {
                         for problem in &report.skipped {
                             eprintln!("forma: not identified in {}: {problem}", target.system);
                         }
-                        let stored = if ra_match::has_console(&target.system) {
-                            lib.set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
-                                .map(drop)
-                        } else {
-                            Ok(())
-                        };
-                        check_dumps(ctx, &mut lib, &target.system, &found);
-                        if report.hashed > 0 && ra_match::has_console(&target.system) {
+                        let stored = lib
+                            .set_ra_hashes(&target.system, &ra_match::ra_hashes(&found))
+                            .and_then(|_| {
+                                lib.set_crc32s(&target.system, &ra_match::crc32s(&found))
+                            });
+                        if report.hashed > 0 {
                             eprintln!(
-                                "forma: RetroAchievements hashes for {}: {} of {} files read, {} hashed, {} unknown, {} identified discs not read",
+                                "forma: RetroAchievements hashes for {}: {} of {} files read, {} hashed, {} unknown, {} discs or big files not read whole",
                                 target.system,
                                 report.hashed,
                                 report.files,
@@ -424,8 +404,8 @@ fn progress_now(ctx: &Context, lib: &mut Library, done: &mut Progressed, unlocke
     }
 }
 
-/// What a pass over the files reads: discs' achievements alone, or every file whole.
-/// Which pass reads the files: the discs' achievements first (a few MB each), then whole.
+/// Which pass reads the files: the discs' achievements alone (a few MB each), or cartridges
+/// whole.
 #[derive(Serialize, Clone, Copy, Debug)]
 #[serde(rename_all = "camelCase")]
 pub enum Pass {
@@ -477,44 +457,6 @@ fn tell(
         t.total = p.total;
         t.current = Some(p.path.rsplit('/').next().unwrap_or(p.path).to_owned());
     });
-}
-
-fn check_dumps(ctx: &Context, lib: &mut Library, system: &str, found: &[dumps::Identified]) {
-    // An empty folder fetches nothing: DATs only for the systems with games.
-    if found.is_empty() || !dumps_enabled(lib) || !dumps::has_dats(system) {
-        return;
-    }
-    if let Err(e) = dumps::fetch(&*ctx.http, &ctx.paths, system) {
-        eprintln!("forma: dump check: {e}");
-    }
-    let Some(index) = dumps::index(&ctx.paths, system) else {
-        return;
-    };
-    let checked = dumps::check(&index, found);
-    match lib.set_dumps(system, &checked) {
-        Ok(0) => {}
-        Ok(changed) => {
-            let verified = checked
-                .iter()
-                .filter(|(_, _, d)| d.status == "verified")
-                .count();
-            eprintln!(
-                "forma: dump check for {system}: {verified} of {} verified ({changed} changed)",
-                checked.len()
-            );
-            ctx.events.library_changed(vec![system.to_owned()]);
-        }
-        Err(e) => eprintln!("forma: dump check for {system}: {e}"),
-    }
-}
-
-/// Forma's setting, on unless turned off.
-/// Whether Forma checks dumps against the DATs (its setting; on unless turned off).
-pub fn dumps_enabled(lib: &Library) -> bool {
-    lib.setting_text(dumps::SETTING)
-        .ok()
-        .flatten()
-        .is_none_or(|v| v.trim() != "false")
 }
 
 fn match_now(ctx: &Context, lib: &mut Library) {
