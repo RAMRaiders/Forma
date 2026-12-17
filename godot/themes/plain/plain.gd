@@ -39,7 +39,13 @@ const ROW_HEIGHT := 76.0
 const ROW_WIDTH := 860.0
 const SELECTED_Y := 340.0
 const SELECTED_SCALE := 1.2
-const FACTS_GAP := 44.0
+## A gap under the selected row, for its larger size.
+const SELECTED_GAP := 12.0
+## A game's logo in its row: alone there, so wider than a system's icon.
+const GAME_LOGO := Vector2(320, 72)
+## The selected game's name and facts, in the info zone on the right, over its box.
+const TITLE := Rect2(PANEL_X, 140, 560, 48)
+const TITLE_FACTS := Rect2(PANEL_X, 192, 560, 32)
 const ABOVE_Y := 160.0
 ## Rows passed go up out of sight: the band and the categories are above.
 const ROWS_ABOVE := 0
@@ -173,6 +179,7 @@ var _rows_layer: Control
 var _rows := {}
 var _spare: Array[Row] = []
 var _facts: Label
+var _title: Label
 var _message: Label
 ## Counts selections: pictures and details asked for an earlier one are dropped.
 var _turn := 0
@@ -294,6 +301,15 @@ func _ready() -> void:
 	_backdrop.material = fade
 	_games_view.add_child(_backdrop)
 	_make_details()
+	# The selected game's name and facts on the right: its row shows only its logo, if it has one.
+	_title = _label(36, TEXT)
+	_title.position = TITLE.position
+	_title.size = TITLE.size
+	_games_view.add_child(_title)
+	_facts = _label(22, DIM)
+	_facts.position = TITLE_FACTS.position
+	_facts.size = TITLE_FACTS.size
+	_games_view.add_child(_facts)
 
 	_band = Control.new()
 	_band.position = Vector2(0, BAND_Y)
@@ -325,10 +341,6 @@ func _ready() -> void:
 	_rows_layer = Control.new()
 	_rows_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_rows_layer)
-	_facts = _label(22, DIM)
-	_facts.size = Vector2(ROW_WIDTH - WORDS_X, 32)
-	_facts.visible = false
-	_rows_layer.add_child(_facts)
 	# The rows, made now: browsing only moves and fills them.
 	for i in ROWS_ABOVE + ROWS_BELOW + 8:
 		var row := _make_row()
@@ -885,6 +897,7 @@ func select_game(index: int, animate: bool) -> void:
 	_select_row(index, animate)
 	_logos_ahead(index, step)
 	var g: Dictionary = _entries[index]
+	_title.text = g.name
 	_facts.text = " · ".join(game_facts(g))
 	_hide_details()
 	_show_backdrop(g.id)
@@ -1122,8 +1135,9 @@ func _select_row(index: int, animate: bool) -> void:
 	_lay_rows(animate)
 	if was < 0:
 		_place_groups(animate)
-	_facts.modulate.a = 0.0
-	_facts.create_tween().tween_property(_facts, "modulate:a", 1.0, MOVE)
+	for label in [_title, _facts]:
+		label.modulate.a = 0.0
+		label.create_tween().tween_property(label, "modulate:a", 1.0, MOVE)
 
 
 ## Where each entry near the selection goes, and how it looks: `{ index: [y, scale, alpha] }`.
@@ -1138,7 +1152,7 @@ func _layout() -> Dictionary:
 		if offset == 0:
 			out[i] = [SELECTED_Y, SELECTED_SCALE, 1.0]
 		elif offset > 0:
-			out[i] = [SELECTED_Y + FACTS_GAP + offset * ROW_HEIGHT, 1.0, maxf(0.25, 0.75 - 0.08 * offset)]
+			out[i] = [SELECTED_Y + SELECTED_GAP + offset * ROW_HEIGHT, 1.0, maxf(0.25, 0.75 - 0.08 * offset)]
 		else:
 			# Above the band; the one past the last fades out on its way up.
 			var up := -offset - 1
@@ -1186,8 +1200,8 @@ func _lay_rows(animate: bool) -> void:
 			row.position = target
 			row.scale = Vector2.ONE * place[1]
 			row.modulate.a = place[2]
+	_title.visible = _row_index >= 0
 	_facts.visible = _row_index >= 0
-	_facts.position = Vector2(ROW_X + WORDS_X * SELECTED_SCALE, SELECTED_Y + ROW_HEIGHT * (1 + SELECTED_SCALE) / 2 - 10)
 
 
 func _row_for(entry: Dictionary, key: String) -> Row:
@@ -1243,18 +1257,25 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 	row.icon.self_modulate = Color.WHITE
 	row.set_meta("logo_rank", 99)
 	if _entries_kind == "games":
-		# Its logo (ROW_ART) where it has one and it was read; else its
-		# name alone.
+		# Its logo (ROW_ART) alone where it has one; its name only where it has none.
+		row.icon.size = GAME_LOGO
+		row.icon.position = Vector2(0, (ROW_HEIGHT - GAME_LOGO.y) / 2)
+		row.words.position.x = 0
 		row.icon.texture = null
 		for rank in ROW_ART.size():
-			var logo = cached_art(entry.id, ROW_ART[rank], int(ICON.x))
+			var logo = cached_art(entry.id, ROW_ART[rank], int(GAME_LOGO.x))
 			if logo != null:
 				row.icon.texture = logo
 				row.set_meta("logo_rank", rank)
 				break
+		row.words.visible = row.icon.texture == null
 		if row.icon.texture == null:
 			_ask_logo(row, int(entry.id))
 		return
+	row.icon.size = ICON
+	row.icon.position = Vector2(0, (ROW_HEIGHT - ICON.y) / 2)
+	row.words.position.x = WORDS_X
+	row.words.visible = true
 	# A system's logo; its name alone where it has none.
 	var key := str(entry.get("key", ""))
 	if not (systems.has(key) and _logo_into(row.icon, key)):
@@ -1283,12 +1304,13 @@ func forget_art(game_id: int) -> void:
 func _ask_logo(row: Row, game_id: int) -> void:
 	var key := str(game_id)
 	for rank in ROW_ART.size():
-		request_art(game_id, ROW_ART[rank], int(ICON.x), func(id: int, texture: Texture2D) -> void:
+		request_art(game_id, ROW_ART[rank], int(GAME_LOGO.x), func(id: int, texture: Texture2D) -> void:
 			if row.key != key or int(row.get_meta("logo_rank", 99)) < rank:
 				return
 			var first := row.icon.texture == null
 			row.set_meta("logo_rank", rank)
 			row.icon.texture = texture
+			row.words.visible = false
 			if first:
 				row.icon.self_modulate.a = 0.0
 				row.icon.create_tween().tween_property(row.icon, "self_modulate:a", 1.0, MOVE))
@@ -1311,9 +1333,9 @@ func _logos_ahead(index: int, step: int) -> void:
 			continue
 		var id := int(_entries[i].id)
 		for rank in ROW_ART.size():
-			if cached_art(id, ROW_ART[rank], int(ICON.x)) != null:
+			if cached_art(id, ROW_ART[rank], int(GAME_LOGO.x)) != null:
 				break
-			request_art(id, ROW_ART[rank], int(ICON.x), func(_id: int, _texture: Texture2D) -> void: pass)
+			request_art(id, ROW_ART[rank], int(GAME_LOGO.x), func(_id: int, _texture: Texture2D) -> void: pass)
 
 
 # --- Logos -------------------------------------------------------------------------------------
