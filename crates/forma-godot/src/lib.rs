@@ -2700,13 +2700,15 @@ impl FormaCore {
             };
             use forma_core::scraper::service::RunStatus;
             use forma_core::tasks::{TaskKind, Tasks, Turn};
-            /// A run over systems is one of Forma's jobs, its card on screen, taking turns with
-            /// the others; one game's own is over in moments, and is not.
+            /// A run is one of Forma's jobs, its card on screen saying how it goes. A run over
+            /// systems takes turns with the others; one game's own, asked for and waited on,
+            /// goes at once.
             struct Hooks<'a> {
                 say: &'a dyn Fn(&str),
                 paths: &'a forma_core::paths::Paths,
                 jobs: &'a Tasks,
                 job: Option<u64>,
+                takes_turns: bool,
                 turn: Option<Turn<'a>>,
                 stopping: &'a std::sync::atomic::AtomicBool,
             }
@@ -2722,7 +2724,7 @@ impl FormaCore {
                     }
                 }
                 fn before_game(&mut self, _status: &RunStatus) {
-                    if let Some(job) = self.job {
+                    if let Some(job) = self.job.filter(|_| self.takes_turns) {
                         match self.turn.as_mut() {
                             Some(turn) => turn.share(),
                             None => self.turn = self.jobs.turn_unless(job, self.stopping),
@@ -2756,12 +2758,15 @@ impl FormaCore {
             }
             let http = forma_core::net::UreqHttp::default();
             let status = service.status();
-            let job = (!status.single).then(|| {
-                jobs.add(
-                    TaskKind::Scrape,
-                    format!("Scraping {}", status.scope.as_deref().unwrap_or_default()).trim_end(),
-                )
-            });
+            let job = jobs.add(
+                TaskKind::Scrape,
+                format!("Scraping {}", status.scope.as_deref().unwrap_or_default()).trim_end(),
+            );
+            // One game's goes at once, without a turn: its card says it runs, not waits.
+            if status.single {
+                jobs.update(job, |t| t.running = true);
+            }
+            let job = Some(job);
             service.run(
                 &http,
                 &paths,
@@ -2773,6 +2778,7 @@ impl FormaCore {
                     paths: &paths,
                     jobs: &jobs,
                     job,
+                    takes_turns: !status.single,
                     turn: None,
                     stopping: service.stopping(),
                 },

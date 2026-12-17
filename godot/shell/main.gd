@@ -1084,9 +1084,8 @@ func _reload_games(id: int) -> void:
 
 # --- Scraping ------------------------------------------------------------------------------
 
-## Scrapes `scope` in the background: a run over systems has its card at the top (JobCards),
-## which says at the end what it did; one game's own says so here. Then the games shown are
-## read again with their new art.
+## Scrapes `scope` in the background, its card at the top (JobCards) saying how it goes and, at
+## the end, what it did. Then the games shown are read again with their new art.
 func _scrape(scope: Dictionary) -> void:
 	var got = await Core.task(Core.scrape(scope))
 	if not got is Dictionary:
@@ -1094,8 +1093,7 @@ func _scrape(scope: Dictionary) -> void:
 	if got.has("error"):
 		_menu.notify("Not scraped: %s" % got.error)
 		return
-	if scope.kind == "game":
-		_menu.notify("%s: %s" % ["Scraping stopped" if got.get("stopped", false) else "Scraping done", ScraperPage.summary(got)])
+	# How it went is on its card at the top (JobCards), as a run over systems'.
 	if scope.kind == "game":
 		_theme.forget_art(scope.id)
 	if screen == Screen.GAMES and game_index >= 0 and game_index < games.size():
