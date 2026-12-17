@@ -35,15 +35,18 @@ const LOGO_SIZE := Vector2(240, 80)
 const ROW_X := COLUMN_X - 70.0
 const ICON := Vector2(140, 72)
 const WORDS_X := 164.0
+## A system row's name: clear of the picture on the right, at the selected row's size.
+const WORDS_WIDTH := (PANEL_X - 40 - ROW_X) / SELECTED_SCALE - WORDS_X
 const ROW_HEIGHT := 92.0
 const ROW_WIDTH := 860.0
 const SELECTED_Y := 340.0
 const SELECTED_SCALE := 1.2
 ## A gap under the selected row, for its larger size.
 const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 30.0
-## A game's logo in its row: alone there, so wider than a system's icon. Fitted in it from its
-## left edge, where names start, and centred up and down.
+## A game's logo in its row: alone there, so wider than a system's icon. Logos and names are
+## centred on GAME_AXIS (from the row's left), the selected row growing about it too.
 const GAME_LOGO := Vector2(400, 84)
+const GAME_AXIS := 290.0
 ## The selected game's name and facts, in the info zone on the right, over its box.
 const TITLE := Rect2(PANEL_X, 140, 560, 48)
 const TITLE_FACTS := Rect2(PANEL_X, 192, 560, 32)
@@ -504,7 +507,7 @@ func _draw_art_into_sky() -> void:
 static func _veil_texture(colour: Color) -> Texture2D:
 	var across := Gradient.new()
 	across.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	across.colors = PackedColorArray([Color(colour, 0.9), Color(colour, 0.74), Color(colour, 0.5)])
+	across.colors = PackedColorArray([Color(colour, 0.62), Color(colour, 0.42), Color(colour, 0.25)])
 	var texture := GradientTexture2D.new()
 	texture.gradient = across
 	texture.width = 256
@@ -1231,7 +1234,7 @@ func _make_row() -> Row:
 	row.words = _label(30, TEXT)
 	row.words.position = Vector2(WORDS_X, 0)
 	# Clear of the picture on the right, at the selected row's size.
-	row.words.size = Vector2((PANEL_X - 40 - ROW_X) / SELECTED_SCALE - WORDS_X, ROW_HEIGHT)
+	row.words.size = Vector2(WORDS_WIDTH, ROW_HEIGHT)
 	row.words.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(row.words)
 	_rows_layer.add_child(row)
@@ -1260,8 +1263,12 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 	row.icon.self_modulate = Color.WHITE
 	row.set_meta("logo_rank", 99)
 	if _entries_kind == "games":
-		# Its logo (ROW_ART) alone where it has one; its name only where it has none.
+		# Its logo (ROW_ART) alone where it has one; its name only where it has none. Both
+		# centred on GAME_AXIS.
+		row.pivot_offset.x = GAME_AXIS
 		row.words.position.x = 0
+		row.words.size.x = 2 * GAME_AXIS
+		row.words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		row.icon.texture = null
 		for rank in ROW_ART.size():
 			var logo = cached_art(entry.id, ROW_ART[rank], int(GAME_LOGO.x))
@@ -1275,7 +1282,10 @@ func _put_icon(row: Row, entry: Dictionary) -> void:
 		return
 	row.icon.size = ICON
 	row.icon.position = Vector2(0, (ROW_HEIGHT - ICON.y) / 2)
+	row.pivot_offset.x = 0
 	row.words.position.x = WORDS_X
+	row.words.size.x = WORDS_WIDTH
+	row.words.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	row.words.visible = true
 	# A system's logo; its name alone where it has none.
 	var key := str(entry.get("key", ""))
@@ -1308,30 +1318,35 @@ func _fit_bar(animate: bool) -> void:
 	var row: Row = _rows.get(_key(_entries[_row_index]))
 	if row == null:
 		return
+	var games := _entries_kind == "games"
 	var width := 0.0
 	if row.icon.texture != null:
-		width = row.icon.position.x + row.icon.size.x
+		width = row.icon.size.x if games else row.icon.position.x + row.icon.size.x
 	if row.words.visible:
 		var font := row.words.get_theme_font("font")
 		var size := row.words.get_theme_font_size("font_size")
-		var text := font.get_string_size(row.words.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-		width = row.words.position.x + minf(text, row.words.size.x)
+		var text := minf(font.get_string_size(row.words.text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x, row.words.size.x)
+		width = text if games else row.words.position.x + text
 	var to := Vector2(maxf(BAR_MIN_WIDTH, width * SELECTED_SCALE + 2 * BAR_PAD.x), BAR_HEIGHT)
+	# A game's plate is centred on the axis its logo or name is; a system's starts at its icon.
+	var at := Vector2(ROW_X + GAME_AXIS - to.x / 2 if games else ROW_X - BAR_PAD.x, BAR_Y)
 	if _bar_tween:
 		_bar_tween.kill()
 	if not animate:
 		_bar.size = to
+		_bar.position = at
 		return
-	_bar_tween = create_tween().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_bar_tween = create_tween().set_parallel().set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
 	_bar_tween.tween_property(_bar, "size", to, MOVE)
+	_bar_tween.tween_property(_bar, "position", at, MOVE)
 
 
-## A game's logo in its row, as big as GAME_LOGO lets it, its shape kept: from the row's left
-## edge (where a name starts), centred up and down.
+## A game's logo in its row, as big as GAME_LOGO lets it, its shape kept: centred on GAME_AXIS,
+## as names are, and up and down.
 func _logo_in_row(row: Row, texture: Texture2D) -> void:
 	var fit := minf(GAME_LOGO.x / texture.get_width(), GAME_LOGO.y / texture.get_height())
 	row.icon.size = Vector2(texture.get_width(), texture.get_height()) * fit
-	row.icon.position = Vector2(0, (ROW_HEIGHT - row.icon.size.y) / 2)
+	row.icon.position = Vector2(GAME_AXIS - row.icon.size.x / 2, (ROW_HEIGHT - row.icon.size.y) / 2)
 	row.icon.texture = texture
 
 
