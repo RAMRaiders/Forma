@@ -1,2 +1,4 @@
 .godot/
 *.import
+# Users' pictures stay SVG in the pack (importer "keep"): their settings go to CI.
+!shell/avatars/*.import
