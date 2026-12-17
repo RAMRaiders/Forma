@@ -6,7 +6,6 @@
 
 mod collections;
 mod computed;
-mod dumps;
 mod imports;
 mod launchbox;
 mod names;
@@ -16,7 +15,6 @@ mod schema;
 mod users;
 mod versions;
 
-pub use dumps::DumpReport;
 pub use names::{DEFAULT_PREFIXES, NAME_STYLE_SETTING, NameRule, NameStyle};
 pub use users::{ADMIN, CURRENT_USER_SETTING, User};
 pub use versions::{GameVersion, VersionGroup};
@@ -104,27 +102,9 @@ pub struct Game {
     pub iconic: bool,
     /// Media kind (`image`, `video`, `marquee`…) to absolute path.
     pub media: BTreeMap<String, String>,
-    /// Whether its file is a catalogued dump; `None` while unknown (not checked yet, or no
-    /// catalogue covers its system). A playlist's, its discs' together.
-    pub dump: Option<Dump>,
     /// A playlist's discs, in its order, relative to the system's folder (as `path` is); empty
     /// for any other game.
     pub discs: Vec<String>,
-}
-
-/// What the No-Intro or Redump DATs say of a game's file (see [`crate::dumps`]).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Dump {
-    /// `verified`: size, CRC32 and SHA1 as the DAT lists them. `crcOnly`: size and CRC32,
-    /// the DAT having no SHA1. `badDump`: a dump the DAT marks bad. `notCatalogued`: in no
-    /// DAT of its system (a hack, a translation, homebrew, a changed or bad file).
-    pub status: String,
-    /// `no-intro`, `redump` or `tosec`; `None` when not catalogued.
-    pub catalogue: Option<String>,
-    /// The DAT's name for it, e.g. `Super Mario Bros. (World)`.
-    pub name: Option<String>,
-    pub region: Option<String>,
 }
 
 pub(crate) const GAME_COLUMNS: &str = "g.id, g.system, g.path, g.name, g.description, g.developer, \
@@ -244,7 +224,7 @@ impl Library {
     }
 
     /// [`Library::games`], in the same order, with only their ids, names and files: one query,
-    /// none per game for its media and dump, so about ten times quicker on a big system.
+    /// none per game for its media and discs, so about ten times quicker on a big system.
     pub fn game_files(&self, system: &str) -> Result<Vec<GameFile>> {
         let mut stmt = self.conn.prepare_cached(
             "SELECT g.id, g.name, g.path FROM game g
@@ -523,7 +503,6 @@ impl Library {
                     given_name: r.get(20)?,
                     iconic: false,
                     media: BTreeMap::new(),
-                    dump: None,
                     discs: Vec::new(),
                 })
             })?
@@ -532,7 +511,7 @@ impl Library {
             game.iconic = crate::iconic::is_iconic(&game.system, &game.given_name, &game.path);
         }
 
-        // Their media, dump checks and discs: three queries for the whole page, not three a game.
+        // Their media and discs: two queries for the whole page, not two a game.
         let at: HashMap<i64, usize> = games.iter().enumerate().map(|(i, g)| (g.id, i)).collect();
         for chunk in games.iter().map(|g| g.id).collect::<Vec<_>>().chunks(500) {
             let ids = chunk
@@ -547,21 +526,6 @@ impl Library {
             while let Some(r) = rows.next()? {
                 if let Some(&i) = at.get(&r.get::<_, i64>(0)?) {
                     games[i].media.insert(r.get(1)?, r.get(2)?);
-                }
-            }
-            let mut dump = self.conn.prepare(&format!(
-                "SELECT game_id, status, catalogue, name, region FROM game_dump
-                 WHERE game_id IN ({ids})"
-            ))?;
-            let mut rows = dump.query([])?;
-            while let Some(r) = rows.next()? {
-                if let Some(&i) = at.get(&r.get::<_, i64>(0)?) {
-                    games[i].dump = Some(Dump {
-                        status: r.get(1)?,
-                        catalogue: r.get(2)?,
-                        name: r.get(3)?,
-                        region: r.get(4)?,
-                    });
                 }
             }
             let mut discs = self.conn.prepare(&format!(

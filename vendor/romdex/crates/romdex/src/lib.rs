@@ -20,4 +20,6 @@ pub mod ra;
 pub mod scan;
 
 pub use error::{Error, Result};
-pub use identify::{Identified, Progress, RaFound, Report, identify, identify_with, ra_first};
+pub use identify::{
+    Identified, Progress, RaFound, Report, identify, identify_with, ra_first, ra_only,
+};

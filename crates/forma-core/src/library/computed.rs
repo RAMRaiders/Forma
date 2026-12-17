@@ -1,6 +1,6 @@
-//! What Forma works out for itself: RetroAchievements hashes (from romdex) and the RA game ids
-//! they match. Stored as the lowest source, so an imported or user value always wins and a
-//! hash imported from elsewhere is never replaced by one computed here.
+//! What Forma works out for itself: RetroAchievements hashes and CRC32s (from romdex), and the
+//! RA game ids they match. Stored as the lowest source, so an imported or user value always
+//! wins and a hash imported from elsewhere is never replaced by one computed here.
 
 use std::collections::HashMap;
 
@@ -25,6 +25,25 @@ impl Library {
     /// Stores computed RA hashes for `system`'s games, by path relative to its folder. Returns
     /// how many changed.
     pub fn set_ra_hashes(&mut self, system: &str, hashes: &[(String, String)]) -> Result<usize> {
+        // A new hash may be another game: its old match goes with it.
+        self.set_computed(system, field::RA_HASH, Some(field::RA_GAME_ID), hashes)
+    }
+
+    /// Stores computed CRC32s (lowercase hex) for `system`'s games, by path relative to its
+    /// folder: what netplay rooms name a game by. Returns how many changed.
+    pub fn set_crc32s(&mut self, system: &str, crcs: &[(String, String)]) -> Result<usize> {
+        self.set_computed(system, field::HASH_CRC32, None, crcs)
+    }
+
+    /// Stores `field` as Forma worked it out for `system`'s games, by path; a changed value
+    /// drops Forma's `stale` field of that game.
+    fn set_computed(
+        &mut self,
+        system: &str,
+        field: &str,
+        stale: Option<&str>,
+        values: &[(String, String)],
+    ) -> Result<usize> {
         let tx = self.conn.transaction()?;
         let mut changed = Vec::new();
         {
@@ -37,7 +56,7 @@ impl Library {
                 "INSERT OR REPLACE INTO game_field (game_id, field, source, value)
                  VALUES (?1, ?2, ?3, ?4)",
             )?;
-            for (path, hash) in hashes {
+            for (path, value) in values {
                 let Some(id) = find
                     .query_row(params![system, path], |r| r.get::<_, i64>(0))
                     .ok()
@@ -45,17 +64,16 @@ impl Library {
                     continue;
                 };
                 let was: Option<String> = old
-                    .query_row(params![id, field::RA_HASH, Source::Forma as i64], |r| {
-                        r.get(0)
-                    })
+                    .query_row(params![id, field, Source::Forma as i64], |r| r.get(0))
                     .ok();
-                if was.as_deref() != Some(hash.as_str()) {
-                    put.execute(params![id, field::RA_HASH, Source::Forma as i64, hash])?;
-                    // A new hash may be another game: its old match goes with it.
-                    tx.execute(
-                        "DELETE FROM game_field WHERE game_id = ?1 AND field = ?2 AND source = ?3",
-                        params![id, field::RA_GAME_ID, Source::Forma as i64],
-                    )?;
+                if was.as_deref() != Some(value.as_str()) {
+                    put.execute(params![id, field, Source::Forma as i64, value])?;
+                    if let Some(stale) = stale {
+                        tx.execute(
+                            "DELETE FROM game_field WHERE game_id = ?1 AND field = ?2 AND source = ?3",
+                            params![id, stale, Source::Forma as i64],
+                        )?;
+                    }
                     changed.push(id);
                 }
             }

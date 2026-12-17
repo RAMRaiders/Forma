@@ -9,7 +9,6 @@ pub mod batocera;
 pub mod bios;
 pub mod bluetooth;
 pub mod delete;
-pub mod dumps;
 mod error;
 pub mod field;
 pub mod gamelist;

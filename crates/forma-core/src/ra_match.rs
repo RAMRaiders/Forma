@@ -4,7 +4,7 @@
 //! over these (see [`crate::library::Source::Forma`]).
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -57,14 +57,13 @@ pub fn stored_hashes(paths: &Paths, file: &std::path::Path) -> Option<romdex::ha
     entry.inner.is_none().then_some(entry.hashes)
 }
 
-/// The systems to hash: those RetroAchievements supports, and those a No-Intro or Redump DAT
-/// covers (#115), as romdex reads them from Batocera's systems. CHD disc images included:
-/// romdex reads them for rcheevos, and hashes their largest data track, the one the DATs list.
+/// The systems to hash: those RetroAchievements supports, as romdex reads them from Batocera's
+/// systems.
 pub fn targets(paths: &Paths) -> Vec<Target> {
     let (targets, _) = romdex::batocera::targets(&paths.userdata, &paths.systems_cfg);
     targets
         .into_iter()
-        .filter(|t| has_console(&t.system) || crate::dumps::has_dats(&t.system))
+        .filter(|t| has_console(&t.system))
         .collect()
 }
 
@@ -78,27 +77,27 @@ pub fn console(system: &str) -> Option<u32> {
     romdex::ra::console_for(system).map(|c| c.0)
 }
 
-/// One system's files, identified: hashes, and RA hashes where RetroAchievements has the
-/// system. Reads only changed files.
 /// A file about to be read, of a system's files to read: for progress.
 pub use romdex::Progress;
 
-/// Files in `skip` (relative paths) are not read, unless known already: discs
-/// [`known_discs`] identified. Nor are new or changed files younger than `settle`, maybe still
-/// being copied in ([`STILL_WRITTEN`]); the third value says some were, for a pass again later.
+/// One system's cartridges, identified: hashes, and RA hashes where RetroAchievements has the
+/// system. Reads only new or changed files, and never discs nor other files too big for a
+/// cartridge ([`romdex::ra_only`]: [`ra_first`] takes their achievements); what the store knows
+/// of one is given all the same. Nor are new or changed files younger than `settle` read, maybe
+/// still being copied in ([`STILL_WRITTEN`]); the third value says some were, for a pass again
+/// later.
 pub fn hash_system(
     target: &Target,
     cache: &mut HashCache,
-    skip: &HashSet<String>,
     settle: Duration,
     on_read: &mut dyn FnMut(Progress<'_>),
 ) -> Result<(Vec<romdex::Identified>, romdex::Report, bool)> {
     let unsettled = Cell::new(false);
-    // Called only for files the cache does not know.
+    // Called only for files the store does not know.
     let leave = |path: &str| {
-        skip.contains(path) || {
-            let young =
-                !settle.is_zero() && crate::time::changed_within(&target.root.join(path), settle);
+        let full = target.root.join(path);
+        romdex::ra_only(&full) || {
+            let young = !settle.is_zero() && crate::time::changed_within(&full, settle);
             unsettled.set(unsettled.get() || young);
             young
         }
@@ -117,37 +116,14 @@ pub fn hash_system(
 /// minute a disc): read now, a whole disc would be read for a hash of half of it, then again.
 pub const STILL_WRITTEN: Duration = Duration::from_secs(30);
 
-/// The discs of `found` (a system's [`ra_first`] hashes) RetroAchievements knows: identified
-/// by their boot files already, so not read whole for the dump check, hours of reading a big
-/// collection on a Pi. The rest (unknown to it, a patched disc, say) are. Its list of hashes
-/// needs no sign-in; without it (offline), none are known and every disc is read.
-pub fn known_discs(
-    http: &dyn Http,
-    cache: &Cache,
-    system: &str,
-    found: &[(String, String)],
-) -> HashSet<String> {
-    let Some(console) = romdex::ra::console_for(system) else {
-        return HashSet::new();
-    };
-    let Ok(index) = hash_index(http, cache, console.0) else {
-        return HashSet::new();
-    };
-    found
-        .iter()
-        .filter(|(_, hash)| index.data.contains_key(hash))
-        .map(|(path, _)| path.clone())
-        .collect()
-}
-
 /// Files read at once: a disc is a core's work to decompress and hash (15 MB/s on a Pi 5, its
 /// disk giving 170). Two, not all four: the menus share the cores, and a Pi without a fan
 /// throttles when they all run.
 const READERS: usize = 2;
 
-/// A system's discs' RA hashes alone, by path relative to its folder: read in minutes where
-/// [`hash_system`] reads for hours, so their achievements are matched first. Nothing for a
-/// system of cartridges, nor one RetroAchievements does not have.
+/// A system's discs' (and other big files') RA hashes alone, by path relative to its folder:
+/// a few MB of each, read in minutes. Nothing for a system of cartridges, nor one
+/// RetroAchievements does not have.
 pub fn ra_first(
     target: &Target,
     cache: &mut HashCache,
@@ -166,6 +142,16 @@ pub fn ra_hashes(found: &[romdex::Identified]) -> Vec<(String, String)> {
     found
         .iter()
         .filter_map(|i| Some((i.path.clone(), i.ra.as_ref()?.to_ascii_lowercase())))
+        .collect()
+}
+
+/// The CRC32s among identified files (lowercase hex), by path relative to the system's folder:
+/// not a playlist's discs, which are no game of their own.
+pub fn crc32s(found: &[romdex::Identified]) -> Vec<(String, String)> {
+    found
+        .iter()
+        .filter(|i| i.playlist.is_none() && !i.hashes.crc32.is_empty())
+        .map(|i| (i.path.clone(), i.hashes.crc32.to_ascii_lowercase()))
         .collect()
 }
 
@@ -313,48 +299,60 @@ mod tests {
             .unwrap();
         let mut cache = romdex::cache::Cache::in_memory().unwrap();
         // Just copied: every file is younger than a minute.
-        let (found, _, unsettled) = hash_system(
-            &nes,
-            &mut cache,
-            &HashSet::new(),
-            STILL_WRITTEN,
-            &mut |_| {},
-        )
-        .unwrap();
+        let (found, _, unsettled) =
+            hash_system(&nes, &mut cache, STILL_WRITTEN, &mut |_| {}).unwrap();
         assert!(found.is_empty() && unsettled);
-        let (found, _, unsettled) = hash_system(
-            &nes,
-            &mut cache,
-            &HashSet::new(),
-            Duration::ZERO,
-            &mut |_| {},
-        )
-        .unwrap();
+        let (found, _, unsettled) =
+            hash_system(&nes, &mut cache, Duration::ZERO, &mut |_| {}).unwrap();
         assert!(!found.is_empty() && !unsettled);
     }
 
     #[test]
-    fn discs_retroachievements_knows_are_not_read_whole_unknown_ones_are() {
-        let dir = tempfile::tempdir().unwrap();
-        let cache = Cache::new(dir.path().join("http"));
-        let found = vec![
-            ("Known (USA).chd".to_owned(), "aa11".to_owned()),
-            ("Patched (USA).chd".to_owned(), "bb22".to_owned()),
-        ];
-        let mut http = FakeHttp::default();
-        // No sign-in needed: the list of hashes alone.
-        http.routes.insert(
-            "hashlibrary",
-            Ok(br#"{"Success": true, "MD5List": {"AA11": 4242}}"#.to_vec()),
-        );
-        let known = known_discs(&http, &cache, "psx", &found);
-        assert_eq!(known, HashSet::from(["Known (USA).chd".to_owned()]));
-        // Offline, nothing cached: every disc is read.
-        let offline = FakeHttp::default();
-        let empty = Cache::new(dir.path().join("empty"));
-        assert!(known_discs(&offline, &empty, "psx", &found).is_empty());
-        // A system RetroAchievements does not have: none.
-        assert!(known_discs(&http, &cache, "notasystem", &found).is_empty());
+    fn cartridges_keep_their_crc32_for_netplay_and_discs_are_not_read_whole() {
+        let (_dir, paths) = fixture_copy();
+        let roms = paths.userdata.join("roms/nes");
+        for (n, entry) in std::fs::read_dir(&roms).unwrap().flatten().enumerate() {
+            if entry.path().extension().is_some_and(|e| e == "nes") {
+                std::fs::write(entry.path(), vec![n as u8; 16 * 1024]).unwrap();
+            }
+        }
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.refresh(&paths).unwrap();
+        let target = |system: &str| {
+            targets(&paths)
+                .into_iter()
+                .find(|t| t.system == system)
+                .unwrap()
+        };
+        let mut cache = romdex::cache::Cache::in_memory().unwrap();
+
+        let (found, _, _) =
+            hash_system(&target("nes"), &mut cache, Duration::ZERO, &mut |_| {}).unwrap();
+        let crcs = crc32s(&found);
+        assert!(!crcs.is_empty());
+        assert_eq!(lib.set_crc32s("nes", &crcs).unwrap(), crcs.len());
+        assert_eq!(lib.set_crc32s("nes", &crcs).unwrap(), 0, "nothing new");
+        let (path, crc) = &crcs[0];
+        assert_eq!(crc.len(), 8);
+        let stored: String = lib
+            .conn
+            .query_row(
+                "SELECT f.value FROM game_field f JOIN game g ON g.id = f.game_id
+                 WHERE g.system = 'nes' AND g.path = ?1 AND f.field = ?2",
+                rusqlite::params![path, crate::field::HASH_CRC32],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(&stored, crc);
+
+        // Discs: their achievements come from the quick pass alone, never a whole read.
+        let mut read = Vec::new();
+        let (_, report, _) = hash_system(&target("psx"), &mut cache, Duration::ZERO, &mut |p| {
+            read.push(p.path.to_owned())
+        })
+        .unwrap();
+        assert!(read.is_empty(), "read whole: {read:?}");
+        assert!(report.not_read > 0);
     }
 
     #[test]
@@ -387,14 +385,8 @@ mod tests {
             "CHDs are hashed"
         );
         let mut cache = romdex::cache::Cache::in_memory().unwrap();
-        let (found, report, _) = hash_system(
-            &nes,
-            &mut cache,
-            &HashSet::new(),
-            Duration::ZERO,
-            &mut |_| {},
-        )
-        .unwrap();
+        let (found, report, _) =
+            hash_system(&nes, &mut cache, Duration::ZERO, &mut |_| {}).unwrap();
         let hashes = ra_hashes(&found);
         assert_eq!(report.ra_hashed, hashes.len());
         assert!(!hashes.is_empty());
@@ -471,14 +463,7 @@ mod tests {
             .find(|t| t.system == "nes")
             .unwrap();
         let mut hashes = romdex::cache::Cache::in_memory().unwrap();
-        let (found, ..) = hash_system(
-            &nes,
-            &mut hashes,
-            &HashSet::new(),
-            Duration::ZERO,
-            &mut |_| {},
-        )
-        .unwrap();
+        let (found, ..) = hash_system(&nes, &mut hashes, Duration::ZERO, &mut |_| {}).unwrap();
         lib.set_ra_hashes("nes", &ra_hashes(&found)).unwrap();
         let game = lib
             .games("nes")
