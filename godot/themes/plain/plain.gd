@@ -37,7 +37,7 @@ const ICON := Vector2(140, 72)
 const WORDS_X := 164.0
 ## A system row's name: clear of the picture on the right, at the selected row's size.
 const WORDS_WIDTH := (PANEL_X - 40 - ROW_X) / SELECTED_SCALE - WORDS_X
-const ROW_HEIGHT := 92.0
+const ROW_HEIGHT := 104.0
 const ROW_WIDTH := 860.0
 const SELECTED_Y := 340.0
 const SELECTED_SCALE := 1.2
@@ -45,12 +45,14 @@ const SELECTED_SCALE := 1.2
 const SELECTED_GAP := ROW_HEIGHT * (SELECTED_SCALE - 1.0) / 2.0 + 30.0
 ## A game's logo in its row: alone there, so wider than a system's icon. Logos and names are
 ## centred on GAME_AXIS (from the row's left), the selected row growing about it too.
-const GAME_LOGO := Vector2(400, 84)
+const GAME_LOGO := Vector2(400, 76)
 const GAME_AXIS := 170.0
 ## A game's name where it has no logo: as wide as this, centred on GAME_AXIS too.
 const GAME_WORDS := 560.0
 ## The selected game's name and facts, in the info zone on the right, over its box.
-const TITLE := Rect2(PANEL_X, 140, 560, 48)
+## The selected game's name: one line, or two where it is long, its last line always just above
+## its facts (a second line goes up).
+const TITLE := Rect2(PANEL_X, 88, 560, 100)
 const TITLE_FACTS := Rect2(PANEL_X, 192, 560, 32)
 const ABOVE_Y := 160.0
 ## Rows passed go up out of sight: the band and the categories are above.
@@ -110,6 +112,8 @@ const FACTS := 6
 const ABOUT := Rect2(PANEL_X, 660, 560, 326)
 ## A region's flag beside its name, a little taller than the words are.
 const FLAG := Vector2(30, 20)
+## The most flags a fact shows (a region: `us, eu, jp`).
+const FLAGS_SHOWN := 5
 ## The age label, at the title's right end: the title is narrower while it shows.
 const AGE_LABEL := Rect2(PANEL_X + 560 - 64, 142, 64, 78)
 const AGE_GAP := 16.0
@@ -212,6 +216,14 @@ var _games_view: Control
 var _art_wanted := -1
 var _details: Control
 var _backdrop: TextureRect
+## The picture before, under the one fading in: one picture gives way to the next, the
+## background never seen between them.
+var _backdrop_under: TextureRect
+## The game whose picture `_backdrop` holds; -1 for none.
+var _backdrop_game := -1
+var _backdrop_tween: Tween
+## A game with no picture: the one before fades away once the selection has rested this long.
+const BACKDROP_LET_GO := 0.7
 var _details_facts: GridContainer
 ## Its facts' cells, made once (developer, publisher, rating, played): showing a game only
 ## changes their words and hides the ones it has nothing for. Making them each time cost
@@ -305,21 +317,18 @@ func _ready() -> void:
 	_games_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_games_view.visible = false
 	add_child(_games_view)
-	_backdrop = TextureRect.new()
-	_backdrop.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	# Stretched to the screen, as its video is: nothing cut.
-	_backdrop.stretch_mode = TextureRect.STRETCH_SCALE
-	_backdrop.position = BACKDROP.position
-	_backdrop.size = BACKDROP.size
-	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Darkened as its video is (BEHIND_DIM), its colours kept, the whole screen alike.
-	_backdrop.self_modulate = Color(1, 1, 1).darkened(BEHIND_DIM)
-	_games_view.add_child(_backdrop)
+	_backdrop_under = _backdrop_layer()
+	_backdrop = _backdrop_layer()
 	_make_details()
 	# The selected game's name and facts on the right: its row shows only its logo, if it has one.
 	_title = _label(36, TEXT)
 	_title.position = TITLE.position
 	_title.size = TITLE.size
+	_title.clip_text = false
+	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title.max_lines_visible = 2
+	_title.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	_title.add_theme_constant_override("line_spacing", -4)
 	_games_view.add_child(_title)
 	_facts = _label(22, DIM)
 	_facts.position = TITLE_FACTS.position
@@ -507,23 +516,40 @@ func _paint_background() -> void:
 	_background.texture = _sky.get_texture()
 
 
+## One of the game's pictures behind: stretched to the screen, as its video is (nothing cut),
+## darkened as its video is (BEHIND_DIM), its colours kept, the whole screen alike.
+func _backdrop_layer() -> TextureRect:
+	var layer := TextureRect.new()
+	layer.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	layer.stretch_mode = TextureRect.STRETCH_SCALE
+	layer.position = BACKDROP.position
+	layer.size = BACKDROP.size
+	layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.self_modulate = Color(1, 1, 1).darkened(BEHIND_DIM)
+	_games_view.add_child(layer)
+	return layer
+
+
 ## A game's art behind is drawn into the small background picture where there is one (not at
 ## light), not as a full-screen layer of its own: on a Pi 5 at 1080p, a second full-screen layer
 ## fading in made every frame of it 23–32 ms. Small, it costs a quarter of the pixels, and the
 ## screen still draws one picture behind everything. `into` null: back on the games' view.
 func _place_backdrop(into: SubViewport) -> void:
-	var parent := _backdrop.get_parent()
-	if parent:
-		parent.remove_child(_backdrop)
-	if into:
-		into.add_child(_backdrop)
-		_backdrop.position = Vector2.ZERO
-		_backdrop.size = Vector2(BACKGROUND_SIZE)
-	else:
-		_games_view.add_child(_backdrop)
-		_games_view.move_child(_backdrop, 0)
-		_backdrop.position = BACKDROP.position
-		_backdrop.size = BACKDROP.size
+	# The one before under, the one coming in over it.
+	for i in 2:
+		var layer: TextureRect = [_backdrop_under, _backdrop][i]
+		var parent := layer.get_parent()
+		if parent:
+			parent.remove_child(layer)
+		if into:
+			into.add_child(layer)
+			layer.position = Vector2.ZERO
+			layer.size = Vector2(BACKGROUND_SIZE)
+		else:
+			_games_view.add_child(layer)
+			_games_view.move_child(layer, i)
+			layer.position = BACKDROP.position
+			layer.size = BACKDROP.size
 	_art_drawn = []
 
 
@@ -535,12 +561,14 @@ var _art_drawn := []
 func _draw_art_into_sky() -> void:
 	if _backdrop.get_parent() != _sky:
 		return
-	var now := [_backdrop.texture, _backdrop.modulate.a]
+	var now := [_backdrop.texture, _backdrop.modulate.a, _backdrop_under.texture, _backdrop_under.modulate.a]
 	if now == _art_drawn:
 		return
 	_art_drawn = now
-	# The bands give way to the game's picture as it comes in.
-	_bands_strip.modulate.a = 1.0 - (_backdrop.modulate.a if _backdrop.texture != null else 0.0)
+	# The bands give way to the game's pictures.
+	var covered := maxf(_backdrop.modulate.a if _backdrop.texture != null else 0.0,
+		_backdrop_under.modulate.a if _backdrop_under.texture != null else 0.0)
+	_bands_strip.modulate.a = 1.0 - covered
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
 
@@ -1497,13 +1525,16 @@ func _logo_made(system: String, image: Image) -> void:
 ## The selected game's picture behind everything, full screen: the game in play, else its fan
 ## art. Until its video comes.
 func _show_backdrop(game_id: int) -> void:
-	_backdrop.texture = null
-	_still_bands(true)
 	_art_wanted = game_id
 	request_art(game_id, "image", 960, _backdrop_ready)
 	get_tree().create_timer(0.3).timeout.connect(func() -> void:
-		if _backdrop.texture == null and game_id == _art_wanted:
+		if _backdrop_game != game_id and game_id == _art_wanted:
 			request_art(game_id, "fanart", 960, _backdrop_ready))
+	# None came: the one before fades away to the background.
+	get_tree().create_timer(BACKDROP_LET_GO).timeout.connect(func() -> void:
+		if _backdrop_game != game_id and game_id == _art_wanted and _backdrop.texture != null:
+			_backdrop_game = -1
+			_fade_backdrop(null))
 
 
 ## A game's video plays full screen, behind everything.
@@ -1521,6 +1552,7 @@ func video_shown(on: bool) -> void:
 	if not on:
 		_background.modulate.a = 1.0
 		_backdrop.modulate.a = 1.0
+		_backdrop_under.texture = null
 		_veil.visible = false
 		return
 	_veil.visible = true
@@ -1528,6 +1560,7 @@ func video_shown(on: bool) -> void:
 	_video_fade = create_tween().set_parallel().set_trans(Tween.TRANS_SINE)
 	_video_fade.tween_property(_background, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_backdrop, "modulate:a", 0.0, VIDEO_FADE)
+	_video_fade.tween_property(_backdrop_under, "modulate:a", 0.0, VIDEO_FADE)
 	_video_fade.tween_property(_veil, "modulate:a", 1.0, VIDEO_FADE)
 
 
@@ -1638,14 +1671,15 @@ func _make_details() -> void:
 		line.add_theme_constant_override("separation", 8)
 		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		fact.add_child(line)
-		var flag := TextureRect.new()
-		flag.custom_minimum_size = FLAG
-		flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-		flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		flag.visible = false
-		line.add_child(flag)
+		for f in FLAGS_SHOWN:
+			var flag := TextureRect.new()
+			flag.custom_minimum_size = FLAG
+			flag.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			flag.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			flag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			flag.visible = false
+			line.add_child(flag)
 		var said := _label(22, TEXT)
 		said.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		said.custom_minimum_size.x = 40
@@ -1785,8 +1819,17 @@ func _show_details(game: Dictionary) -> void:
 		_add_fact("Publisher", publisher)
 	var region = game.get("region")
 	if region is String and region != "":
-		var codes := _codes(region)
-		_add_fact("Region", ", ".join(codes.map(PlainRegions.name_of)), PlainRegions.flag(codes[0]))
+		# Its flags only; a region with none (`asi`) by its name.
+		var flags := []
+		var unflagged := []
+		for code in _codes(region):
+			var flag := PlainRegions.flag(code)
+			if flag != null and flags.size() < FLAGS_SHOWN:
+				if not flag in flags:
+					flags.append(flag)
+			elif flag == null:
+				unflagged.append(PlainRegions.name_of(code))
+		_add_fact("Region", ", ".join(unflagged), flags)
 	var lang = game.get("lang")
 	if lang is String and lang != "":
 		_add_fact("Languages", PlainRegions.languages(_codes(lang)))
@@ -1820,19 +1863,20 @@ func _show_details(game: Dictionary) -> void:
 			_box.create_tween().tween_property(_box, "modulate:a", 1.0, MOVE))
 
 
-## One of the details' facts, in the next cell: its name, small and faint, over it; a flag
-## before it where it has one. Past the last cell, left out.
-func _add_fact(name: String, value: String, flag: Texture2D = null) -> void:
+## One of the details' facts, in the next cell: its name, small and faint, over it; flags
+## before it where it has them. Past the last cell, left out.
+func _add_fact(name: String, value: String, flags: Array = []) -> void:
 	if _facts_shown >= _fact_cells.size():
 		return
 	var fact := _fact_cells[_facts_shown]
 	_facts_shown += 1
 	(fact.get_child(0) as Label).text = name.to_upper()
 	var line := fact.get_child(1)
-	var picture := line.get_child(0) as TextureRect
-	picture.texture = flag
-	picture.visible = flag != null
-	(line.get_child(1) as Label).text = value
+	for f in FLAGS_SHOWN:
+		var picture := line.get_child(f) as TextureRect
+		picture.texture = flags[f] if f < flags.size() else null
+		picture.visible = picture.texture != null
+	(line.get_child(FLAGS_SHOWN) as Label).text = value
 	fact.visible = true
 
 
@@ -1849,7 +1893,11 @@ static func _codes(text: String) -> Array:
 ## stays).
 func _clear_backdrop() -> void:
 	_art_wanted = -1
+	_backdrop_game = -1
+	if _backdrop_tween:
+		_backdrop_tween.kill()
 	_backdrop.texture = null
+	_backdrop_under.texture = null
 	_still_bands(true)
 
 
@@ -1861,12 +1909,34 @@ func _still_bands(on: bool) -> void:
 
 ## The game's picture arrived: faded in behind, if its game is still the one wanted.
 func _backdrop_ready(game_id: int, texture: Texture2D) -> void:
-	if game_id != _art_wanted or _video_on:
+	if game_id != _art_wanted or _video_on or game_id == _backdrop_game:
 		return
+	_backdrop_game = game_id
+	_fade_backdrop(texture)
+
+
+## `texture` fades in over the picture before (it stays under until then); null: the picture
+## before fades away.
+func _fade_backdrop(texture: Texture2D) -> void:
+	if _backdrop_tween:
+		_backdrop_tween.kill()
+	if texture == null:
+		_backdrop_tween = _backdrop.create_tween().set_parallel()
+		_backdrop_tween.tween_property(_backdrop, "modulate:a", 0.0, MOVE * 2)
+		_backdrop_tween.tween_property(_backdrop_under, "modulate:a", 0.0, MOVE * 2)
+		_backdrop_tween.chain().tween_callback(func() -> void:
+			_backdrop.texture = null
+			_backdrop_under.texture = null
+			_still_bands(true))
+		return
+	_backdrop_under.texture = _backdrop.texture
+	_backdrop_under.modulate.a = _backdrop.modulate.a
 	_backdrop.texture = texture
 	_still_bands(false)
 	_backdrop.modulate.a = 0.0
-	_backdrop.create_tween().tween_property(_backdrop, "modulate:a", 1.0, MOVE * 2)
+	_backdrop_tween = _backdrop.create_tween()
+	_backdrop_tween.tween_property(_backdrop, "modulate:a", 1.0, MOVE * 2)
+	_backdrop_tween.tween_callback(func() -> void: _backdrop_under.texture = null)
 
 
 ## A description as one paragraph: its line breaks and runs of spaces made single spaces, a
