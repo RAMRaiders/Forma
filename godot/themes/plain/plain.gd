@@ -76,6 +76,18 @@ const CATS_AWAY_SCALE := 0.7
 const CATS_HIGH_Y := 82.0
 const CATS_HIGH_SCALE := 0.55
 const BAND_HIGH_Y := 215.0
+## Under the categories, their groups (a kind's systems) run down the column instead: the
+## selected one under the categories, the rest below it, a little apart. Opening one moves the
+## column to the left, smaller, only the opened one seen, level with the selected row: its games
+## run down where it was.
+const DOWN_GAP := 112.0
+const DOWN_SELECTED_GAP := 46.0
+const DOWN_SHOWN := 6
+const PARKED_X := 190.0
+const PARKED_SCALE := 0.62
+const PARKED_Y := SELECTED_Y + ROW_HEIGHT / 2.0
+## The selected group's few words, beside it while the groups run down.
+const DOWN_CAPTION_X := COLUMN_X + (GAP_LOGO - 30.0) * FOCUS_SCALE / 2.0 + 24.0
 const AWAY_SCALE := 0.75
 ## The selected group on the band while the selection is on it: bigger than a category.
 const FOCUS_SCALE := 1.3
@@ -778,6 +790,21 @@ func down_opens(_group_by: String) -> bool:
 	return true
 
 
+## Under the categories (a level above), groups run down the column: up and down choose, left
+## and right step the categories.
+func groups_down(_group_by: String) -> bool:
+	return true
+
+
+## Whether the band's groups run down: they do under another level (see `groups_down`). Set
+## as a level shows: groups under a level above, or a list whose groups are under one.
+var _band_down := false
+
+
+func _down() -> bool:
+	return _band_down
+
+
 ## Whether the categories' row shows: the view starts with the kinds.
 func _with_cats(group_by: String) -> bool:
 	return steps_top(group_by if _parents.is_empty() else str(_parents[0].groupBy))
@@ -874,6 +901,7 @@ func show_screen(which: String) -> void:
 
 
 func show_groups(items: Array, group_by: String) -> void:
+	_band_down = not _parents.is_empty()
 	_message.text = ""
 	_entering = true
 	_set_entries([], "")
@@ -894,6 +922,7 @@ func show_groups(items: Array, group_by: String) -> void:
 
 
 func show_games(games: Array) -> void:
+	_band_down = _parents.size() > 1
 	_message.text = ""
 	_entering = true
 	_cats_focused = false
@@ -945,6 +974,22 @@ func select_group(index: int, animate: bool) -> void:
 func _name_band() -> void:
 	var item: Dictionary = _items[_group_index] if _group_index >= 0 and _group_index < _items.size() else {}
 	var words := " · ".join(_group_words(item, _group_by)) if not item.is_empty() else ""
+	# Running down: beside the selected group, its name (if no logo says it) over its words.
+	if _down():
+		# A system's logo says its name; other groups' pictures (and words) say it.
+		_caption.text = ""
+		_caption_more.text = words
+		for label: Label in [_caption, _caption_more]:
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			label.position.x = DOWN_CAPTION_X
+			label.size.x = PANEL_X - 60 - DOWN_CAPTION_X
+		_caption_more.position.y = -15
+		return
+	for label: Label in [_caption, _caption_more]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.position.x = COLUMN_X - 300
+		label.size.x = 600
+	_caption.position.y = 58
 	# A system's logo says its name: under it only its maker, year and games, where the name was.
 	if _group_by == "system":
 		_caption.text = ""
@@ -1066,6 +1111,9 @@ func _gap() -> float:
 ## fainter, fainter still while a list is open. Only those near are drawn; with a picture on the
 ## right, none reach it.
 func _place_groups(animate: bool) -> void:
+	if _down():
+		_place_groups_down(animate)
+		return
 	var open := _row_index >= 0
 	var gap := _gap()
 	var last := int((PANEL_X - 60 - COLUMN_X) / gap) if open else int((1920 - COLUMN_X) / gap) + 1
@@ -1112,6 +1160,65 @@ func _place_groups(animate: bool) -> void:
 		_band_tween.tween_property(_band, "modulate:a", band_alpha, MOVE * 1.5)
 	else:
 		_band.scale = band_scale
+		_band.position.y = band_y
+		_band.modulate.a = band_alpha
+	_place_cats(animate)
+	_light(animate)
+
+
+## The groups down the column: the selected one under the categories, full size, the rest
+## below it smaller and fainter. A list open: the column to the left, smaller, only the opened
+## one seen, level with the list's selected row.
+func _place_groups_down(animate: bool) -> void:
+	var open := _row_index >= 0
+	var x := PARKED_X if open else COLUMN_X
+	for i in _groups.size():
+		var cell := _groups[i]
+		var offset: int = i - _group_index
+		if offset < 0 or offset > DOWN_SHOWN or open and offset != 0:
+			# Gone the way the column went: up out of sight, or faded where it parks.
+			if cell.visible and animate:
+				var away := cell.create_tween().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+				away.tween_property(cell, "modulate:a", 0.0, MOVE)
+				away.tween_callback(cell.hide)
+			else:
+				cell.visible = false
+			continue
+		var y := 0.0 if offset == 0 else DOWN_SELECTED_GAP + offset * DOWN_GAP
+		var target := Vector2(x - CELL.x / 2, y - CELL.y / 2)
+		var scale := Vector2.ONE * (PARKED_SCALE if open else FOCUS_SCALE if offset == 0 else OTHER_SCALE)
+		var alpha := 1.0 if offset == 0 else maxf(0.2, 0.7 - 0.09 * offset)
+		if not cell.visible:
+			# Coming in from below, as rows do.
+			cell.position = target + Vector2(0, RISE_IN)
+			cell.scale = scale
+			cell.modulate.a = 0.0
+			cell.visible = true
+		if animate:
+			var tween := cell.create_tween().set_parallel().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+			tween.tween_property(cell, "position", target, LIST_MOVE)
+			tween.tween_property(cell, "scale", scale, LIST_MOVE)
+			tween.tween_property(cell, "modulate:a", alpha, LIST_MOVE)
+		else:
+			cell.position = target
+			cell.scale = scale
+			cell.modulate.a = alpha
+	_caption.visible = not open and _group_index >= 0 and _group_index < _groups.size() \
+		and not _groups[_group_index].get_meta("words", false)
+	_caption_more.visible = not open and _group_index >= 0
+	var band_y := PARKED_Y if open else BAND_Y
+	var band_alpha := 0.0 if _cats_focused else 1.0
+	if _band_tween:
+		_band_tween.kill()
+	if animate:
+		if _band.modulate.a < 0.05 and band_alpha > 0.0:
+			_band.position.y = band_y + RISE_IN
+		_band_tween = _band.create_tween().set_parallel().set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+		_band_tween.tween_property(_band, "scale", Vector2.ONE, LIST_MOVE)
+		_band_tween.tween_property(_band, "position:y", band_y, LIST_MOVE)
+		_band_tween.tween_property(_band, "modulate:a", band_alpha, LIST_MOVE)
+	else:
+		_band.scale = Vector2.ONE
 		_band.position.y = band_y
 		_band.modulate.a = band_alpha
 	_place_cats(animate)
