@@ -139,11 +139,10 @@ const TRAIL_X := 96.0
 const BACKGROUND_SIZE := Vector2i(960, 540)
 var _background: TextureRect
 ## While a game's video plays full screen behind everything, the background gives way to it and
-## this darkens it: most on the left, where the list is read.
-var _veil: TextureRect
-## The veil's thicker part, low on the right, where a game's words are.
-var _veil_low: TextureRect
-const VEIL_LOW := Rect2(1150, 200, 770, 880)
+## this darkens it, evenly: as much as a game's picture is (BEHIND_DIM), so the two look alike.
+var _veil: ColorRect
+## How much a game's picture or video behind is darkened, the whole screen alike.
+const BEHIND_DIM := 0.45
 ## The background and the veil crossing over as a video comes in.
 var _video_fade: Tween
 const VIDEO_FADE := 0.6
@@ -256,20 +255,12 @@ func _ready() -> void:
 	_background.material = _dithered()
 	_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_background)
-	_veil = TextureRect.new()
+	_veil = ColorRect.new()
+	_veil.color = Color(0, 0, 0, BEHIND_DIM)
 	_veil.size = Vector2(1920, 1080)
-	_veil.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_veil.stretch_mode = TextureRect.STRETCH_SCALE
 	_veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_veil.visible = false
 	add_child(_veil)
-	_veil_low = TextureRect.new()
-	_veil_low.position = VEIL_LOW.position
-	_veil_low.size = VEIL_LOW.size
-	_veil_low.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_veil_low.stretch_mode = TextureRect.STRETCH_SCALE
-	_veil_low.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_veil.add_child(_veil_low)
 	_paint_background()
 
 	_clock = _label(28, Color(TEXT, STILL_WHITE))
@@ -321,12 +312,8 @@ func _ready() -> void:
 	_backdrop.position = BACKDROP.position
 	_backdrop.size = BACKDROP.size
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	# Tinted, half seen: the background still shows through it, and the list reads over it.
-	_backdrop.self_modulate = Color(0.7, 0.76, 0.9, 0.5)
-	var fade := ShaderMaterial.new()
-	fade.shader = load("res://themes/plain/backdrop.gdshader")
-	fade.set_shader_parameter("origin", BACKDROP.position)
-	_backdrop.material = fade
+	# Darkened as its video is (BEHIND_DIM), its colours kept, the whole screen alike.
+	_backdrop.self_modulate = Color(1, 1, 1).darkened(BEHIND_DIM)
 	_games_view.add_child(_backdrop)
 	_make_details()
 	# The selected game's name and facts on the right: its row shows only its logo, if it has one.
@@ -475,8 +462,6 @@ func _colours() -> Array[Color]:
 func _paint_background() -> void:
 	_painted_month = Time.get_date_dict_from_system().month
 	var colours := _colours()
-	_veil.texture = _veil_texture(colours[0])
-	_veil_low.texture = _veil_low_texture(colours[0])
 	var moving := quality != "light"
 	var gradient := await _paint(BACKGROUND_SIZE, "res://themes/plain/waves.gdshader", {
 		"band_strength": 0.0 if moving else 1.0, "phase": _phase, "top_color": colours[0],
@@ -534,13 +519,11 @@ func _place_backdrop(into: SubViewport) -> void:
 		into.add_child(_backdrop)
 		_backdrop.position = Vector2.ZERO
 		_backdrop.size = Vector2(BACKGROUND_SIZE)
-		_backdrop.material.set_shader_parameter("screen", Vector2(BACKGROUND_SIZE))
 	else:
 		_games_view.add_child(_backdrop)
 		_games_view.move_child(_backdrop, 0)
 		_backdrop.position = BACKDROP.position
 		_backdrop.size = BACKDROP.size
-		_backdrop.material.set_shader_parameter("screen", Vector2(1920, 1080))
 	_art_drawn = []
 
 
@@ -560,32 +543,6 @@ func _draw_art_into_sky() -> void:
 	_bands_strip.modulate.a = 1.0 - (_backdrop.modulate.a if _backdrop.texture != null else 0.0)
 	_sky.render_target_update_mode = SubViewport.UPDATE_ONCE
 	_background.queue_redraw()
-
-
-## The veil: `colour`, thick on the left, thinner to the right, a little thicker again low on
-## the right where a game's words are.
-static func _veil_texture(colour: Color) -> Texture2D:
-	var across := Gradient.new()
-	across.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
-	across.colors = PackedColorArray([Color(colour, 0.62), Color(colour, 0.42), Color(colour, 0.25)])
-	var texture := GradientTexture2D.new()
-	texture.gradient = across
-	texture.width = 256
-	texture.height = 1
-	return texture
-
-
-static func _veil_low_texture(colour: Color) -> Texture2D:
-	var down := Gradient.new()
-	down.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
-	down.colors = PackedColorArray([Color(colour, 0.0), Color(colour, 0.45), Color(colour, 0.55)])
-	var texture := GradientTexture2D.new()
-	texture.gradient = down
-	texture.fill_from = Vector2(0.5, 0.0)
-	texture.fill_to = Vector2(0.5, 1.0)
-	texture.width = 1
-	texture.height = 128
-	return texture
 
 
 ## `shader` drawn once at `size`, off screen, as a picture.
