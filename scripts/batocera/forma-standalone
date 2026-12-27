@@ -15,6 +15,10 @@ LOG=/userdata/system/logs/forma.log
 READY=/var/run/forma.ready
 # Written by Forma once its cover has gone over the theme: the boot picture can go then.
 UP="$READY.up"
+# Written by Forma as it quits to EmulationStation. A Forma that never finished closing kept the
+# screen black: past QUIT_TIMEOUT it is killed.
+QUIT="$READY.quit"
+QUIT_TIMEOUT=5
 # Generous: at boot a Pi reads Forma's ~400 MB of libraries off its card while everything else
 # starts too, and a second start only begins that again.
 READY_TIMEOUT=60
@@ -241,7 +245,7 @@ export LANG="${language:-en_US}.UTF-8" LC_ALL="${language:-en_US}.UTF-8"
 
 failures=()
 while true; do
-    rm -f "$READY" "$UP"
+    rm -f "$READY" "$UP" "$QUIT"
     log "starting Forma"
     cd /userdata
     "$APP" "${APP_ARGS[@]}" >> "$LOG" 2>&1 &
@@ -269,9 +273,28 @@ while true; do
         pkill -x forma
     fi
 
+    # Until Forma goes, or says it is quitting. The sleeps are waited for, so that a stop (TERM)
+    # is answered at once.
+    while kill -0 "$pid" 2> /dev/null && [ ! -e "$QUIT" ]; do
+        sleep 1 &
+        wait $!
+    done
+    if [ -e "$QUIT" ]; then
+        ticks=$(( QUIT_TIMEOUT * 10 ))
+        while [ "$ticks" -gt 0 ] && kill -0 "$pid" 2> /dev/null; do
+            sleep 0.1
+            ticks=$(( ticks - 1 ))
+        done
+        if kill -0 "$pid" 2> /dev/null; then
+            log "Forma did not close within ${QUIT_TIMEOUT}s: killed"
+            kill -9 "$pid" 2> /dev/null
+        fi
+    fi
+
     wait "$pid"
     code=$?
-    if [ -e "$READY" ] && [ "$code" -eq 0 ]; then
+    # Quitting counts as quit however it ended: killed above, or crashed on its way out.
+    if [ -e "$QUIT" ] || { [ -e "$READY" ] && [ "$code" -eq 0 ]; }; then
         back_to_emulationstation "Forma quit"
     fi
 

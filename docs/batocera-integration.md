@@ -19,7 +19,8 @@ batocera-services start forma                        # take over now, or reboot
 - `forma-standalone` replaces EmulationStation's restart loop with Forma's in the same labwc
   session, and gives the screen back to EmulationStation when Forma quits (the menu's
   "Switch to EmulationStation") or fails three times in two minutes. Never becoming ready
-  within 60 seconds counts as failing.
+  within 60 seconds counts as failing. A Forma still there 5 seconds after "Switch to
+  EmulationStation" is killed, so the screen never stays black.
 - Restart and Shut down run `shutdown -r now` / `shutdown -P -h now`, where EmulationStation's
   path ends. `batocera-es-swissknife --reboot` would do nothing: it only acts while
   EmulationStation is running.
