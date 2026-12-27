@@ -726,7 +726,7 @@ func _all_start_items() -> Array:
 		{ "group": "Power", "label": "Shut down", "detail": "Turn the console off. Press A twice", "danger": true,
 			"run": _power.bind("shutdown") },
 		{ "group": "Power", "label": "Switch to ES",
-			"detail": "EmulationStation; Forma returns at the next boot", "run": get_tree().quit },
+			"detail": "EmulationStation; Forma returns at the next boot", "run": _switch_to_es },
 	]
 
 
@@ -1510,6 +1510,15 @@ func _tell_ready() -> void:
 	await get_tree().process_frame
 	FileAccess.open(file, FileAccess.WRITE)
 	FileAccess.open(file + ".up", FileAccess.WRITE)
+
+
+## Quits, telling Batocera's launcher first (`<FORMA_READY_FILE>.quit`): it starts
+## EmulationStation once Forma has closed, and kills a Forma that does not finish closing.
+func _switch_to_es() -> void:
+	var file := OS.get_environment("FORMA_READY_FILE")
+	if file != "":
+		FileAccess.open(file + ".quit", FileAccess.WRITE)
+	get_tree().quit()
 
 
 ## Who is playing, in the status: only where there is more than the admin to tell apart.
