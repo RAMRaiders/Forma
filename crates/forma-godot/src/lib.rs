@@ -2331,12 +2331,14 @@ impl FormaCore {
             width: f64::from(area.size.x),
             height: f64::from(area.size.y),
         });
+        // Taken here, not in the task: tasks may run in another order than they were asked for.
+        let turn = video.turn();
         self.spawn_task(move |_| {
             let Some(file) = file else {
                 return serde_json::json!({ "playing": false, "sound": sound });
             };
             music.duck(sound);
-            let playing = video.play(&file, sound, area).unwrap_or_else(|e| {
+            let playing = video.play_at(turn, &file, sound, area).unwrap_or_else(|e| {
                 eprintln!("forma: video: {e}");
                 false
             });
@@ -2360,9 +2362,13 @@ impl FormaCore {
     fn video_stop(&mut self) -> i64 {
         let Some(core) = &self.core else { return -1 };
         let (video, music) = (core.video.clone(), core.music.clone());
+        let turn = video.turn();
         self.spawn_task(move |_| {
-            let stopped = video.stop();
-            music.duck(false);
+            let stopped = video.stop_at(turn);
+            // Not when a newer video already plays: it keeps the music down.
+            if !video.playing() {
+                music.duck(false);
+            }
             answer(stopped)
         })
     }
