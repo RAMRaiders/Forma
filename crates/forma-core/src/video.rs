@@ -4,6 +4,7 @@
 //! under its window; the UI leaves a hole where the video shows. One video at a time: a new one replaces the last, and the window goes when it stops.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -18,10 +19,14 @@ const POLL: Duration = Duration::from_millis(40);
 /// After mpv has its picture: the compositor puts its window up the frame after.
 const WINDOW_SETTLE: Duration = Duration::from_millis(80);
 
+/// A play's or a stop's place in the order they were asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Turn(u64);
+
 #[derive(Default)]
 struct State {
-    /// Counts plays and stops: a play that is no longer the latest gives up.
-    generation: u64,
+    /// The latest play or stop carried out: a play that is no longer it gives up.
+    turn: Turn,
     playing: Option<PathBuf>,
     sound: bool,
 }
@@ -57,6 +62,8 @@ impl Area {
 pub struct VideoPlayer {
     backend: Box<dyn Backend>,
     state: Mutex<State>,
+    /// Plays and stops asked for so far.
+    asked: AtomicU64,
 }
 
 impl VideoPlayer {
@@ -64,7 +71,14 @@ impl VideoPlayer {
         Self {
             backend,
             state: Mutex::new(State::default()),
+            asked: AtomicU64::new(0),
         }
+    }
+
+    /// The next turn, for a play or a stop carried out later on another thread: taken when it
+    /// is asked for, so that one overtaken by a newer one is dropped, whichever runs first.
+    pub fn turn(&self) -> Turn {
+        Turn(self.asked.fetch_add(1, Ordering::SeqCst) + 1)
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -75,14 +89,28 @@ impl VideoPlayer {
     /// first picture is up: `true`. `false` if it could not, or another play or a stop came
     /// meanwhile.
     pub fn play(&self, file: &Path, sound: bool, area: Option<Area>) -> Result<bool> {
+        self.play_at(self.turn(), file, sound, area)
+    }
+
+    /// [`Self::play`] at a turn taken before: `false`, and nothing done, once a newer play or
+    /// stop was carried out.
+    pub fn play_at(
+        &self,
+        turn: Turn,
+        file: &Path,
+        sound: bool,
+        area: Option<Area>,
+    ) -> Result<bool> {
         // Held until mpv has the file: a stop meanwhile (a game starting) waits, then stops it.
         // Let go sooner, the stop could reach mpv before the file did, and the video play on
         // under the game.
         let mut state = self.state();
-        state.generation += 1;
+        if state.turn > turn {
+            return Ok(false);
+        }
+        state.turn = turn;
         state.playing = Some(file.to_path_buf());
         state.sound = sound;
-        let generation = state.generation;
         self.backend.send(json!(["set_property", "mute", !sound]))?;
         // In an area (a theme's), the picture fills it, cut to its shape; on the whole screen
         // (the screensaver) it fills the screen whole, stretched to its shape: nothing is cut
@@ -113,7 +141,7 @@ impl VideoPlayer {
         drop(state);
         let deadline = Instant::now() + FIRST_PICTURE;
         loop {
-            if self.state().generation != generation {
+            if self.state().turn != turn {
                 return Ok(false);
             }
             // Its window stays up between videos (see `crate::music::Mpv::video`): a frame
@@ -124,10 +152,10 @@ impl VideoPlayer {
                 && self.property("idle-active") != Some(Value::Bool(true));
             if shown {
                 std::thread::sleep(WINDOW_SETTLE);
-                return Ok(self.state().generation == generation);
+                return Ok(self.state().turn == turn);
             }
             if Instant::now() >= deadline {
-                let _ = self.stop();
+                let _ = self.stop_at(turn);
                 return Ok(false);
             }
             std::thread::sleep(POLL);
@@ -136,9 +164,18 @@ impl VideoPlayer {
 
     /// Stops what plays; its window goes black. Nothing plays: nothing is started.
     pub fn stop(&self) -> Result<()> {
+        self.stop_at(self.turn())
+    }
+
+    /// [`Self::stop`] at a turn taken before: nothing done once a newer play or stop was
+    /// carried out.
+    pub fn stop_at(&self, turn: Turn) -> Result<()> {
         let was = {
             let mut state = self.state();
-            state.generation += 1;
+            if state.turn > turn {
+                return Ok(());
+            }
+            state.turn = turn;
             state.playing.take()
         };
         if was.is_some() && self.backend.running() {
@@ -336,6 +373,30 @@ mod tests {
         let stop = sent.iter().rposition(|c| c == "stop").unwrap();
         assert!(load < stop, "stopped after mpv had the file: {sent:?}");
         assert!(!player.playing());
+    }
+
+    #[test]
+    fn a_play_that_runs_after_the_stop_asked_for_later_does_not_play() {
+        // The selection moved off a game at once: the stop's thread ran before the play's, and
+        // the video played on with nothing left to stop it.
+        let (fake, player) = player(false);
+        let (play, stop) = (player.turn(), player.turn());
+        player.stop_at(stop).unwrap();
+        let shown = player.play_at(play, Path::new("/roms/a.mp4"), true, None);
+        assert!(!shown.unwrap());
+        assert!(!player.playing());
+        assert!(sent(fake).is_empty());
+    }
+
+    #[test]
+    fn a_stop_that_runs_after_the_play_asked_for_later_leaves_it_playing() {
+        let (fake, player) = player(false);
+        let (stop, play) = (player.turn(), player.turn());
+        let shown = player.play_at(play, Path::new("/roms/b.mp4"), true, None);
+        assert!(shown.unwrap());
+        player.stop_at(stop).unwrap();
+        assert!(player.playing());
+        assert!(!sent(fake).contains(&"stop".to_owned()));
     }
 
     #[test]
