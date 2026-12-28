@@ -211,8 +211,9 @@ fn system(el: &Element, paths: &Paths) -> std::result::Result<System, String> {
     })
 }
 
-/// Fantasy consoles and homebrew machines: Batocera calls them consoles, Forma files them apart.
-const VIRTUAL: &[&str] = &["pico8", "tic80", "wasm4", "lowresnx", "uzebox"];
+/// Fantasy consoles, homebrew machines and Solarus, an engine with games of its own: Batocera
+/// calls them consoles or ports, Forma files them apart.
+const VIRTUAL: &[&str] = &["pico8", "tic80", "wasm4", "lowresnx", "uzebox", "solarus"];
 /// Learning machines for children: Batocera calls them consoles or computers.
 const EDUCATIONAL: &[&str] = &["vsmile", "socrates", "beena", "pico", "segaai"];
 
@@ -262,6 +263,7 @@ mod tests {
     #[test]
     fn virtual_and_educational_consoles_are_kinds_of_their_own() {
         assert_eq!(kind("pico8", Some("console")).as_deref(), Some("virtual"));
+        assert_eq!(kind("solarus", Some("port")).as_deref(), Some("virtual"));
         assert_eq!(
             kind("vsmile", Some("console")).as_deref(),
             Some("educational")
